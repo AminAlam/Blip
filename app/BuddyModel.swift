@@ -108,6 +108,26 @@ struct BuddyState: Decodable, Equatable {
   let sessions: [Session]
   let today: Today?
   let usage: Lossy<Usage>?
+  /// Phone access (bridge/remote.js): nil from an older bridge.
+  struct Remote: Decodable, Equatable {
+    struct Phone: Decodable, Equatable {
+      let id: String
+      let name: String
+      let online: Bool
+      /// Six digits the phone shows too: if they differ, someone else paired.
+      let code: String?
+      var spacedCode: String { guard let c = code, c.count == 6 else { return code ?? "" }; return "\(c.prefix(3)) \(c.suffix(3))" }
+    }
+    struct Pairing: Decodable, Equatable { let expiresAt: Double }
+    let enabled: Bool
+    let online: Bool
+    let error: String?
+    let relay: String?
+    let phones: [Phone]
+    let pairing: Pairing?
+    let waiting: Int
+  }
+  let remote: Lossy<Remote>?
   let lastHookAt: Double?   // when Claude Code last reported anything, ms (0 = not since the bridge started)
   let doneAt: Double?
   /// Whose screen GET /api/screen streams: "buddy", or "virtual" (the firmware running in the bridge,
@@ -329,6 +349,16 @@ final class BuddyModel: ObservableObject {
   func forgetBuddy() { post("api/device", ["forget": true]) }
   /// Look for the buddy on USB, or stop looking (and let go of the serial port).
   func setHardware(_ on: Bool) { post("api/device", ["enabled": on]) }
+
+  /// Phone access: POST to /api/remote (or one of its paths), and the bridge's answer.
+  func remote(_ body: [String: Any], path: String = "api/remote") async -> [String: Any]? {
+    var req = URLRequest(url: bridgeURL.appendingPathComponent(path))
+    req.httpMethod = "POST"
+    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+    guard let (data, res) = try? await URLSession.shared.data(for: req), (res as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+    return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+  }
 
   private func post(_ path: String, _ body: [String: Any]) {
     var req = URLRequest(url: bridgeURL.appendingPathComponent(path))

@@ -462,6 +462,26 @@ Claude Code runs [hooks](https://code.claude.com/docs/en/hooks) on events. We re
 command hook that sends each event's JSON to the bridge with `curl`. It never slows Claude down, and it
 silently does nothing when the bridge isn't running.
 
+There is one more hook, for [phone access](05-phone.md): an HTTP hook on `PermissionRequest` that
+posts to `/hook/permission` and lets the bridge answer.
+
+- **While phone access is off**, no phone is paired, or the relay can't be reached, the bridge
+  answers at once with no decision. Claude Code then carries on as if the hook weren't there.
+- **While it is on**, the bridge holds the request until a phone answers, for up to 590 seconds.
+  The hook's own limit is 600.
+- **Claude Code shows its dialog at the same time.** Whichever answer comes first wins. We measured
+  this in the terminal on 2.1.337:
+  - The dialog is there at once.
+  - An answer from the hook that comes while the dialog is still open is applied: "Allowed by
+    PermissionRequest hook".
+  - An answer at the desk makes Claude Code close the hook's connection at once. The bridge takes that as
+    "answered" and clears the phone's card.
+- **When the bridge isn't running**, the connection is refused, Claude Code shows no error, and the
+  dialog works as usual.
+
+`--check` says when an install is missing this hook (installed before it existed). Running the
+installer again adds it.
+
 `./install.sh` adds them, after showing the change and asking (see
 [INSTALL.md, step 4](../INSTALL.md#4-ask-before-connecting-claude-code-the-hooks)), and
 `./uninstall.sh` removes them. Both call `bridge/install-hooks.js`, the only code that edits
@@ -589,6 +609,11 @@ The bridge's HTTP side, for anything else you want to build on it:
 | `POST /api/settings` | any of `{"brightness":0-255,"led":0-255,"showPrompts":true}` |
 | `POST /api/simulate` | `{"state":"sleep|idle|busy|waiting|done|peek|live"}`: Try the faces |
 | `POST /hook` | Claude Code hook events |
+| `POST /hook/permission` | Claude Code's `PermissionRequest` HTTP hook (above). Answers `{}` (no decision) unless phone access is on with a phone connected; then it holds the request until the phone answers |
+| `GET /api/remote` | phone access: `enabled`, `relay`, `online`, `error`, `name`, `pairing` (`{"expiresAt":…}` while a code is open), `devices` (`id`, `name`, `addedAt`, `lastSeen`, `online`, `push`), `waiting` (requests held for a phone). `/api/state` has a shorter form, as `remote` |
+| `POST /api/remote` | any of `{"enabled":true,"relay":"wss://…","name":"Studio"}`. The relay may be given as `https://`; it is stored as `wss://` |
+| `POST /api/remote/pair` | `{}` opens a pairing code and returns `{"link":"agentbuddy://pair/…","expiresAt":…}` (one phone, 10 minutes); `{"close":true}` cancels it |
+| `POST /api/remote/devices` | `{"remove":"<device id>"}` forgets a phone and disconnects it |
 
 `device` in `/api/state`:
 
@@ -647,3 +672,15 @@ the token counts in the transcripts under `~/.claude/projects`, for the Usage pa
 session's name from its transcript ([Session names](#session-names)). It does not read credentials,
 does not call Anthropic, and keeps no account details and no message content; see
 [Usage](#usage).
+
+**Phone access** is the one thing that makes the bridge talk to anything outside the machine. It is
+off until you turn it on.
+
+- With it on, the bridge connects to the relay you deployed and gave it.
+- Everything it sends there is end-to-end encrypted to phones you paired with a QR code.
+- To find each session's inbox, it also reads Claude Code's session list, `~/.claude/sessions/*.json`.
+  It never reads the `.key` files there.
+- Its keys and paired phones are in `remote.json`, next to `state.json`, mode 0600.
+- Everything a phone did is recorded in `remote-log.jsonl`.
+
+The details, and what the relay can and can't see, are in [05-phone.md](05-phone.md#security).

@@ -8,6 +8,11 @@
 // Each hook pipes the event JSON Claude Code gives it to the local bridge with curl. They're
 // async (never slow Claude down) and fail silently when the bridge isn't running. These
 // user-level settings are shared by the CLI, the VS Code extension and the desktop app.
+//
+// One more, for phone access: an HTTP hook on PermissionRequest that lets a paired phone answer
+// (bridge/remote.js). Claude Code shows its own dialog at the same time and takes whichever answer
+// comes first, so it never holds you up; with phone access off the bridge answers at once, with
+// no decision, and with the bridge stopped the dialog simply carries on (measured, Claude Code 2.1.337).
 // BUDDY_PORT moves the bridge's address, as it does for the bridge.
 //
 // Nothing is written when nothing would change: running it twice makes no second backup.
@@ -24,6 +29,9 @@ const MARK = `127.0.0.1:${PORT}/hook`;
 const COMMAND = `curl -s -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- http://${MARK} >/dev/null 2>&1 || true`;
 // our command for any port, so a reinstall on another port replaces it and --uninstall finds it
 const OURS = /^curl -s -m 2 -X POST -H 'Content-Type: application\/json' --data-binary @- http:\/\/127\.0\.0\.1:\d+\/hook >\/dev\/null 2>&1 \|\| true$/;
+// the phone's approval hook: Claude Code waits up to 10 minutes for it while its dialog is open
+const APPROVAL = { type: 'http', url: `http://127.0.0.1:${PORT}/hook/permission`, timeout: 600 };
+const OURS_HTTP = /^http:\/\/127\.0\.0\.1:\d+\/hook\/permission$/;
 
 // event -> uses a tool matcher?
 const EVENTS = {
@@ -56,16 +64,22 @@ try {
   }
 }
 
-const isOurs = (h) => typeof h?.command === 'string' && (h.command.includes(MARK) || OURS.test(h.command));
+const isOurs = (h) => (typeof h?.command === 'string' && (h.command.includes(MARK) || OURS.test(h.command)))
+  || (h?.type === 'http' && typeof h.url === 'string' && OURS_HTTP.test(h.url));
 
 if (check) {
   const events = Object.keys(EVENTS);
   const groups = (event) => (Array.isArray(settings.hooks?.[event]) ? settings.hooks[event] : []);
   const have = events.filter((e) => groups(e).some((g) => (g.hooks || []).some((h) => h.command === COMMAND)));
+  const approval = groups('PermissionRequest').some((g) => (g.hooks || []).some((h) => h.type === 'http' && h.url === APPROVAL.url));
   const other = events.filter((e) => !have.includes(e) && groups(e).some((g) => (g.hooks || []).some(isOurs)));
-  if (have.length === events.length) {
+  if (have.length === events.length && approval) {
     console.log(`Claude Buddy hooks: installed for all ${events.length} events, reporting to http://${MARK}`);
     process.exit(0);
+  }
+  if (have.length === events.length) {
+    console.log('Claude Buddy hooks: installed, but without the phone\'s approval hook (added in this version); run the installer again');
+    process.exit(1);
   }
   const ports = [...new Set(other.flatMap((e) => groups(e).flatMap((g) => (g.hooks || []).filter(isOurs)))
     .map((h) => /127\.0\.0\.1:(\d+)\/hook/.exec(h.command)?.[1]).filter(Boolean))];
@@ -92,6 +106,7 @@ for (const [event, groups] of Object.entries(settings.hooks)) {
 if (!uninstall) {
   for (const [event, usesMatcher] of Object.entries(EVENTS)) {
     const group = { hooks: [{ type: 'command', command: COMMAND, async: true, timeout: 5 }] };
+    if (event === 'PermissionRequest') group.hooks.push({ ...APPROVAL });
     if (usesMatcher) group.matcher = '*';
     (settings.hooks[event] ??= []).push(group);
   }

@@ -151,6 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
 
   private let bridge = Bridge()
   let model = BuddyModel()
+  private lazy var phone = PhoneAccess(model: model)
   private var statusItem: NSStatusItem!
   private var icon: MenuBarFace!
   private var fullScreen: FullScreenWatcher!
@@ -401,6 +402,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
     let facesItem = NSMenuItem(title: "Try the Faces", action: nil, keyEquivalent: "")
     facesItem.submenu = faces
     menu.addItem(facesItem)
+    if let s = state, let item = phone.menuItem(s.remote?.value) { menu.addItem(item) }
 
     // app
     menu.addItem(.separator())

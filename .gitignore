@@ -3,3 +3,8 @@ build/
 bridge/node_modules/
 bridge/.state.json
 bridge/.usage.json*
+bridge/.remote.json
+bridge/.remote-log.jsonl
+relay/node_modules/
+relay/.wrangler/
+relay/.dev.vars

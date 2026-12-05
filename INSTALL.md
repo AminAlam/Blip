@@ -134,6 +134,11 @@ What the user is agreeing to, in short:
 - **What the hooks send**: Claude Code hands each hook the event as JSON: the session id and its
   folder, the prompt, a tool's name and input (a command, a file path, an edit) and, after a tool
   ran, its result. The hook passes that to the bridge's port on 127.0.0.1, and nowhere else.
+- **One hook waits for an answer**: on a permission prompt, one more hook asks the bridge whether
+  a paired phone wants to answer it ([phone access](docs/05-phone.md), off by default).
+  - Until phone access is turned on and a phone is paired, the bridge answers at once with no
+    opinion, and nothing changes.
+  - With it on, Claude Code's own dialog still shows, and the first answer wins.
 - **What the bridge keeps**: in memory, per open session, the folder name, Claude Code's name for
   the session, a one-line summary of what it is doing, counts, and the prompt (up to 500
   characters; **Show Prompt Text** off hides it everywhere). It ignores tool results. On disk it keeps its settings and today's counts

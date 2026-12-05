@@ -14,7 +14,8 @@ Removes Claude Buddy.
 
 Usage: ./uninstall.sh [options]
 
-  --purge        also delete Claude Buddy's own settings (state.json), usage history and log
+  --purge        also delete Claude Buddy's own settings (state.json), phone pairings
+                 (remote.json, remote-log.jsonl), usage history and log
   --keep-hooks   leave the hooks in ~/.claude/settings.json (to switch setups:
                  ./uninstall.sh --keep-hooks, then ./install.sh with the other one)
   --dry-run      show what would be removed; change nothing
@@ -22,8 +23,9 @@ Usage: ./uninstall.sh [options]
 
 Removes: the hooks (only ours, via bridge/install-hooks.js --uninstall, after a backup),
 ~/Applications/Claude Buddy.app and its login item, the launchd agent or systemd user
-service, and the bridge's copy. Keeps, unless --purge: Claude Buddy's state.json and
-usage.json. The rest of ~/.claude/settings.json is never touched.
+service, and the bridge's copy. Keeps, unless --purge: Claude Buddy's state.json,
+usage.json, and remote.json with its log (phone pairings). The rest of ~/.claude/settings.json
+is never touched.
 EOF
 }
 
@@ -143,7 +145,7 @@ fi
 say "Files in $(tilde "$DATA")"
 if [ ! -d "$DATA" ]; then ok "none"
 elif [ "$PURGE" = 1 ]; then
-  if [ "$DRY" = 1 ]; then would "delete $(tilde "$DATA") (settings, usage history) and the log"
+  if [ "$DRY" = 1 ]; then would "delete $(tilde "$DATA") (settings, phone pairings, usage history) and the log"
   else
     rm -rf "$DATA"
     [ -z "$APP" ] || rm -f "$LOG"

@@ -1,0 +1,22 @@
+# Agent Buddy relay. Deploy with `npx wrangler deploy` (README.md).
+name = "agent-buddy-relay"
+main = "src/index.js"
+compatibility_date = "2025-09-01"
+
+# One Durable Object per Mac. SQLite-backed, which is what the free plan offers.
+[[durable_objects.bindings]]
+name = "ROOM"
+class_name = "Room"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]
+
+[observability]
+enabled = false
+
+# Push notifications (optional): set these as secrets, never here.
+#   npx wrangler secret put APNS_KEY       the .p8 key's contents
+#   npx wrangler secret put APNS_KEY_ID    its key ID
+#   npx wrangler secret put APNS_TEAM_ID   your Apple team ID
+#   npx wrangler secret put APNS_TOPIC     the app's bundle ID

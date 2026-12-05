@@ -399,7 +399,9 @@ else
   fi
   echo "  The change to $(tilde "$SETTINGS"): one hook on each of 10 Claude Code events (sessions"
   echo "  starting and ending, prompts, tool use, permission requests, notifications, Claude stopping),"
-  echo "  each sending the event to http://127.0.0.1:$PORT/hook with curl, in the background."
+  echo "  each sending the event to http://127.0.0.1:$PORT/hook with curl, in the background; and one"
+  echo "  more on permission requests that lets a paired phone answer (Phone Access). While that is off"
+  echo "  the bridge answers it at once, and Claude Code shows its own dialog either way."
   if [ "$HOOKS" = yes ] && [ "$DRY" = 0 ]; then
     echo "  $keep ($(grep -c '^    +[^+]' "$TMP/hooks.diff") lines added; ./install.sh --dry-run shows them.)"
   else

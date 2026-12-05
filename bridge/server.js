@@ -7,10 +7,13 @@
 //     once a look at the USB ports has found none.
 //   * runs the buddy's firmware itself, compiled to WebAssembly (virtual.js), so the app and the panel
 //     show the buddy's screen whether one is plugged in or not
+//   * if you turn it on, lets your phone answer Claude and send it messages, through a relay and end
+//     to end encrypted (remote.js)
 //
 // Run: npm start   (from this folder)
 // Env: BUDDY_PORT (http port), BUDDY_STATE_FILE (settings file),
-//      BUDDY_DEVICE=off (never look for the hardware), BUDDY_SERIAL (the buddy's serial port, instead of looking for it)
+//      BUDDY_DEVICE=off (never look for the hardware), BUDDY_SERIAL (the buddy's serial port, instead of looking for it),
+//      BUDDY_RELAY (the phone relay's address, until one is set in the app or the panel)
 
 import http from 'node:http';
 import { existsSync } from 'node:fs';
@@ -20,6 +23,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createUsage, pace } from './usage.js';
 import { createVirtualBuddy } from './virtual.js';
+import { createRemote } from './remote.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const HTTP_PORT = Number(process.env.BUDDY_PORT || 7337);
@@ -90,6 +94,7 @@ let demoPin = null;         // a session picked while in demo mode (never saved)
 let followId = null;        // the session "follow" is on
 let lastHookAt = 0;
 let doneAt = 0;             // last "done" celebration, so the app and panel can celebrate too
+let remote = null;          // remote control (remote.js), once it has loaded
 
 function dayKey(d = new Date()) {
   return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
@@ -745,6 +750,7 @@ function push({ done = null } = {}) {
     pushTimer = null;
     sendHeartbeat();
     broadcast();
+    remote?.changed();
   }, 40);
 }
 
@@ -982,9 +988,31 @@ function publicState() {
     entries: entries.slice(0, 10),
     today: { prompts: today.prompts, tools: today.tools, workMs: today.workMs + (simulate ? 0 : busyNowMs(Date.now())), hours: today.hours },
     usage: usage.view(),
+    remote: remote ? remoteSummary() : null,
     lastHookAt,
     doneAt,
     now: Date.now(),
+  };
+}
+
+// The menu bar's view of remote control: is it on, is it connected, who's paired, who's waiting.
+function remoteSummary() {
+  const r = remote.status();
+  return {
+    enabled: r.enabled, online: r.online, error: r.error, relay: r.relay,
+    phones: r.devices.map((d) => ({ id: d.id, name: d.name, online: d.online, code: d.code })),
+    pairing: r.pairing, waiting: r.waiting,
+  };
+}
+
+// What a paired phone sees: the live sessions (never the demo), today, and the plan's limits.
+function phoneSnapshot() {
+  const focus = focusState();
+  const plan = usage.view().plan;
+  return {
+    sessions: byStart(sessions).map((s) => publicSession(s, focus.id)),
+    today: { prompts: today.prompts, tools: today.tools, workMs: today.workMs + busyNowMs(Date.now()) },
+    usage: plan ? plan.limits.slice(0, 4).map((l) => ({ label: l.label, name: l.name, used: l.used, resetsAt: l.resetsAt })) : [],
   };
 }
 
@@ -1094,6 +1122,7 @@ const server = http.createServer(async (req, res) => {
         return res.end(await readFile(path.join(HERE, 'public', 'index.html')));
       }
       if (url.pathname === '/api/state') return sendJson(res, 200, publicState());
+      if (url.pathname === '/api/remote') return sendJson(res, 200, remote.status());
       if (url.pathname === '/api/device') return sendJson(res, 200, { ...publicDevice(), status: await deviceStatus() });
       if (url.pathname === '/api/events') {
         res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
@@ -1122,6 +1151,13 @@ const server = http.createServer(async (req, res) => {
     if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
     if (!originOk(req)) return sendJson(res, 403, { error: 'cross-origin request refused' });
     const body = await readJson(req);
+
+    // Claude Code's PermissionRequest HTTP hook: answered by remote.js, now or once the phone answers
+    if (url.pathname === '/hook/permission') {
+      const s = sessions.get(String(body.session_id || ''));
+      return remote.hold(body, req, res, { label: s ? label(s) : '' });
+    }
+    if (url.pathname.startsWith('/api/remote')) return sendJson(res, 200, await remoteApi(url.pathname, body));
 
     switch (url.pathname) {
       case '/hook':
@@ -1212,6 +1248,22 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+// POST /api/remote             {"enabled": true, "relay": "wss://…", "name": "Studio"}
+// POST /api/remote/pair        {} opens a pairing QR code (its link), {"close": true} closes it
+// POST /api/remote/devices     {"remove": "<device id>"}
+async function remoteApi(pathname, body) {
+  switch (pathname) {
+    case '/api/remote': return remote.configure(body);
+    case '/api/remote/pair':
+      if (body.close) { remote.closePairing(); return remote.status(); }
+      return remote.openPairing();
+    case '/api/remote/devices':
+      if (body.remove) await remote.removeDevice(String(body.remove));
+      return remote.status();
+    default: throw new Error('not found');
+  }
+}
+
 server.on('error', (e) => {
   if (e.code === 'EADDRINUSE') console.error(`Port ${HTTP_PORT} is busy: is the bridge already running?`);
   else console.error(e);
@@ -1224,6 +1276,8 @@ try {
 } catch (e) {
   log(`no virtual buddy (${e.message}): the app and the panel show the buddy's screen only while it is plugged in`);
 }
+
+remote = await createRemote({ stateFile: STATE_FILE, log, snapshot: phoneSnapshot, onChange: () => push() });
 
 server.listen(HTTP_PORT, HOST, () => {
   log(`Claude Buddy bridge: http://${HOST}:${HTTP_PORT}`);

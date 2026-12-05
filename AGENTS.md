@@ -61,7 +61,7 @@ BUDDY_PORT=7338 BUDDY_DEVICE=off BUDDY_STATE_FILE=/tmp/buddy-test/state.json nod
 | `BUDDY_STATE_FILE` | settings file; `usage.json` goes next to it (default: `bridge/.state.json`, with `bridge/.usage.json`) |
 | `BUDDY_SERIAL` | use this serial port instead of looking for the Nano's USB ID |
 | `BUDDY_NODE` | the node for `install.sh`, `app/build.sh` and the app (default: `scripts/find-node.sh`) |
-| `BUDDY_PROJECT_URL` | `app/build.sh` only: where the app's *Build a Claude Buddy…* menu item leads (default: `BuddyProjectURL` in `app/Info.plist`, empty, so no menu item) |
+| `BUDDY_PROJECT_URL` | `app/build.sh` only: where the app's *Build a Claude Buddy…* menu item leads (default: `BuddyProjectURL` in `app/Info.plist`, the build guide on GitHub; empty, no menu item) |
 
 Feed it events the way the hooks do, and read the result:
 
@@ -142,5 +142,4 @@ HOME=$H BUDDY_PORT=7338 ./uninstall.sh --purge
 - **No sudo**, in scripts or in instructions you run.
 - **Protocol compatibility**: the first seven heartbeat fields are Anthropic's Hardware Buddy
   format; new fields are optional, so older firmware and older bridges keep working.
-- The repository URL isn't settled: write `https://github.com/OWNER/claude-buddy`, so one
-  find-and-replace fixes every copy.
+- The repository is `https://github.com/AminAlam/claude-buddy`.

@@ -3,13 +3,13 @@
 Paste this into Claude Code, or any coding agent that can run commands on your machine:
 
 ```text
-Install Claude Buddy for me: git clone https://github.com/OWNER/claude-buddy and follow its INSTALL.md step by step, asking me where it says to.
+Install Claude Buddy for me: git clone https://github.com/AminAlam/claude-buddy and follow its INSTALL.md step by step, asking me where it says to.
 ```
 
 To do it yourself instead:
 
 ```bash
-git clone https://github.com/OWNER/claude-buddy ~/claude-buddy
+git clone https://github.com/AminAlam/claude-buddy ~/claude-buddy
 cd ~/claude-buddy
 ./install.sh                  # macOS: the menu bar app. Linux: the bridge as a service.
 ```
@@ -83,7 +83,7 @@ If the current directory is already a clone (it has `install.sh` and `INSTALL.md
 Otherwise:
 
 ```bash
-git clone https://github.com/OWNER/claude-buddy ~/claude-buddy
+git clone https://github.com/AminAlam/claude-buddy ~/claude-buddy
 cd ~/claude-buddy
 ```
 

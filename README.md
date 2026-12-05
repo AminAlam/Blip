@@ -11,7 +11,7 @@ build one, on a tiny robot head on top of your monitor.
 <p align="center"><b>Give this to your coding agent</b> (Claude Code, or any agent that can run commands):</p>
 
 ```text
-Install Claude Buddy for me: git clone https://github.com/OWNER/claude-buddy and follow its INSTALL.md step by step, asking me where it says to.
+Install Claude Buddy for me: git clone https://github.com/AminAlam/claude-buddy and follow its INSTALL.md step by step, asking me where it says to.
 ```
 
 <p align="center">
@@ -55,7 +55,7 @@ settings.
 To do it yourself:
 
 ```bash
-git clone https://github.com/OWNER/claude-buddy ~/claude-buddy
+git clone https://github.com/AminAlam/claude-buddy ~/claude-buddy
 cd ~/claude-buddy
 ./install.sh            # macOS: the menu bar app. Linux: the bridge as a service.
 ```
@@ -182,7 +182,7 @@ The layout, the requirements of each piece and the house rules are in [AGENTS.md
 [PolyForm Noncommercial 1.0.0](LICENSE). Claude Buddy is free for personal use, hobby projects,
 research and study, and for nonprofits, schools and universities, public research organizations and
 government. **Commercial use**, including use at work in a company, needs a separate license: ask by
-opening an issue at https://github.com/OWNER/claude-buddy. Because it rules out commercial use, the
+opening an issue at https://github.com/AminAlam/claude-buddy. Because it rules out commercial use, the
 license is source-available rather than open source.
 
 The virtual buddy (`bridge/buddy.wasm`) also contains U8g2, its fonts, ArduinoJson and parts of the

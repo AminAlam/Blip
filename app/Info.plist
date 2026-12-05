@@ -13,7 +13,7 @@
   <key>LSUIElement</key>               <true/>
   <key>NSHighResolutionCapable</key>   <true/>
   <!-- Where "Build a Claude Buddy…" leads (the project's page). Empty: the menu item is left out. -->
-  <key>BuddyProjectURL</key>           <string></string>
+  <key>BuddyProjectURL</key>           <string>https://github.com/AminAlam/claude-buddy/blob/main/docs/hardware.md</string>
   <key>NSAppTransportSecurity</key>
   <dict>
     <key>NSAllowsLocalNetworking</key> <true/>

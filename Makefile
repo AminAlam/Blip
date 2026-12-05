@@ -25,7 +25,11 @@
 # Espressif's core (3.x): newer BLE stack than Arduino's own 2.0.x fork, and native arm64 esptool.
 FQBN   ?= esp32:esp32:nano_nora
 SKETCH ?= firmware/buddy
-PORT   ?= $(shell arduino-cli board list 2>/dev/null | awk '$$1 ~ /^\/dev\/(cu\.usbmodem|ttyACM)/ && /nano_nora/ {print $$1; exit}')
+# The board's port: found by arduino-cli, unless given on the command line (make upload PORT=...).
+# A PORT from the environment is ignored: web tools often set PORT=3000.
+ifneq ($(origin PORT),command line)
+  PORT = $(shell arduino-cli board list 2>/dev/null | awk '$$1 ~ /^\/dev\/(cu\.usbmodem|ttyACM)/ && /nano_nora/ {print $$1; exit}')
+endif
 BUILD  := build/$(notdir $(SKETCH))
 
 COMPILE_FLAGS :=

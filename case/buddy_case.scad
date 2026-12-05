@@ -1,4 +1,4 @@
-// Claude Buddy — monitor-top case, draft 2 ("peeker")
+// Claude Buddy — monitor-top case
 //
 // A little robot head that sits on the top edge of the monitor, with two fingers gripping the
 // front bezel. Everything prints without supports on a Bambu A1 (0.4 mm nozzle) and goes together
@@ -7,7 +7,7 @@
 //   back cover     Nano ESP32 mount + USB exit         print back-down
 //   display frame  snaps over the display PCB          print flat
 //   clip           grips the monitor                   print on its side
-//   ears x2, antenna   accent parts, press-fit         (unchanged since draft 1)
+//   ears x2, antenna   accent parts, press-fit
 //
 // How it holds together (all the numbers are in docs/03-case.md):
 //   Nano      drops into four corner seats in the back cover: the USB end tucks under a fixed bar,

@@ -1,4 +1,4 @@
-// Claude Buddy — Phase 1 hardware smoke test
+// Claude Buddy — hardware test: checks the display and the RGB LED before the real firmware
 //
 // Board:   Arduino Nano ESP32 (FQBN esp32:esp32:nano_nora, Pin Numbering "By Arduino pin (default)")
 // Display: Midas MDOB128064WV-YBI — 0.96" SSD1306, 128x64, I2C, 3.3 V

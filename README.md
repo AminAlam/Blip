@@ -29,7 +29,8 @@ shows you at a glance:
 - **What it's working on:** the tool and file ("Edit theme.css"), your prompt, todo progress, the
   turn timer, and how many tools and files the turn touched.
 - **Who needs you:** when a session waits for your approval, the face flashes and names it, even if
-  you're following another session.
+  you're following another session. Without a buddy on the desk, the menu bar app also sends a
+  notification, unless you answer within a few seconds.
 - **Every session at once:** follow the active one automatically, or pin the one you care about.
 - **How much of your plan is left:** the limit closest to running out, when it resets, and a chart
   of the last seven days.

@@ -78,7 +78,7 @@ The icon follows Claude whether or not there is a buddy: it never waits for hard
   50 minutes) or stop it, and picking Message a box for the message. With a buddy plugged in the
   message box is always there, and so is its screen brightness.
 - Try the faces, the control panel, and a gear menu with Show Prompt Text, Start at Login, Animate
-  Menu Bar Icon, Open Log and Quit.
+  Menu Bar Icon, [Notifications](#notifications), Open Log and Quit.
 
 The popover's content is built when it opens and dropped when it closes, so a closed popover costs
 nothing; elapsed times tick once a second while it is open.
@@ -109,6 +109,7 @@ Message…** when Message is picked or a buddy is plugged in, and **Screen Brigh
 always **Session on the Buddy** (**Session in Focus** without one) (Follow the Active Session, or one of the sessions,
 with more than nine, all but the first eight in a *More* submenu; a check mark shows the current choice). The status lines at the top include the plan
 (`Plan: 88% left this week (as of 21:56)`); hover it for every limit and today's output tokens.
+Further down: **Notifications** ([below](#notifications)), Phone Access, and the app's own settings.
 
 macOS shields `~/Documents` from background apps, so the app runs a **copy** of the bridge from
 `~/Library/Application Support/Claude Buddy/bridge`, and keeps its settings in `state.json` there.
@@ -127,6 +128,29 @@ http://127.0.0.1:7337.
 The bridge finds the buddy by itself and reconnects after replugging or reflashing; you can flash
 while it's running. Only one program can use the serial port at a time, so before `make monitor`
 quit Claude Buddy, or untick **Look for a Claude Buddy on USB** in the control panel.
+
+### Notifications
+
+The app tells you when a session needs you: a permission prompt, a question, or a plan to review.
+The notification has the session's name and what it asks ("Asks to run npm test"). Clicking it
+opens the popover.
+
+- **It waits 8 seconds first.** A prompt you answer right away (you were looking at it) never shows
+  up. The notification goes away by itself once the session stops waiting, or ends.
+- **Only without a buddy, by default.** The buddy's face already says so on the desk. **Also While
+  the Buddy Is Plugged In** sends them anyway; it shows once there has been a buddy.
+- **When a Long Task Finishes** (off by default) tells you when a turn of a minute or more ends:
+  your prompt, and "Done in 4 min" or "Stopped with an error after 2 min". It goes away when the
+  session starts working again.
+- **Never while the popover is open** or while you try the faces. A session that is already waiting
+  when the app starts, or when the bridge comes back, doesn't count.
+- **The switches** are under Notifications, in the right-click menu and in the popover's gear menu.
+  **When Claude Needs You** is on by default. macOS asks once whether Claude Buddy may send
+  notifications; if they are off in System Settings, the menu has a way there.
+
+The app posts them itself (`app/Notifier.swift`), from the state the bridge already streams to it;
+the bridge doesn't change. `tools/notifier_test.swift` feeds it states and checks what it would post.
+Claude Code's own notifications, if your editor shows any, are separate.
 
 ## With or without the buddy
 

@@ -152,6 +152,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
   private let bridge = Bridge()
   let model = BuddyModel()
   private lazy var phone = PhoneAccess(model: model)
+  private lazy var notifier = Notifier(model: model,
+                                       isLooking: { [weak self] in self?.popover.isShown ?? false },
+                                       open: { [weak self] in self?.showPopover() })
   private var statusItem: NSStatusItem!
   private var icon: MenuBarFace!
   private var fullScreen: FullScreenWatcher!
@@ -196,6 +199,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
       .sink { [weak self] face, _ in self?.updateIcon(face) }
       .store(in: &subscriptions)
     model.start()
+    notifier.start()
   }
 
   func applicationWillTerminate(_ notification: Notification) {
@@ -213,11 +217,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
       statusItem.menu = nil
     } else if popover.isShown {
       popover.performClose(nil)
-    } else if let button = statusItem.button {
-      popover.contentViewController = makePopoverContent()
-      NSApp.activate(ignoringOtherApps: true)  // so the message field can take typing
-      popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+    } else {
+      showPopover()
     }
+  }
+
+  /// Also what a click on a notification does.
+  private func showPopover() {
+    guard !popover.isShown, let button = statusItem.button else { return }
+    popover.contentViewController = makePopoverContent()
+    NSApp.activate(ignoringOtherApps: true)  // so the message field can take typing
+    popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
   }
 
   /// Built fresh for each opening and dropped on close: a hidden SwiftUI view would keep animating.
@@ -229,7 +239,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
       setAnimateIcon: { [weak self] on in self?.setAnimateIcon(on) },
       openPanel: { [weak self] in self?.popover.performClose(nil); self?.openPanel() },
       openLog: { [weak self] in self?.openLog() },
-      quit: { [weak self] in self?.quit() }))
+      quit: { [weak self] in self?.quit() },
+      setNotify: { [weak self] kind, on in self?.notifier.set(kind, on) }))
     content.sizingOptions = .preferredContentSize
     return content
   }
@@ -414,6 +425,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
     let animate = action("Animate Menu Bar Icon", #selector(toggleAnimateIcon))
     animate.state = MenuBarFace.animate ? .on : .off
     menu.addItem(animate)
+    menu.addItem(notifier.menuItem(hardware: hardware))
     menu.addItem(action("Open Log", #selector(openLog)))
     // the hardware, quietly: one line, and only what applies
     switch hardware {

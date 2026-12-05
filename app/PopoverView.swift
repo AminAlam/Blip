@@ -26,6 +26,7 @@ final class PopoverForm: ObservableObject {
   @Published var brightness: Double = 255
   @Published var loginOn = LoginItem.enabled
   @Published var animateIcon = MenuBarFace.animate
+  @Published var notify: [Notifier.Kind: Bool] = [:]   // switched while the popover is open
   @Published var hovered: String?  // the session row under the pointer
 }
 
@@ -99,6 +100,7 @@ struct PopoverView: View {
   let openPanel: () -> Void
   let openLog: () -> Void
   let quit: () -> Void
+  var setNotify: (Notifier.Kind, Bool) -> Void = { _, _ in }
 
   var body: some View {
     VStack(spacing: 12) {
@@ -231,6 +233,13 @@ struct PopoverView: View {
     model.showMessage(title: form.title, text: form.text)
   }
 
+  private func notify(_ kind: Notifier.Kind) -> Binding<Bool> {
+    Binding(get: { form.notify[kind] ?? kind.isOn }, set: { on in
+      form.notify[kind] = on
+      setNotify(kind, on)
+    })
+  }
+
   // MARK: footer
 
   private var footer: some View {
@@ -253,6 +262,14 @@ struct PopoverView: View {
           form.animateIcon = on
           setAnimateIcon(on)
         }))
+        Menu("Notifications") {
+          Toggle("When Claude Needs You", isOn: notify(.needsYou))
+          Toggle("When a Long Task Finishes", isOn: notify(.done))
+          if let s = model.state, s.hardware != .none {
+            Divider()
+            Toggle("Also While the Buddy Is Plugged In", isOn: notify(.withBuddy))
+          }
+        }
         Button("Open Log", action: openLog)
         if let s = model.state, s.hardware == .away {
           Divider()

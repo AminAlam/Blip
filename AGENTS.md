@@ -16,14 +16,14 @@ guide (`hardware.md`) and the design notes, one file per piece.
 | Path | What | Language |
 |---|---|---|
 | `bridge/` | The bridge: `server.js` (hooks, sessions, HTTP API, serial link to the buddy), `usage.js` (plan usage and token counts, read-only), `plan-refresh.js` (asks Claude Code for fresh plan figures: `claude -p` with one `get_usage` request), `virtual.js` + `buddy.wasm` (the virtual buddy: the firmware, compiled to WebAssembly, whose screen shows when no buddy is plugged in), `public/index.html` (control panel), `install-hooks.js` (the only code that edits `~/.claude/settings.json`), `remote.js` (phone access: the relay link, pairing, held permission requests, the session inboxes), `e2e.js` (its crypto, matched by the app's `E2E.swift`) | Node 20+ (phone access needs 22+, for the built-in WebSocket), ES modules, one optional dependency (`serialport`) |
-| `app/` | The menu bar app: `ClaudeBuddy.swift` (app, menu, runs the bridge), `NodeFinder.swift` (which node runs the bridge), `BuddyModel.swift` (state from the bridge), `MenuBarFace.swift`, `FaceHead.swift`, `PopoverView.swift`, `LoginItem.swift`, `PhoneAccess.swift` (the Phone Access menu and the pairing window); `build.sh` | Swift, built with `swiftc` alone (no Xcode project) |
+| `app/` | The menu bar app: `ClaudeBuddy.swift` (app, menu, runs the bridge), `NodeFinder.swift` (which node runs the bridge), `BuddyModel.swift` (state from the bridge), `MenuBarFace.swift`, `FaceHead.swift`, `PopoverView.swift`, `LoginItem.swift`, `PhoneAccess.swift` (the Phone Access menu and the pairing window), `Notifier.swift` (notifications when a session needs you); `build.sh` | Swift, built with `swiftc` alone (no Xcode project) |
 | `relay/` | The relay: `src/index.js` (a Worker, one Durable Object per Mac, push notifications), `wrangler.toml`; `test/e2e.test.mjs` (bridge, relay and a scripted phone, end to end) | JavaScript (Cloudflare Workers), wrangler |
 | `ios/` | Agent Buddy: `AgentBuddy/Core` (crypto, pairing, the link to each Mac), `AgentBuddy/UI` (SwiftUI), `AgentBuddy/App` (iOS only), `NotificationService/`, `Config/`; `Tools/check.sh` (compiles Core and UI for macOS, renders the screens, builds the interop test) | Swift, SwiftUI, iOS 17; Xcode 16 for the app itself |
 | `firmware/buddy/` | The buddy's firmware: the screens and the JSON line protocol | Arduino C++ (ESP32-S3, U8g2, ArduinoJson) |
 | `firmware/sim/` | The same firmware compiled for the Mac, to draw screens without hardware (`sim.cpp`, `build.sh`), and to WebAssembly for the virtual buddy (`virtual.cpp`, `wasm.sh` → `bridge/buddy.wasm`) | C++ |
 | `firmware/hw_test/` | Wiring smoke test | Arduino C++ |
 | `case/` | The printed head: `buddy_case.scad`, `render.sh`, `check.sh` (collision checks), `bambu_project.py`, `export.sh`; `case/print/` is the committed printable set | OpenSCAD, Python |
-| `tools/` | Screenshots and media: `screens.py` (simulator), `shot.py` (the real buddy, via the bridge), `make_media.sh` (the README's animations in `docs/media`) | Python, sh |
+| `tools/` | Screenshots and media: `screens.py` (simulator), `shot.py` (the real buddy, via the bridge), `make_media.sh` (the README's animations in `docs/media`); `notifier_test.swift` (the app's notification rules) | Python, sh, Swift |
 | `scripts/` | `find-node.sh` (picks the node for the installer and `make app`), `lib.sh` (paths shared by the two scripts below) | sh, bash |
 | `install.sh`, `uninstall.sh` | The installer and uninstaller (macOS and Linux) | bash 3.2 compatible |
 | `docs/` | `01-wiring.md`, `02-bridge.md` (bridge, app, API, protocol), `03-case.md`, `04-screens.md`, `05-phone.md` (phone access: design, security, protocol), `hardware.md` (build your own); `phone-control-plan.md` (how phone access was chosen, and what's next) | |
@@ -119,7 +119,10 @@ HOME=$H BUDDY_PORT=7338 ./uninstall.sh --purge
 - **Bridge**: `node --check bridge/server.js`, run it on 7338 with `BUDDY_DEVICE=off`, send hook
   events, read `/api/state`. Then `make app` if the user wants their app to run the change.
 - **App**: `app/build.sh --no-install` compiles without warnings. Look at what changed in the
-  running app (the popover, the menu) rather than trusting the compiler.
+  running app (the popover, the menu) rather than trusting the compiler. The notification rules
+  have a test that needs no app bundle: `swiftc -parse-as-library -D HARNESS -target
+  "$(uname -m)-apple-macos14.0" -o build/notifier_test app/*.swift tools/notifier_test.swift &&
+  build/notifier_test`.
 - **Firmware and screens**: `make` compiles; `make screens` and look at the PNGs.
   `tools/shot.py` screenshots the buddy through the bridge (the virtual one when none is plugged in).
 - **The virtual buddy follows the firmware**: after any change to `firmware/buddy/` (or to

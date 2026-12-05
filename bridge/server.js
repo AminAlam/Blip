@@ -1,0 +1,1133 @@
+// Claude Buddy bridge
+//
+//   * receives Claude Code hook events at POST /hook, and keeps track of the sessions
+//   * serves the control panel at http://127.0.0.1:7337 and the state the menu bar app shows
+//   * if a Claude Buddy (Arduino Nano ESP32 on USB) is plugged in, keeps it up to date with
+//     newline-delimited JSON. The hardware is optional: without it, nothing here touches a serial port
+//     once a look at the USB ports has found none.
+//
+// Run: npm start   (from this folder)
+// Env: BUDDY_PORT (http port), BUDDY_STATE_FILE (settings file),
+//      BUDDY_DEVICE=off (never look for the hardware), BUDDY_SERIAL (the buddy's serial port, instead of looking for it)
+
+import http from 'node:http';
+import { existsSync } from 'node:fs';
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createUsage, pace } from './usage.js';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const HTTP_PORT = Number(process.env.BUDDY_PORT || 7337);
+const HOST = '127.0.0.1';
+const STATE_FILE = process.env.BUDDY_STATE_FILE || path.join(HERE, '.state.json');
+const NANO_ESP32 = { vendorId: '2341', productId: '0070' };
+const HARDWARE_OFF = /^(off|0|false|no)$/i.test(process.env.BUDDY_DEVICE || '');  // BUDDY_DEVICE=off
+const HANDSHAKE_MS = 3000;                 // a port that hasn't said it is a buddy by then is not one
+const MODES = ['auto', 'claude', 'sessions', 'clock', 'message', 'stats', 'usage', 'timer'];
+const SIMULATIONS = ['sleep', 'idle', 'busy', 'waiting'];
+const STALE_BUSY_MS = 10 * 60_000;        // Stop doesn't fire on Esc: stop showing "working" after 10 min of silence
+const FORGET_SESSION_MS = 3 * 60 * 60_000; // drop sessions we haven't heard from in 3 h
+const FOLLOW_HOLD_MS = 20_000;             // "follow" stays on a session this long after its turn ends, for the summary
+const TIMER_AFTERGLOW_MS = 8000;           // the buddy celebrates the end of a timer this long
+const MIRROR_FPS = 20;                     // screen mirror frame rate while someone watches /api/screen
+const MAX_DEVICE_SESSIONS = 6;             // pips that fit in the buddy's strip
+
+const log = (...a) => console.log(new Date().toLocaleTimeString(), ...a);
+const bootAt = Date.now();
+
+// ------------------------------------------------------------------ settings (persisted)
+
+const settings = {
+  mode: 'auto',
+  message: { title: 'hello', text: 'Hi from Claude Buddy!' },
+  brightness: 255,
+  led: 128,
+  focus: null,          // null = follow the active session, or { id, project, at } = the session you picked
+  showPrompts: true,    // show your prompt text on the buddy, in the popover and in the panel
+  timer: null,          // { endsAt, total (s), label, backTo (mode) } while a countdown runs
+  hardware: true,       // look for a buddy on USB (false: never touch a serial port)
+  buddy: null,          // { fw, at } once a buddy has connected and said hello: this Mac has one
+  today: null,          // today's counters, so they survive a restart
+};
+
+try {
+  Object.assign(settings, JSON.parse(await readFile(STATE_FILE, 'utf8')));
+} catch { /* first run */ }
+if (!MODES.includes(settings.mode)) settings.mode = 'auto';
+
+let saveTimer = null;
+let saveDue = Infinity;
+function saveSettings(delay = 500) {
+  const due = Date.now() + delay;
+  if (saveTimer && saveDue <= due) return;  // a save is already on its way, soon enough
+  clearTimeout(saveTimer);
+  saveDue = due;
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    saveDue = Infinity;
+    mkdir(path.dirname(STATE_FILE), { recursive: true })
+      .then(() => writeFile(STATE_FILE, JSON.stringify({ ...settings, today }, null, 2))).catch(() => {});
+  }, delay);
+}
+
+// ------------------------------------------------------------------ Claude state
+
+// session_id -> session (see newSession). In demo mode ("Try the faces") `demo` stands in for it.
+const sessions = new Map();
+const entries = [];         // recent activity, newest first: { at, text }
+const today = { key: dayKey(), prompts: 0, tools: 0, workMs: 0, hours: new Array(24).fill(0) };
+if (settings.today?.key === today.key) {
+  Object.assign(today, settings.today, { hours: (settings.today.hours || []).concat(new Array(24).fill(0)).slice(0, 24) });
+}
+let simulate = null;        // null = live, or one of SIMULATIONS
+let demo = new Map();       // the pretend sessions while simulate is set
+let demoPin = null;         // a session picked while in demo mode (never saved)
+let followId = null;        // the session "follow" is on
+let lastHookAt = 0;
+let doneAt = 0;             // last "done" celebration, so the app and panel can celebrate too
+
+function dayKey(d = new Date()) {
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+
+function rollDay() {
+  const k = dayKey();
+  if (k !== today.key) Object.assign(today, { key: k, prompts: 0, tools: 0, workMs: 0, hours: new Array(24).fill(0) });
+}
+
+const hhmm = (t) => new Date(t).toTimeString().slice(0, 5);
+const world = () => (simulate ? demo : sessions);
+
+// The display font is ASCII-only, so flatten everything we send.
+function ascii(s, max, keepNewlines = false) {
+  let out = String(s ?? '')
+    .normalize('NFKD').replace(/[̀-ͯ]/g, '')
+    .replace(/[‘’]/g, "'").replace(/[“”]/g, '"')
+    .replace(/…/g, '...').replace(/[–—]/g, '-');
+  out = keepNewlines ? out.replace(/[^\S\n]+/g, ' ') : out.replace(/\s+/g, ' ');
+  out = out.replace(/[^\x20-\x7e\n]/g, '?').trim();
+  return max && out.length > max ? out.slice(0, max - 3) + '...' : out;
+}
+
+const clip = (s, max) => {
+  const t = String(s ?? '').replace(/\s+/g, ' ').trim();
+  return t.length > max ? t.slice(0, max - 1) + '…' : t;
+};
+
+// One line for the activity list and the legacy "msg".
+function toolSummary(name = 'tool', input = {}) {
+  const base = (p) => path.basename(String(p || ''));
+  switch (name) {
+    case 'Bash': return `$ ${String(input.command || '').split('\n')[0]}`;
+    case 'Read': case 'Write': case 'Edit': case 'MultiEdit':
+      return `${name} ${base(input.file_path)}`;
+    case 'NotebookEdit': return `${name} ${base(input.notebook_path)}`;
+    case 'Grep': case 'Glob': return `${name} ${input.pattern || ''}`;
+    case 'WebFetch': try { return `fetch ${new URL(input.url).hostname}`; } catch { return 'fetch'; }
+    case 'WebSearch': return `search ${input.query || ''}`;
+    case 'Task': case 'Agent': return `agent: ${input.description || input.subagent_type || ''}`;
+    case 'TodoWrite': case 'TaskCreate': case 'TaskUpdate': return 'updating todos';
+    case 'AskUserQuestion': return `asks: ${firstQuestion(input)}`;
+  }
+  const mcp = /^mcp__(.+?)__(.+)$/.exec(name);
+  return mcp ? `${mcp[1]}: ${mcp[2]}` : name;
+}
+
+const firstQuestion = (input) => String(input?.questions?.[0]?.question || input?.question || 'a question');
+
+// The same thing as a verb, an object and an icon: how the buddy and the app show an action.
+// Icons: run edit read find web agent todo think mcp (drawn in the firmware).
+function toolAction(name = 'tool', input = {}) {
+  const base = (p) => path.basename(String(p || ''));
+  const act = (verb, obj, icon) => ({ verb, obj: clip(obj, 200), icon });
+  switch (name) {
+    case 'Bash': return act('Run', String(input.command || '').split('\n')[0], 'run');
+    case 'Read': return act('Read', base(input.file_path), 'read');
+    case 'Write': return act('Write', base(input.file_path), 'edit');
+    case 'Edit': case 'MultiEdit': return act('Edit', base(input.file_path), 'edit');
+    case 'NotebookEdit': return act('Edit', base(input.notebook_path), 'edit');
+    case 'Grep': return act('Search', input.pattern || '', 'find');
+    case 'Glob': return act('Find', input.pattern || '', 'find');
+    case 'ToolSearch': return act('Find', input.query || 'tools', 'find');
+    case 'WebFetch': try { return act('Fetch', new URL(input.url).hostname, 'web'); } catch { return act('Fetch', '', 'web'); }
+    case 'WebSearch': return act('Search', input.query || '', 'web');
+    case 'Task': case 'Agent': return act('Agent', input.description || input.subagent_type || '', 'agent');
+    case 'TodoWrite': case 'TaskCreate': case 'TaskUpdate': case 'TaskList': case 'TaskGet':
+      return act('Plan', 'updating the todo list', 'todo');
+    case 'ExitPlanMode': return act('Plan', 'the plan is ready for you', 'todo');
+    case 'AskUserQuestion': return act('Answer', firstQuestion(input), 'think');
+    case 'Skill': return act('Skill', input.skill || '', 'mcp');
+  }
+  const mcp = /^mcp__(.+?)__(.+)$/.exec(name);
+  return mcp ? act('Tool', `${mcp[1]}: ${mcp[2]}`, 'mcp') : act('Tool', name, 'mcp');
+}
+
+const THINKING = { verb: 'Thinking', obj: '', icon: 'think' };
+const EDIT_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
+
+function addEntry(project, text) {
+  entries.unshift({ at: Date.now(), text: `${project}: ${text}` });
+  entries.length = Math.min(entries.length, 20);
+}
+
+function newSession(map, id, project) {
+  // two sessions in one project: the second is "project #2" (the lowest free number, kept for life)
+  const taken = new Set([...map.values()].filter((s) => s.project === project).map((s) => s.n));
+  let n = 1;
+  while (taken.has(n)) n++;
+  const now = Date.now();
+  return {
+    id, project, n,
+    status: 'idle',          // idle | busy | waiting
+    detail: 'ready',         // one line, for lists
+    verb: '', obj: '', icon: '',  // the current action (or the request, while waiting)
+    prompt: '',              // your last prompt
+    startedAt: now, updatedAt: now,
+    since: now,              // when the current status began: the turn (busy), the request (waiting), the rest (idle)
+    turnStart: 0,            // when the turn in progress began (0 = none)
+    tools: 0,                // tool calls this turn
+    files: new Set(),        // files written this turn
+    todos: null,             // { done, total, task } from TodoWrite / TaskCreate / TaskUpdate
+    tasks: new Map(),        // TaskCreate / TaskUpdate bookkeeping
+    result: null,            // how the last turn ended: 'done' | 'error'
+    lastDuration: 0,         // ... and how long it took, ms
+    mode: '',                // permission mode: default | plan | acceptEdits | ...
+  };
+}
+
+const label = (s) => (s.n > 1 ? `${s.project} #${s.n}` : s.project);
+
+function setStatus(s, status, at = Date.now()) {
+  if (s.status !== status) s.since = at;
+  s.status = status;
+}
+
+function setAction(s, a) {
+  s.verb = a.verb; s.obj = a.obj; s.icon = a.icon;
+}
+
+// A turn ended (or we gave up on it): count the time, remember how it went.
+function endTurn(s, result, at = Date.now()) {
+  if (s.turnStart) {
+    s.lastDuration = Math.max(0, at - s.turnStart);
+    today.workMs += s.lastDuration;
+    s.turnStart = 0;
+  }
+  if (result) s.result = result;
+  setStatus(s, 'idle', at);
+  setAction(s, { verb: '', obj: '', icon: '' });
+}
+
+function readTodos(s, name, input = {}) {
+  if (name === 'TodoWrite' && Array.isArray(input.todos)) {
+    const list = input.todos;
+    const current = list.find((t) => t.status === 'in_progress');
+    s.todos = list.length ? {
+      done: list.filter((t) => t.status === 'completed').length,
+      total: list.length,
+      task: clip(current?.activeForm || current?.content || '', 120),
+    } : null;
+    return;
+  }
+  // TaskCreate / TaskUpdate (newer Claude Code): rebuild the same summary from single changes
+  if (name === 'TaskCreate') {
+    const id = String(s.tasks.size ? Math.max(...[...s.tasks.keys()].map(Number).filter(Number.isFinite), 0) + 1 : 1);
+    s.tasks.set(id, { subject: input.subject || '', activeForm: input.activeForm || '', status: 'pending' });
+  } else if (name === 'TaskUpdate') {
+    const id = String(input.taskId ?? '');
+    const t = s.tasks.get(id) || { subject: '', activeForm: '', status: 'pending' };
+    if (input.status === 'deleted') s.tasks.delete(id);
+    else s.tasks.set(id, { ...t, ...(input.subject ? { subject: input.subject } : {}), ...(input.activeForm ? { activeForm: input.activeForm } : {}), ...(input.status ? { status: input.status } : {}) });
+  } else {
+    return;
+  }
+  const list = [...s.tasks.values()];
+  const current = list.find((t) => t.status === 'in_progress');
+  s.todos = list.length ? {
+    done: list.filter((t) => t.status === 'completed').length,
+    total: list.length,
+    task: clip(current?.activeForm || current?.subject || '', 120),
+  } : null;
+}
+
+function onHook(ev) {
+  if (!ev || typeof ev !== 'object' || !ev.hook_event_name) return;
+  rollDay();
+  const now = Date.now();
+  lastHookAt = now;
+  const id = String(ev.session_id || 'unknown');
+  const project = path.basename(ev.cwd || '') || 'claude';
+  let s = sessions.get(id);
+  if (ev.hook_event_name === 'SessionEnd') {
+    sessions.delete(id);
+    if (settings.focus?.id === id) settings.focus = null;  // the session you picked is gone: follow again
+    saveSettings();
+    return push();
+  }
+  if (!s) {
+    s = newSession(sessions, id, project);
+    sessions.set(id, s);
+  }
+  s.project = project;
+  s.updatedAt = now;
+  if (ev.permission_mode) s.mode = String(ev.permission_mode);
+  let done = false;
+
+  switch (ev.hook_event_name) {
+    case 'SessionStart':
+      if (ev.source !== 'compact') { endTurn(s, null); s.detail = 'ready'; }
+      break;
+    case 'UserPromptSubmit':
+      if (s.turnStart) endTurn(s, null);   // the last turn was interrupted
+      setStatus(s, 'busy'); s.since = now; s.turnStart = now;
+      s.detail = 'thinking...'; setAction(s, THINKING);
+      s.prompt = clip(ev.prompt, 500);
+      s.tools = 0; s.files = new Set(); s.result = null;
+      if (s.todos && s.todos.done >= s.todos.total) { s.todos = null; s.tasks = new Map(); }  // a finished list is history
+      today.prompts++; addEntry(project, 'prompt');
+      followId = id;                       // you just talked to this one
+      break;
+    case 'PreToolUse': {
+      if (!s.turnStart) { s.turnStart = now; s.since = now; s.tools = 0; s.files = new Set(); s.result = null; }
+      s.detail = toolSummary(ev.tool_name, ev.tool_input);
+      setAction(s, toolAction(ev.tool_name, ev.tool_input));
+      // a question for you blocks the turn just like a permission prompt does
+      setStatus(s, ev.tool_name === 'AskUserQuestion' ? 'waiting' : 'busy');
+      if (s.status === 'busy') s.since = s.turnStart;
+      s.tools++;
+      if (EDIT_TOOLS.has(ev.tool_name)) s.files.add(String(ev.tool_input?.file_path || ev.tool_input?.notebook_path || ''));
+      readTodos(s, ev.tool_name, ev.tool_input);
+      today.tools++; today.hours[new Date().getHours()]++;
+      addEntry(project, s.detail);
+      break;
+    }
+    case 'PermissionRequest': // fires the moment Claude asks
+      setStatus(s, 'waiting');
+      s.detail = toolSummary(ev.tool_name, ev.tool_input);
+      setAction(s, toolAction(ev.tool_name, ev.tool_input));
+      addEntry(project, `asks: ${s.detail}`);
+      break;
+    case 'PostToolUse':
+    case 'PostToolUseFailure':
+      if (s.status !== 'idle' || s.turnStart) {
+        setStatus(s, 'busy'); s.since = s.turnStart || now;
+        s.detail = 'thinking...'; setAction(s, THINKING);
+      }
+      break;
+    case 'Notification':
+      if (ev.notification_type === 'permission_prompt') {
+        if (s.status !== 'waiting') {
+          setStatus(s, 'waiting');
+          if (!s.obj) setAction(s, { verb: 'Allow', obj: clip(ev.message || '', 200), icon: '' });
+        }
+      } else if (ev.notification_type === 'idle_prompt') {
+        endTurn(s, null); s.detail = 'waiting for you';
+      }
+      break;
+    case 'Stop':
+      endTurn(s, 'done'); s.detail = 'done'; done = true;
+      addEntry(project, 'done');
+      break;
+    case 'StopFailure':
+      endTurn(s, 'error'); s.detail = 'error';
+      addEntry(project, 'error');
+      break;
+    default:
+      break;
+  }
+  saveSettings(15_000);  // today's counters
+  push({ done: done ? label(s) : null });
+}
+
+// ------------------------------------------------------------------ focus: which session the buddy shows
+
+// "Follow" goes where you'd look yourself: a session that needs you, else the one you last talked
+// to while it works (and for a moment after, so you can read how it went), else whoever is busy.
+function chooseFollow() {
+  const map = world();
+  const list = [...map.values()];
+  if (!list.length) return null;
+  const waiting = list.filter((s) => s.status === 'waiting').sort((a, b) => b.since - a.since);
+  if (waiting.length) return waiting[0].id;
+  const cur = map.get(followId);
+  if (cur?.status === 'busy') return cur.id;
+  if (cur?.status === 'idle' && cur.result && Date.now() - cur.since < FOLLOW_HOLD_MS) return cur.id;
+  const busy = list.filter((s) => s.status === 'busy').sort((a, b) => b.since - a.since);
+  if (busy.length) return busy[0].id;
+  if (cur) return cur.id;
+  return list.sort((a, b) => b.updatedAt - a.updatedAt)[0].id;
+}
+
+const pinnedId = () => (simulate ? demoPin : settings.focus?.id) ?? null;
+
+// The session in focus right now: the one you picked if it's around, else the one we follow.
+function focusState() {
+  const map = world();
+  followId = chooseFollow();
+  const pin = pinnedId();
+  const pinned = pin && map.has(pin);
+  return {
+    id: pinned ? pin : followId,
+    following: !pinned,
+    pinned: pin,                                    // may name a session that hasn't reported since a restart
+    pinnedProject: simulate ? (map.get(pin)?.project ?? null) : (settings.focus?.project ?? null),
+  };
+}
+
+function setFocus(id) {
+  const map = world();
+  if (id == null || id === 'follow' || id === 'auto') {
+    if (simulate) demoPin = null; else settings.focus = null;
+    return true;
+  }
+  const s = map.get(String(id));
+  if (!s) return false;
+  if (simulate) demoPin = s.id;
+  else settings.focus = { id: s.id, project: label(s), at: Date.now() };
+  return true;
+}
+
+// Step through: follow -> first session -> ... -> last session -> follow.
+function cycleFocus(step) {
+  const ids = [null, ...byStart(world()).map((s) => s.id)];
+  const i = Math.max(0, ids.indexOf(pinnedId()));
+  setFocus(ids[(i + (step < 0 ? ids.length - 1 : 1)) % ids.length]);
+}
+
+const byStart = (map) => [...map.values()].sort((a, b) => a.startedAt - b.startedAt);
+
+// ------------------------------------------------------------------ what the buddy is told
+
+// The status message the buddy renders. total/running/waiting/msg/entries are Anthropic's Hardware
+// Buddy heartbeat; the rest (daily counters, "focus", "sess", "hours") is ours. See docs/02-bridge.md.
+function heartbeat() {
+  const now = Date.now();
+  const map = world();
+  const list = [...map.values()].sort((a, b) => b.updatedAt - a.updatedAt);
+  const waiting = list.filter((s) => s.status === 'waiting');
+  const busy = list.filter((s) => s.status === 'busy');
+  const tag = (s) => (list.length > 1 ? `${label(s)}: ` : '');
+  let msg;
+  if (waiting.length) msg = `approve: ${tag(waiting[0])}${waiting[0].detail}`;
+  else if (busy.length) msg = `${tag(busy[0])}${busy[0].detail}`;
+  else if (list.length) msg = `${label(list[0])}: ${list[0].detail === 'done' ? 'done' : 'idle'}`;
+  else msg = 'no sessions';
+
+  const fs = focusState();
+  const f = map.get(fs.id);
+  const secs = (t) => Math.max(0, Math.round((now - t) / 1000));
+  const st = (s) => s.status[0];  // b | w | i
+
+  // the strip has room for a few pips: keep the ones that matter, in the order they were opened
+  let shown = byStart(map);
+  if (shown.length > MAX_DEVICE_SESSIONS) {
+    const rank = (s) => (s.id === fs.id ? 0 : s.status === 'waiting' ? 1 : s.status === 'busy' ? 2 : 3);
+    const keep = new Set([...shown].sort((a, b) => rank(a) - rank(b) || b.updatedAt - a.updatedAt).slice(0, MAX_DEVICE_SESSIONS));
+    shown = shown.filter((s) => keep.has(s));
+  }
+
+  const workMs = today.workMs + (simulate ? 0 : busyNowMs(now));
+  const hb = {
+    total: list.length,
+    running: busy.length,
+    waiting: waiting.length,
+    msg: ascii(msg, 70),
+    entries: entries.slice(0, 4).map((e) => ascii(`${hhmm(e.at)} ${e.text}`, 46)),
+    prompts_today: today.prompts,
+    tools_today: today.tools,
+    work_today: Math.round(workMs / 1000),
+    hours: today.hours,
+    sess: shown.map((s) => [ascii(label(s), 18), st(s), s.id === fs.id ? 1 : 0, secs(s.since), ascii(s.verb, 10)]),
+  };
+  if (f) {
+    hb.focus = {
+      id: f.id.slice(0, 12),
+      name: ascii(label(f), 26),
+      st: f.status,
+      pin: !fs.following,
+      verb: ascii(f.verb, 14),
+      obj: ascii(f.obj, 96),
+      ic: f.icon,
+      t: secs(f.since),
+      tools: f.tools,
+      files: f.files.size,
+      ...(f.todos ? { todo: [f.todos.done, f.todos.total], task: ascii(f.todos.task, 60) } : {}),
+      ...(settings.showPrompts && f.prompt ? { prompt: ascii(f.prompt, 110) } : {}),
+      res: f.result || '',
+      dur: Math.round(f.lastDuration / 1000),
+    };
+  }
+  return hb;
+}
+
+// time spent in turns that are still running
+function busyNowMs(now) {
+  let ms = 0;
+  for (const s of sessions.values()) if (s.turnStart) ms += now - s.turnStart;
+  return ms;
+}
+
+// "Try the faces": a small pretend world, so every screen can be seen without waiting for Claude.
+function buildDemo(kind) {
+  const now = Date.now();
+  const map = new Map();
+  const add = (id, project, ago, props) => {
+    const s = newSession(map, id, project);
+    Object.assign(s, { startedAt: now - ago * 1000, updatedAt: now }, props);
+    map.set(id, s);
+    return s;
+  };
+  if (kind === 'sleep') return map;
+  const website = add('demo-website', 'website', 3600, {
+    status: 'busy', since: now - 154_000, turnStart: now - 154_000,
+    detail: 'Edit server.js', verb: 'Edit', obj: 'server.js', icon: 'edit',
+    prompt: 'make the login tests pass', tools: 14, files: new Set(['server.js', 'auth.js', 'auth.test.js']),
+    todos: { done: 3, total: 7, task: 'Fixing the auth tests' }, mode: 'acceptEdits',
+  });
+  if (kind === 'idle') {
+    // finished a while ago, so the buddy is past its summary card and back to its idle face
+    Object.assign(website, {
+      status: 'idle', since: now - 600_000, turnStart: 0, detail: 'done', verb: '', obj: '', icon: '',
+      result: 'done', lastDuration: 252_000, tools: 23, todos: { done: 7, total: 7, task: '' },
+    });
+    return map;
+  }
+  const api = add('demo-api', 'api', 2400, {
+    status: 'idle', since: now - 720_000, detail: 'done', result: 'done', lastDuration: 95_000,
+    prompt: 'add rate limiting to the public endpoints', tools: 9, files: new Set(['limits.ts', 'routes.ts']),
+  });
+  add('demo-docs', 'docs', 900, {
+    status: 'busy', since: now - 31_000, turnStart: now - 31_000,
+    detail: 'Read README.md', verb: 'Read', obj: 'README.md', icon: 'read',
+    prompt: 'update the install guide for the new CLI', tools: 4,
+  });
+  if (kind === 'waiting') {
+    Object.assign(api, {
+      status: 'waiting', since: now - 42_000, turnStart: now - 95_000, result: null,
+      detail: '$ git push origin main', verb: 'Run', obj: 'git push origin main', icon: 'run',
+      prompt: 'ship the rate limiter',
+    });
+  }
+  return map;
+}
+
+// ------------------------------------------------------------------ the buddy (USB serial), optional
+//
+// Three rules, because other people own Nano ESP32s that run other things:
+//   1. A port is a buddy only after the firmware has said so: {"hello":"claude-buddy",...}. Until
+//      then the only thing ever written to it is the question, {"cmd":"hello"}.
+//   2. A port that doesn't answer within HANDSHAKE_MS is closed and left alone until it goes away
+//      and comes back (replugged, reset, reflashed), or you ask for another look.
+//   3. With BUDDY_DEVICE=off, or the "hardware" setting off, no serial port is listed or opened;
+//      if the serialport module can't be loaded, the bridge runs without it.
+
+let serialport;               // the module: undefined = not loaded yet, null = it can't be loaded
+let port = null;
+let opening = false;
+const device = { connected: false, verified: false, path: null, fw: null };
+const rejected = new Set();   // ports that did not answer as a buddy
+const complained = new Set(); // ports we couldn't open: say so once
+
+const hardwareOn = () => !HARDWARE_OFF && settings.hardware !== false && serialport !== null;
+
+// The device as the app and the panel see it. They show hardware controls only when `verified`,
+// a single "unplugged" line when `seen` but not verified, and nothing at all otherwise.
+function publicDevice() {
+  return {
+    enabled: hardwareOn(),          // looking for a buddy at all
+    off: HARDWARE_OFF ? 'env' : settings.hardware === false ? 'setting' : serialport === null ? 'no-serialport' : null,  // why not
+    connected: device.verified,     // a buddy is plugged in and answering (kept for older apps: same as verified)
+    verified: device.verified,
+    checking: device.connected && !device.verified,  // a port is open and being asked who it is
+    seen: Boolean(settings.buddy),  // a buddy has been connected before
+    fw: device.fw,
+    lastFw: settings.buddy?.fw ?? null,
+    path: device.verified ? device.path : null,
+  };
+}
+
+function send(obj) {
+  if (device.verified && port?.isOpen) port.write(JSON.stringify(obj) + '\n');
+}
+
+function sendHeartbeat() {
+  if (device.verified) send(heartbeat());
+}
+
+function sendTime() {
+  if (!device.verified) return;
+  const now = new Date();
+  send({ time: [Math.floor(now.getTime() / 1000), -now.getTimezoneOffset() * 60] });
+}
+
+function sendTimer() {
+  const t = settings.timer;
+  const left = t ? Math.round((t.endsAt - Date.now()) / 1000) : 0;
+  send({ cmd: 'timer', left: Math.max(0, left), total: t?.total ?? 0, label: ascii(t?.label || 'focus', 18) });
+}
+
+function sendSettings() {
+  send({ cmd: 'brightness', value: settings.brightness });
+  send({ cmd: 'led', value: settings.led });
+  send({ cmd: 'message', title: ascii(settings.message.title, 30), text: ascii(settings.message.text, 300, true) });
+  sendTimer();
+  send({ cmd: 'mode', mode: settings.mode });
+}
+
+function celebrate(name = '') {
+  doneAt = Date.now();
+  send({ evt: 'done', name: ascii(name, 26) });
+}
+
+function sendFull() {
+  sendTime();
+  sendSettings();
+  sendHeartbeat();
+  sendUsage();
+}
+
+// ------------------------------------------------------------------ usage: plan limits and the week (usage.js)
+// Kept next to the settings file. Changes go to the buddy and the open panels, at most once a second.
+let usageTimer = null;
+const usage = createUsage({
+  file: path.join(path.dirname(STATE_FILE), path.basename(STATE_FILE).startsWith('.') ? '.usage.json' : 'usage.json'),
+  log,
+  onChange: () => {
+    usageTimer ||= setTimeout(() => { usageTimer = null; sendUsage(); broadcast(); }, 1000);
+  },
+});
+
+// "resets Fri 03:00", "resets in 3h 20m": at most 16 characters, the width of the buddy's small print.
+function resetText(l, now) {
+  if (!l.resetsAt) return '';
+  if (l.expired) return 'has reset';
+  const mins = Math.max(1, Math.round((l.resetsAt - now) / 60_000));
+  if (mins < 60) return `resets in ${mins}m`;
+  if (mins < 24 * 60) return `resets in ${Math.floor(mins / 60)}h ${String(mins % 60).padStart(2, '0')}m`;
+  const d = new Date(l.resetsAt);
+  return `resets ${d.toLocaleDateString('en-US', { weekday: 'short' })} ${hhmm(l.resetsAt)}`;
+}
+
+// The buddy gets ready-made words for anything that needs a calendar, and plain numbers otherwise:
+//   as    how old the plan figures are ("as of 21:56", or "3h ago" once stale)
+//   lim   up to 3 limits, the one closest to running out first:
+//         [label, percent used (-1 = unknown), percent of its window gone (-1 = unknown), reset text,
+//          flags (1 = in force, 2 = nearly out), caption]
+//   days  output tokens per day in thousands, oldest first, today last;  wd  today's weekday (0 = Sunday)
+//   wk    how many of those days, counted from today, fall in the plan's current week (0 = unknown)
+function usageForDevice(now = Date.now()) {
+  const u = usage.view(now);
+  const dayEnd = (key) => { const [y, m, d] = key.split('-').map(Number); return new Date(y, m - 1, d + 1).getTime(); };
+  const msg = {
+    as: '', stale: 0, lim: [],
+    days: u.days.map((d) => Math.round(d.out / 1000)),
+    wd: new Date(now).getDay(),
+    wk: u.weekStart ? u.days.filter((d) => dayEnd(d.day) > u.weekStart).length : 0,
+  };
+  if (u.plan) {
+    const age = now - u.plan.at;
+    msg.stale = age > u.staleMs ? 1 : 0;
+    const mins = Math.round(age / 60_000);
+    msg.as = !msg.stale ? `as of ${hhmm(u.plan.at)}` : mins < 48 * 60 ? `${Math.round(mins / 60)}h ago` : `${Math.round(mins / 1440)}d ago`;
+    msg.lim = u.plan.limits.slice(0, 3).map((l) => {
+      const p = pace(l, now);
+      return [ascii(l.label, 8), l.expired ? -1 : l.used, p === null ? -1 : Math.round(p * 100), ascii(resetText(l, now), 16),
+        (l.active ? 1 : 0) | (l.low && !l.expired ? 2 : 0), ascii(l.caption, 17)];
+    });
+  }
+  return msg;
+}
+
+function sendUsage() {
+  if (device.verified) send({ usage: usageForDevice() });
+}
+
+// Something changed: tell the buddy and the open control panels. A burst of hook events (parallel
+// tools, subagents) becomes one message.
+let pushTimer = null;
+function push({ done = null } = {}) {
+  if (done !== null) celebrate(done);
+  if (pushTimer) return;
+  pushTimer = setTimeout(() => {
+    pushTimer = null;
+    sendHeartbeat();
+    broadcast();
+  }, 40);
+}
+
+// ------------------------------------------------------------------ timer
+
+let timerEnd = null;
+function armTimer() {
+  clearTimeout(timerEnd);
+  const t = settings.timer;
+  if (!t) return;
+  // when it's over (and the buddy has celebrated), go back to what was showing before
+  timerEnd = setTimeout(() => {
+    if (settings.mode === 'timer') {
+      settings.mode = MODES.includes(t.backTo) && t.backTo !== 'timer' ? t.backTo : 'auto';
+      send({ cmd: 'mode', mode: settings.mode });
+    }
+    settings.timer = null;
+    sendTimer();
+    saveSettings();
+    broadcast();
+  }, Math.max(0, t.endsAt - Date.now()) + TIMER_AFTERGLOW_MS);
+}
+armTimer();
+
+function startTimer(minutes, text) {
+  const total = Math.round(Math.max(0, Math.min(180, Number(minutes) || 0)) * 60);
+  const backTo = settings.timer?.backTo ?? (settings.mode === 'timer' ? 'auto' : settings.mode);
+  if (!total) {  // stop
+    settings.timer = null;
+    if (settings.mode === 'timer') settings.mode = MODES.includes(backTo) ? backTo : 'auto';
+  } else {
+    settings.timer = { endsAt: Date.now() + total * 1000, total, label: String(text || 'focus').slice(0, 18), backTo };
+    settings.mode = 'timer';
+  }
+  sendTimer();
+  send({ cmd: 'mode', mode: settings.mode });
+  armTimer();
+}
+
+async function loadSerial() {
+  if (serialport === undefined) {
+    try {
+      serialport = await import('serialport');
+    } catch (e) {
+      serialport = null;
+      log(`no serial port support (${String(e.message).split('\n')[0].split(' imported from')[0]}): running without the buddy hardware`);
+      broadcast();
+    }
+  }
+  return serialport;
+}
+
+// The port to try next, or null. Ports that went away are forgotten, so they get a new chance when they come back.
+async function findDevice(sp) {
+  let present;
+  if (process.env.BUDDY_SERIAL) {
+    present = existsSync(process.env.BUDDY_SERIAL) ? [process.env.BUDDY_SERIAL] : [];
+  } else {
+    present = (await sp.SerialPort.list())
+      .filter((p) => p.vendorId?.toLowerCase() === NANO_ESP32.vendorId && p.productId?.toLowerCase() === NANO_ESP32.productId)
+      .map((p) => p.path.replace('/dev/tty.', '/dev/cu.'));
+  }
+  for (const p of rejected) if (!present.includes(p)) rejected.delete(p);
+  for (const p of complained) if (!present.includes(p)) complained.delete(p);
+  return present.find((p) => !rejected.has(p)) ?? null;
+}
+
+let scanTimer = null;
+function scheduleScan(ms = 2000) {
+  clearTimeout(scanTimer);
+  if (hardwareOn()) scanTimer = setTimeout(scan, ms);
+}
+
+// One look at the USB ports. Runs every 2 s while no buddy is connected (a list costs about 0.3 ms).
+async function scan() {
+  if (port || opening || !hardwareOn()) return;
+  const sp = await loadSerial();
+  if (!sp) return;
+  let p = null;
+  try { p = await findDevice(sp); } catch { /* ignore */ }
+  if (port || opening || !hardwareOn()) return;
+  if (!p) return scheduleScan();
+  open(sp, p);
+}
+
+function open(sp, p) {
+  const link = new sp.SerialPort({ path: p, baudRate: 115200, autoOpen: false });
+  opening = true;
+  link.open((err) => {
+    opening = false;
+    if (err) {
+      if (!complained.has(p)) log(`can't open ${p}: ${err.message}`);
+      complained.add(p);
+      return scheduleScan(3000);
+    }
+    complained.delete(p);
+    if (!hardwareOn()) return link.close();  // switched off while it was opening
+    port = link;
+    Object.assign(device, { connected: true, verified: false, path: p, fw: null });
+    link.pipe(new sp.ReadlineParser({ delimiter: '\n' })).on('data', onDeviceLine);
+    link.on('error', (e) => log(`serial error: ${e.message}`));
+
+    // The handshake. The buddy says hello when it boots and when asked; it may have booted before
+    // we opened the port, so ask. Nothing else is written until it has answered. (Asked three times:
+    // on this setup an answer is only handed over when we next write, see nudgeMirror.)
+    const ask = () => { if (port === link && link.isOpen && !device.verified) link.write('{"cmd":"hello"}\n'); };
+    const asking = [300, 1200, 2100].map((ms) => setTimeout(ask, ms));
+    const giveUp = setTimeout(() => {
+      if (port !== link || device.verified) return;
+      rejected.add(p);
+      log(`${p} did not answer as a Claude Buddy: leaving it alone until it is plugged in again`);
+      link.close();
+    }, HANDSHAKE_MS);
+
+    link.on('close', () => {
+      for (const t of [...asking, giveUp]) clearTimeout(t);
+      const was = device.verified;
+      port = null;
+      Object.assign(device, { connected: false, verified: false, path: null, fw: null });
+      if (was) {
+        lastFrame = null;
+        sendScreen({ fb: null });
+        log('buddy disconnected');
+        broadcast();
+      }
+      runMirror();
+      scheduleScan(1000);
+    });
+  });
+}
+
+function onDeviceLine(line) {
+  line = line.trim();
+  if (!line) return;
+  let msg;
+  try { msg = JSON.parse(line); } catch { msg = null; }
+  if (!device.verified) {
+    // whatever this port says, only one line makes it a buddy
+    if (msg?.hello !== 'claude-buddy') return;
+    device.verified = true;
+    device.fw = String(msg.fw ?? '');
+    settings.buddy = { fw: device.fw, at: Date.now() };
+    saveSettings();
+    log(`buddy verified on ${device.path} (firmware ${device.fw})`);
+    sendFull();
+    runMirror();
+    return broadcast();
+  }
+  if (!msg) return log(`buddy: ${line}`);
+  if (msg.fb) {
+    lastFrame = { fb: msg.fb, c: msg.c ?? 255, at: Date.now() };
+    sendScreen(lastFrame);
+  } else if (msg.hello) {  // it restarted without dropping off USB, or we asked twice
+    if (msg.fw && msg.fw !== device.fw) {
+      device.fw = String(msg.fw);
+      settings.buddy = { fw: device.fw, at: Date.now() };
+      saveSettings();
+    }
+    sendFull();
+    runMirror();
+    broadcast();
+  } else if (msg.ack === 'status' && msg.data) {
+    for (const done of statusWaiters.splice(0)) done(msg.data);
+  } else if (msg.ack && msg.ok === false) {
+    log(`buddy rejected "${msg.ack}"`);
+  }
+}
+
+// The "hardware" setting: off closes the port and stops looking; on looks again, also at ports that were turned down.
+function setHardware(on) {
+  settings.hardware = Boolean(on);
+  rejected.clear();
+  complained.clear();
+  if (hardwareOn()) return scheduleScan(0);
+  clearTimeout(scanTimer);
+  if (port) port.close();
+  log('buddy hardware switched off: not looking at serial ports');
+}
+
+// Ask the buddy how it is doing: firmware, uptime, free heap, frame timing (GET /api/device).
+const statusWaiters = [];
+function deviceStatus(timeout = 1500) {
+  return new Promise((resolve) => {
+    if (!device.verified || !port?.isOpen) return resolve(null);
+    const done = (data) => { clearTimeout(timer); resolve(data); };
+    const timer = setTimeout(() => {
+      const i = statusWaiters.indexOf(done);
+      if (i >= 0) statusWaiters.splice(i, 1);
+      resolve(null);
+    }, timeout);
+    statusWaiters.push(done);
+    send({ cmd: 'status' });
+  });
+}
+
+// ------------------------------------------------------------------ HTTP: control panel + hooks
+
+const clients = new Set();
+
+// A session as the app and the panel see it.
+function publicSession(s, focusId) {
+  return {
+    id: s.id,
+    project: s.project,
+    label: label(s),
+    status: s.status,
+    detail: s.detail,
+    verb: s.verb, obj: s.obj, icon: s.icon,
+    prompt: settings.showPrompts ? s.prompt : '',
+    startedAt: s.startedAt,
+    updatedAt: s.updatedAt,
+    since: s.since,
+    tools: s.tools,
+    files: s.files.size,
+    todos: s.todos,
+    result: s.result,
+    lastDuration: s.lastDuration,
+    mode: s.mode,
+    focused: s.id === focusId,
+  };
+}
+
+function publicState() {
+  const hb = heartbeat();  // also settles who "follow" is on
+  const focus = focusState();
+  const { today: _saved, ...shownSettings } = settings;
+  return {
+    settings: shownSettings,
+    device: publicDevice(),
+    simulate,
+    heartbeat: hb,
+    focus,
+    sessions: byStart(world()).map((s) => publicSession(s, focus.id)),   // in the order they were opened, so rows stay put
+    entries: entries.slice(0, 10),
+    today: { prompts: today.prompts, tools: today.tools, workMs: today.workMs + (simulate ? 0 : busyNowMs(Date.now())), hours: today.hours },
+    usage: usage.view(),
+    lastHookAt,
+    doneAt,
+    now: Date.now(),
+  };
+}
+
+// ------------------------------------------------------------------ screen mirror (GET /api/screen)
+// While anyone watches, keep renewing the buddy's mirror lease; it sends a frame whenever the
+// picture changes. Frames are relayed as-is: {"fb": base64 of U8g2's 1024-byte buffer, "c": contrast}.
+
+const screenClients = new Set();
+let lastFrame = null;
+
+function sendScreen(frame) {
+  const data = `data: ${JSON.stringify(frame)}\n\n`;
+  for (const res of screenClients) res.write(data);
+}
+
+function renewMirror() {
+  if (screenClients.size) send({ cmd: 'mirror', fps: MIRROR_FPS, ms: 3000 });
+}
+
+// On this setup (Node 26, macOS 27, serialport 13) the serial port only hands over what the buddy
+// sent at the moment we write to it: without this, frames arrive in one lump a second (measured).
+// So while someone watches, nudge it with an empty line, which the buddy ignores.
+function nudgeMirror() {
+  if (device.verified && port?.isOpen) port.write('\n');
+}
+
+// The mirror's two timers run only while there is a buddy and someone is watching it.
+let mirrorTimers = null;
+function runMirror() {
+  const on = device.verified && screenClients.size > 0;
+  if (on && !mirrorTimers) {
+    mirrorTimers = [setInterval(renewMirror, 1000), setInterval(nudgeMirror, 40)];
+    renewMirror();
+  } else if (!on && mirrorTimers) {
+    mirrorTimers.forEach(clearInterval);
+    mirrorTimers = null;
+  }
+}
+
+function broadcast() {
+  if (!clients.size) return;
+  const data = `data: ${JSON.stringify(publicState())}\n\n`;
+  for (const res of clients) res.write(data);
+}
+
+const sendJson = (res, code, body) => {
+  res.writeHead(code, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify(body));
+};
+
+function readJson(req, limit = 256 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > limit) { reject(new Error('body too large')); req.destroy(); } else chunks.push(c);
+    });
+    req.on('end', () => {
+      try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); } catch { reject(new Error('invalid JSON')); }
+    });
+    req.on('error', reject);
+  });
+}
+
+// Only this machine, and only our own page (blocks DNS rebinding and drive-by POSTs from websites).
+const allowedHosts = new Set([`127.0.0.1:${HTTP_PORT}`, `localhost:${HTTP_PORT}`]);
+const hostOk = (req) => allowedHosts.has(req.headers.host);
+const originOk = (req) => !req.headers.origin || allowedHosts.has(req.headers.origin.replace(/^https?:\/\//, ''));
+
+const server = http.createServer(async (req, res) => {
+  try {
+    if (!hostOk(req)) return sendJson(res, 403, { error: 'bad host' });
+    const url = new URL(req.url, `http://${req.headers.host}`);
+
+    if (req.method === 'GET') {
+      if (url.pathname === '/') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+        return res.end(await readFile(path.join(HERE, 'public', 'index.html')));
+      }
+      if (url.pathname === '/api/state') return sendJson(res, 200, publicState());
+      if (url.pathname === '/api/device') return sendJson(res, 200, { ...publicDevice(), status: await deviceStatus() });
+      if (url.pathname === '/api/events') {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
+        res.write(`data: ${JSON.stringify(publicState())}\n\n`);
+        clients.add(res);
+        req.on('close', () => clients.delete(res));
+        return;
+      }
+      if (url.pathname === '/api/screen') {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
+        if (lastFrame && Date.now() - lastFrame.at < 2000) res.write(`data: ${JSON.stringify(lastFrame)}\n\n`);
+        if (!device.verified) res.write(`data: ${JSON.stringify({ fb: null })}\n\n`);
+        screenClients.add(res);
+        runMirror();
+        req.on('close', () => {
+          screenClients.delete(res);
+          if (!screenClients.size) send({ cmd: 'mirror', fps: 0 });
+          runMirror();
+        });
+        return;
+      }
+      return sendJson(res, 404, { error: 'not found' });
+    }
+
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
+    if (!originOk(req)) return sendJson(res, 403, { error: 'cross-origin request refused' });
+    const body = await readJson(req);
+
+    switch (url.pathname) {
+      case '/hook':
+        onHook(body);
+        return sendJson(res, 200, { ok: true });
+
+      case '/api/mode':
+        if (!MODES.includes(body.mode)) return sendJson(res, 400, { error: `mode must be one of ${MODES.join(', ')}` });
+        settings.mode = body.mode;
+        send({ cmd: 'mode', mode: settings.mode });
+        break;
+
+      case '/api/focus':   // {"session": "<id>"} picks one, {"session": null} follows, {"cycle": 1 | -1} steps through
+        if (body.cycle) cycleFocus(Number(body.cycle));
+        else if (!setFocus(body.session ?? null)) return sendJson(res, 404, { error: 'no such session' });
+        break;
+
+      case '/api/message':
+        settings.message = { title: String(body.title ?? '').slice(0, 30), text: String(body.text ?? '').slice(0, 300) };
+        settings.mode = 'message';
+        send({ cmd: 'message', title: ascii(settings.message.title, 30), text: ascii(settings.message.text, 300, true) });
+        send({ cmd: 'mode', mode: 'message' });
+        break;
+
+      case '/api/timer':   // {"minutes": 25, "label": "focus"} starts a countdown, {"minutes": 0} stops it
+        startTimer(body.minutes, body.label);
+        break;
+
+      case '/api/settings':
+        if (body.brightness !== undefined) {
+          settings.brightness = Math.max(0, Math.min(255, Number(body.brightness) | 0));
+          send({ cmd: 'brightness', value: settings.brightness });
+        }
+        if (body.led !== undefined) {
+          settings.led = Math.max(0, Math.min(255, Number(body.led) | 0));
+          send({ cmd: 'led', value: settings.led });
+        }
+        if (body.showPrompts !== undefined) settings.showPrompts = Boolean(body.showPrompts);
+        break;
+
+      case '/api/device':   // {"enabled": false} stops looking for the hardware, {"forget": true} forgets there ever was one, {"retry": true} looks again
+        if (body.enabled !== undefined) {
+          if (HARDWARE_OFF && body.enabled) return sendJson(res, 409, { error: 'switched off by BUDDY_DEVICE=off' });
+          setHardware(body.enabled);
+        }
+        if (body.forget) {
+          if (device.verified) return sendJson(res, 409, { error: 'the buddy is plugged in' });
+          settings.buddy = null;
+        }
+        if (body.retry) { rejected.clear(); complained.clear(); scheduleScan(0); }
+        break;
+
+      case '/api/simulate':
+        if (body.state === 'done') {
+          // play the celebration; in a demo the session in focus finishes its turn, live stays live
+          const f = simulate ? demo.get(focusState().id) : null;
+          if (f && f.status !== 'idle') {
+            f.lastDuration = Date.now() - (f.turnStart || f.since);
+            Object.assign(f, { status: 'idle', since: Date.now(), turnStart: 0, result: 'done', detail: 'done', verb: '', obj: '', icon: '' });
+            if (f.todos) f.todos = { done: f.todos.total, total: f.todos.total, task: '' };
+          }
+          if (simulate === 'busy' || simulate === 'waiting') simulate = 'idle';
+          celebrate(f ? label(f) : simulate ? 'website' : '');
+        } else if (body.state === 'peek') {
+          send({ cmd: 'peek' });  // the clock's peeking buddy, now instead of in a few minutes
+        } else if (body.state === null || body.state === 'live') {
+          simulate = null;
+          demoPin = null;
+        } else if (SIMULATIONS.includes(body.state)) {
+          simulate = body.state;
+          demo = buildDemo(simulate);
+          if (demoPin && !demo.has(demoPin)) demoPin = null;
+          followId = 'demo-website';  // as if you had just prompted it
+        } else {
+          return sendJson(res, 400, { error: 'unknown state' });
+        }
+        break;
+
+      default:
+        return sendJson(res, 404, { error: 'not found' });
+    }
+    saveSettings();
+    sendHeartbeat();
+    broadcast();
+    sendJson(res, 200, { ok: true });
+  } catch (e) {
+    sendJson(res, 400, { error: e.message });
+  }
+});
+
+server.on('error', (e) => {
+  if (e.code === 'EADDRINUSE') console.error(`Port ${HTTP_PORT} is busy: is the bridge already running?`);
+  else console.error(e);
+  process.exit(1);
+});
+
+server.listen(HTTP_PORT, HOST, () => {
+  log(`Claude Buddy bridge: http://${HOST}:${HTTP_PORT}`);
+  if (HARDWARE_OFF) log('BUDDY_DEVICE=off: not looking for the buddy hardware');
+  else if (settings.hardware === false) log('buddy hardware is switched off in the settings: not looking at serial ports');
+  scan();
+  usage.start();
+});
+
+// keepalive heartbeat (the buddy treats 30 s of silence as "bridge offline"), clock resync, stale sessions
+setInterval(sendHeartbeat, 10_000);
+// SSE comments keep idle streams from timing out in clients
+setInterval(() => { for (const res of [...clients, ...screenClients]) res.write(': ping\n\n'); }, 15_000);
+setInterval(sendTime, 10 * 60_000);
+setInterval(sendUsage, 60_000);  // its ages and countdowns are words, so they need refreshing
+// "follow" moves on by itself when a hold runs out
+let lastFocusId = null;
+setInterval(() => {
+  const id = focusState().id;
+  if (id !== lastFocusId) { lastFocusId = id; push(); }
+}, 2000);
+setInterval(() => {
+  const now = Date.now();
+  let changed = false;
+  for (const s of sessions.values()) {
+    if (s.status !== 'idle' && now - s.updatedAt > STALE_BUSY_MS) {
+      endTurn(s, null, s.updatedAt); s.since = now; s.detail = 'idle'; changed = true;
+    }
+    if (now - s.updatedAt > FORGET_SESSION_MS) { sessions.delete(s.id); changed = true; }
+  }
+  // a session you picked that never came back after a restart
+  const pin = settings.focus;
+  if (pin && !sessions.has(pin.id) && now - Math.max(pin.at || 0, bootAt) > FORGET_SESSION_MS) { settings.focus = null; changed = true; saveSettings(); }
+  rollDay();
+  if (changed) push();
+}, 30_000);

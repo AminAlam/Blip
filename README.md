@@ -1,0 +1,175 @@
+# Claude Buddy
+
+**A little face that shows what Claude Code is doing.** Use it in your Mac's menu bar or, if you
+build one, on a tiny robot head on top of your monitor.
+
+<p align="center">
+  <img src="docs/media/buddy-story.gif" width="607" alt="The buddy's screen: Claude edits theme.css, then another session needs you, then the turn finishes and the buddy celebrates">
+</p>
+
+<p align="center"><b>Give this to your coding agent</b> (Claude Code, or any agent that can run commands):</p>
+
+```text
+Install Claude Buddy for me: git clone https://github.com/OWNER/claude-buddy and follow its INSTALL.md step by step, asking me where it says to.
+```
+
+<p align="center">
+  <img src="docs/media/popover.gif" width="396" alt="The menu bar popover: the session in focus, all sessions, and how much of the plan is left">
+  &nbsp;&nbsp;
+  <img src="docs/media/case-turntable.gif" width="300" alt="The 3D-printed head turning on its monitor clip">
+</p>
+
+## What it does
+
+Claude Buddy watches your Claude Code sessions in the terminal, VS Code or the desktop app, and
+shows you at a glance:
+
+- **What Claude is doing:** asleep, thinking, working, *needs you*, or done. The face acts it out.
+- **What it's working on:** the tool and file ("Edit theme.css"), your prompt, todo progress, the
+  turn timer, and how many tools and files the turn touched.
+- **Who needs you:** when a session waits for your approval, the face flashes and names it, even if
+  you're following another session.
+- **Every session at once:** follow the active one automatically, or pin the one you care about.
+- **How much of your plan is left:** the limit closest to running out, when it resets, and a chart
+  of the last seven days.
+
+There are three pieces. Only the first is required:
+
+| Piece | What it is | Runs on |
+|---|---|---|
+| **Bridge** | A small Node program. Claude Code's hooks report to it. It keeps track of your sessions and serves a control panel at http://127.0.0.1:7337. | macOS, Linux, Windows (WSL) |
+| **Menu bar app** | The animated face in your menu bar, with a popover for the details. It runs the bridge for you. **No hardware needed.** | macOS 14+ |
+| **The buddy** | A desk gadget: an Arduino Nano ESP32, a 0.96" yellow/blue OLED, and a 3D-printed head that clips onto your monitor. About €50 in parts, with no soldering and no screws. | anything that runs the bridge |
+
+<p align="center">
+  <img src="docs/media/menubar.gif" width="300" alt="The menu bar icon going from asleep to working to needs you to done">
+</p>
+
+## Install
+
+The easiest way is to paste the sentence above into your coding agent. It follows
+[INSTALL.md](INSTALL.md), asks which setup you want, and asks before it changes your Claude Code
+settings.
+
+To do it yourself:
+
+```bash
+git clone https://github.com/OWNER/claude-buddy ~/claude-buddy
+cd ~/claude-buddy
+./install.sh            # macOS: the menu bar app. Linux: the bridge as a service.
+```
+
+Then start a new Claude Code session; the face follows it.
+
+- `./install.sh --dry-run` shows everything it would do, including the exact change to
+  `~/.claude/settings.json`.
+- `./install.sh --help` lists the options (`--bridge-only`, `--no-hooks`, `--no-hardware`, …).
+- `./uninstall.sh` removes it all again (`--purge` also deletes its settings).
+
+**Needs:** Node 20+; for the menu bar app also the Xcode command line tools
+(`xcode-select --install`). The installer checks for them and says how to get anything missing.
+
+### Pick your setup
+
+| Setup | Command | What you get |
+|---|---|---|
+| **Menu bar only** (most people) | `./install.sh` | The face in the menu bar, the popover, the control panel. No hardware controls anywhere until a buddy is plugged in. |
+| **Menu bar and the buddy** | `./install.sh`, then plug the buddy in | All of the above. When the buddy is plugged in, the popover also shows its live screen and the controls for it. |
+| **The buddy without the Mac app** (Linux, WSL, or a Mac without the menu bar icon) | `./install.sh --bridge-only` | The bridge runs as a background service, and you control the buddy from the web control panel. |
+
+### What the installer changes
+
+- It adds a few **hooks** to `~/.claude/settings.json`, after showing you the change and making a
+  backup. Each hook sends Claude Code's event to the bridge on `127.0.0.1`, in the background, and
+  never slows Claude down.
+- On macOS it installs **Claude Buddy.app** in `~/Applications` with a login item. With
+  `--bridge-only` it sets up a **launchd agent** (macOS) or a **systemd user service** (Linux).
+  Without systemd, it starts the bridge in the background instead.
+- It never uses `sudo`.
+
+## Build the buddy
+
+<p align="center">
+  <img src="docs/media/case-assembly.gif" width="640" alt="The case assembling itself: display, frame, Nano, clip, cover, ears and antenna">
+</p>
+
+| You need | About |
+|---|---|
+| Arduino Nano ESP32 **with headers** (ABX00083) | €22 / $19 |
+| Midas MDOB128064WV-YBI 0.96" OLED (yellow/blue, SSD1306, I²C) | €14 |
+| 4 female-to-female jumper wires, a USB-C data cable | a few € |
+| ~60 g of PLA in two colours (any FDM printer with a 0.4 mm nozzle) | €1–2 |
+
+The full guide is **[docs/hardware.md](docs/hardware.md)**. It covers:
+
+1. the parts list and where to buy, and whether a generic 0.96" OLED fits;
+2. wiring;
+3. flashing the firmware on macOS, Linux or Windows;
+4. printing (the files to print are in [`case/print/`](case/print), with a ready-made Bambu Studio project);
+5. assembly.
+
+Print the fit tests first: four short plates (about 20 minutes each) check every snap fit on your printer.
+
+<p align="center">
+  <img src="docs/media/screens-tour.gif" width="607" alt="The buddy's other screens: clock, sessions, today, plan usage, timer">
+</p>
+
+The buddy has no buttons. You pick its screen from the menu bar or the control panel:
+
+- **Auto** (the default): the session in focus while Claude works or waits, the clock otherwise.
+- **Claude:** always the session in focus. In every mode except Message, the yellow strip lights up when anyone needs you.
+- **Sessions:** all sessions at a glance.
+- **Clock**, with the buddy peeking up now and then.
+- **Today:** your prompts, tool calls and working time.
+- **Usage:** how much of your plan is left.
+- **Timer** and **Message**.
+
+The design of every screen is in [docs/04-screens.md](docs/04-screens.md).
+
+## How it works
+
+```
+Claude Code ──hooks──▶ bridge (127.0.0.1:7337) ──▶ menu bar app (macOS)
+ (CLI, VS Code,          │  sessions, focus,    ──▶ control panel (any browser)
+  desktop app)           │  usage, today        ──▶ the buddy (USB serial, JSON lines)
+                         └─ reads Claude Code's local files for plan usage and the week's chart
+```
+
+- **Everything stays on your machine.** The bridge listens on `127.0.0.1` only and makes no network
+  calls. Requests from web pages are refused.
+- **Plan usage** comes from the usage figures Claude Code caches on disk. That file is
+  undocumented, so a Claude Code update could change it; the buddy then just says it has no plan
+  data. The **week's chart** counts output tokens in your local session transcripts: only the
+  numbers, never your messages.
+- **The buddy** counts as one only after its firmware answers the bridge's hello, so other Arduino
+  boards on your desk are left alone. Hardware users can switch USB scanning off entirely.
+
+## Documentation
+
+| | |
+|---|---|
+| [INSTALL.md](INSTALL.md) | Installing, step by step (what your agent follows), troubleshooting, uninstalling |
+| [docs/hardware.md](docs/hardware.md) | Building the buddy: parts, wiring, flashing, printing, assembly |
+| [docs/02-bridge.md](docs/02-bridge.md) | The bridge, the menu bar app, the control panel, hooks, usage, the wire protocol, running as a service |
+| [docs/04-screens.md](docs/04-screens.md) | The screen design, state by state |
+| [docs/03-case.md](docs/03-case.md) | The case design: mechanisms, the model checks, every parameter |
+| [docs/01-wiring.md](docs/01-wiring.md) | The hardware smoke test |
+| [AGENTS.md](AGENTS.md) | For agents (and people) working on the code: layout, builds, tests, rules |
+
+## Working on it
+
+```bash
+make bridge        # run the bridge by hand (quit the menu bar app first: one port, one owner)
+make app           # build and install the menu bar app
+make upload        # flash the buddy (arduino-cli)
+make screens       # draw every screen with the firmware compiled for the Mac: no buddy needed
+make case          # render the case, export STLs and the Bambu Studio projects (OpenSCAD)
+make media         # rebuild the animations in this README
+```
+
+The layout, the requirements of each piece and the house rules are in [AGENTS.md](AGENTS.md).
+
+## License and credits
+
+[MIT](LICENSE). This is an unofficial fan project. It is not affiliated with, endorsed by or
+supported by Anthropic. Claude and Claude Code are trademarks of Anthropic.

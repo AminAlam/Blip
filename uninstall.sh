@@ -1,0 +1,185 @@
+#!/usr/bin/env bash
+# Removes Claude Buddy: the menu bar app and its login item, the bridge service (launchd or
+# systemd), the bridge's copy, and the Claude Code hooks. Your settings and usage history stay
+# unless you add --purge. Safe to run again. Never uses sudo.
+[ -n "${BASH_VERSION:-}" ] || exec bash "$0" "$@"   # also when started as `sh uninstall.sh`
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+. "$ROOT/scripts/lib.sh"
+
+usage() {
+  cat <<'EOF'
+Removes Claude Buddy.
+
+Usage: ./uninstall.sh [options]
+
+  --purge        also delete Claude Buddy's own settings (state.json), usage history and log
+  --keep-hooks   leave the hooks in ~/.claude/settings.json (to switch setups:
+                 ./uninstall.sh --keep-hooks, then ./install.sh with the other one)
+  --dry-run      show what would be removed; change nothing
+  -h, --help     this help
+
+Removes: the hooks (only ours, via bridge/install-hooks.js --uninstall, after a backup),
+~/Applications/Claude Buddy.app and its login item, the launchd agent or systemd user
+service, and the bridge's copy. Keeps, unless --purge: Claude Buddy's state.json and
+usage.json. The rest of ~/.claude/settings.json is never touched.
+EOF
+}
+
+PURGE=0 KEEP_HOOKS=0 DRY=0
+for arg in "$@"; do
+  case "$arg" in
+    --purge) PURGE=1 ;;
+    --keep-hooks) KEEP_HOOKS=1 ;;
+    --dry-run) DRY=1 ;;
+    -h|--help) usage; exit 0 ;;
+    *) printf 'Unknown option: %s\n\n' "$arg" >&2; usage >&2; exit 2 ;;
+  esac
+done
+[ "$(id -u)" != 0 ] || die "Run this as yourself, not as root or with sudo."
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/claude-buddy-uninstall.XXXXXX")
+trap 'rm -rf "$TMP"' EXIT
+
+# the port of the installed bridge service (or else the one our hooks report to), unless BUDDY_PORT
+# says otherwise
+if [ -z "${BUDDY_PORT:-}" ]; then
+  if [ -n "$PLIST" ] && [ -f "$PLIST" ]; then
+    PORT=$(plutil -extract EnvironmentVariables.BUDDY_PORT raw "$PLIST" 2>/dev/null || echo "$PORT")
+  elif [ -n "$UNIT" ] && [ -f "$UNIT" ]; then
+    PORT=$(sed -n 's/.*"BUDDY_PORT=\([0-9]*\)".*/\1/p' "$UNIT" | head -n 1); PORT=${PORT:-7337}
+  elif [ -f "$SETTINGS" ]; then
+    PORT=$(sed -n 's|.*--data-binary @- http://127\.0\.0\.1:\([0-9]*\)/hook.*|\1|p' "$SETTINGS" | head -n 1); PORT=${PORT:-7337}
+  fi
+fi
+
+echo "Claude Buddy: uninstalling."
+[ "$DRY" = 0 ] || echo "Dry run: nothing will be changed."
+
+hooks_left=0
+# --- the hooks: only ours, through the same script that added them (it backs the file up first)
+say "Claude Code hooks ($(tilde "$SETTINGS"))"
+if [ "$KEEP_HOOKS" = 1 ]; then
+  note "kept (--keep-hooks)"
+elif [ ! -f "$SETTINGS" ] || ! grep -q '127\.0\.0\.1:[0-9]*/hook' "$SETTINGS"; then
+  ok "none of ours there"
+elif NODE=$("$ROOT/scripts/find-node.sh" 2>/dev/null); then
+  if [ "$DRY" = 1 ]; then
+    if "$NODE" "$ROOT/bridge/install-hooks.js" --uninstall --dry-run > "$TMP/after.json" 2> "$TMP/hooks.err"; then
+      "$NODE" -e 'const fs = require("fs"); process.stdout.write(JSON.stringify(JSON.parse(fs.readFileSync(process.argv[1], "utf8")), null, 2) + "\n")' \
+        "$SETTINGS" > "$TMP/before.json"
+      would "make this change (after a backup):"
+      { diff -u --label "~/.claude/settings.json (now)" --label "~/.claude/settings.json (without the hooks)" \
+          "$TMP/before.json" "$TMP/after.json" || true; } | sed 's/^/    /'
+    else
+      sed 's/^/       /' "$TMP/hooks.err"; warn "the real run will leave the hooks in place until the file is fixed"
+    fi
+  elif "$NODE" "$ROOT/bridge/install-hooks.js" --uninstall > "$TMP/hooks.out" 2>&1; then
+    sed 's/^/       /' "$TMP/hooks.out"
+  else
+    sed 's/^/       /' "$TMP/hooks.out"
+    warn "the hooks are still there. Fix the file (above), then run ./uninstall.sh again for them."
+    hooks_left=1
+  fi
+else
+  warn "no Node.js to remove them with. Remove them by hand: in $(tilde "$SETTINGS"), delete every hook"
+  note "whose command contains 127.0.0.1:$PORT/hook (or restore a backup: $(tilde "$SETTINGS").claude-buddy-backup-*)."
+fi
+
+# --- the menu bar app (macOS)
+if [ -n "$APP" ]; then
+  say "Menu bar app ($(tilde "$APP"))"
+  if [ ! -d "$APP" ]; then ok "not installed"
+  elif [ "$DRY" = 1 ]; then would "turn off its login item, quit it and delete it"
+  else
+    "$APP/Contents/MacOS/ClaudeBuddy" --login off 2>/dev/null | sed 's/^/       /' || true
+    if pgrep -f "$(rx "$APP/Contents/MacOS/ClaudeBuddy")" >/dev/null 2>&1; then   # this one, not another account's
+      osascript -e 'quit app id "local.claude-buddy.menubar"' >/dev/null 2>&1 || true
+      sleep 1
+      pkill -f "$(rx "$APP/Contents/MacOS/ClaudeBuddy")" 2>/dev/null || true
+    fi
+    pkill -f "$BRIDGE_RX" 2>/dev/null || true   # its bridge, if it outlived it
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
+      -u "$APP" >/dev/null 2>&1 || true
+    rm -rf "$APP"
+    ok "removed (and its login item)"
+  fi
+fi
+
+# --- the bridge service
+if [ -n "$PLIST" ]; then
+  say "Bridge service (launchd agent $LABEL)"
+  # only ours: the label belongs to the user, so another home folder's install can hold it
+  loaded=$(launchd_path)
+  [ -z "$loaded" ] || [ "$loaded" = "$PLIST" ] ||
+    note "the one loaded now comes from $loaded, another home folder's install: left alone"
+  if [ ! -f "$PLIST" ] && [ "$loaded" != "$PLIST" ]; then ok "not installed"
+  elif [ "$DRY" = 1 ]; then would "stop it and delete $(tilde "$PLIST")"
+  else
+    if [ "$loaded" = "$PLIST" ]; then launchd_stop; rm -f "$PLIST"; ok "stopped and removed"
+    else rm -f "$PLIST"; ok "removed $(tilde "$PLIST") (it wasn't loaded)"
+    fi
+  fi
+fi
+if [ -n "$UNIT" ]; then
+  say "Bridge service (systemd user unit $UNIT_NAME)"
+  if [ ! -f "$UNIT" ]; then ok "not installed"
+  elif [ "$DRY" = 1 ]; then would "stop and disable it, delete $(tilde "$UNIT")"
+  else
+    if has_systemd; then systemctl --user disable --now "$UNIT_NAME" 2>/dev/null || true; fi
+    rm -f "$UNIT"
+    if has_systemd; then systemctl --user daemon-reload || true; fi
+    ok "stopped and removed"
+  fi
+  # started without systemd (WSL without systemd)
+  if pgrep -f "$BRIDGE_RX" >/dev/null 2>&1; then
+    if [ "$DRY" = 1 ]; then would "stop the bridge running in the background"
+    else pkill -f "$BRIDGE_RX" || true; ok "stopped the bridge running in the background"
+    fi
+  fi
+fi
+
+# --- files
+say "Files in $(tilde "$DATA")"
+if [ ! -d "$DATA" ]; then ok "none"
+elif [ "$PURGE" = 1 ]; then
+  if [ "$DRY" = 1 ]; then would "delete $(tilde "$DATA") (settings, usage history) and the log"
+  else
+    rm -rf "$DATA"
+    [ -z "$APP" ] || rm -f "$LOG"
+    ok "deleted, with Claude Buddy's settings and usage history (--purge)"
+  fi
+else
+  if [ ! -e "$DATA/bridge" ] && [ ! -e "$DATA/node-path" ]; then ok "the bridge's copy is gone already"
+  elif [ "$DRY" = 1 ]; then would "delete the bridge's copy ($(tilde "$DATA/bridge")) and node-path"
+  else rm -rf "$DATA/bridge" "$DATA/bridge.new" "$DATA/node-path"; ok "deleted the bridge's copy"
+  fi
+  kept=$(cd "$DATA" 2>/dev/null && ls -A | grep -v -x -e bridge -e bridge.new -e node-path | tr '\n' ' ' || true)
+  [ -z "$kept" ] || note "kept Claude Buddy's settings and history: $kept(./uninstall.sh --purge deletes them)"
+fi
+
+# --- done?
+if [ "$DRY" = 1 ]; then
+  echo
+  echo "Dry run finished: nothing was changed. To uninstall: $([ -z "${BUDDY_PORT:-}" ] || echo "BUDDY_PORT=$BUDDY_PORT ")./uninstall.sh$([ "$PURGE" = 0 ] || echo ' --purge')$([ "$KEEP_HOOKS" = 0 ] || echo ' --keep-hooks')"
+  exit 0
+fi
+say "Checking"
+case "$(probe_port)" in
+  ours) warn "a Claude Buddy bridge still answers on 127.0.0.1:$PORT. This uninstaller didn't start it: one run by hand"
+        note "(make bridge, npm start), or another user's. If it is yours, stop it where it was started." ;;
+  *) ok "nothing answers on 127.0.0.1:$PORT any more" ;;
+esac
+backups=$({ ls "$SETTINGS".claude-buddy-backup-* 2>/dev/null || true; } | wc -l | tr -d ' ')
+if [ "$backups" != 0 ]; then
+  note "kept: $backups backup(s) of settings.json, one from before each change: $(tilde "$SETTINGS").claude-buddy-backup-*"
+  note "(the time in each name is UTC). Delete them once you don't need them."
+fi
+echo
+if [ "$hooks_left" = 1 ]; then
+  echo "Claude Buddy is uninstalled, except for its hooks in $(tilde "$SETTINGS") (see above)."
+  exit 1
+fi
+if [ "$KEEP_HOOKS" = 1 ]; then echo "Claude Buddy is uninstalled; its hooks stay in $(tilde "$SETTINGS") (--keep-hooks)."
+else echo "Claude Buddy is uninstalled. Claude Code sessions that are already open keep their hooks until they end."
+fi

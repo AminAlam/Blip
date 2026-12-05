@@ -1,0 +1,615 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude Buddy</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --card: #ffffff; --ink: #1f1e1c; --muted: #6f6b64; --line: #e4e1da;
+    --accent: #d97757; --accent-ink: #ffffff; --ok: #2f9e5b; --warn: #e08a00;
+    --oled-yellow: #ffd84a; --oled-blue: #5ec8ff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #171614; --card: #22211e; --ink: #eeebe5; --muted: #a29d94; --line: #34322e; }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 28px 20px 60px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  h1 { font-size: 22px; margin: 0; letter-spacing: -0.01em; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 12px; font-weight: 600; }
+  .pills { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pill { font-size: 13px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); color: var(--muted); }
+  .pill::before { content: "●"; margin-right: 6px; color: var(--muted); }
+  .pill.on::before { color: var(--ok); }
+  .pill.warn::before { color: var(--warn); }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px; margin-top: 16px; }
+
+  /* mock of the 0.96" panel: 128x64, yellow top 16 rows, blue below */
+  .screen { width: 100%; max-width: 384px; aspect-ratio: 2 / 1; margin: 0 auto; background: #000; border-radius: 10px;
+            border: 6px solid #111; display: grid; grid-template-rows: 1fr 3fr; overflow: hidden;
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .screen .band { color: var(--oled-yellow); padding: 4px 10px; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; align-self: center; }
+  .screen .body { color: var(--oled-blue); display: grid; place-items: center; text-align: center; padding: 6px 10px; font-size: 15px; }
+  .screen .big { font-size: 34px; letter-spacing: .04em; }
+  /* the live mirror: the buddy's real frame buffer, 1 canvas pixel per OLED pixel */
+  .screen { position: relative; }
+  .screen canvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
+  .screen.live .band, .screen.live .body { visibility: hidden; }
+  .caption { text-align: center; color: var(--muted); font-size: 13px; margin-top: 8px; }
+
+  .modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; }
+  .mode { text-align: left; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: transparent;
+          color: var(--ink); cursor: pointer; font: inherit; }
+  .mode b { display: block; font-size: 15px; }
+  .mode span { display: block; font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+  .mode[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .mode[aria-pressed="true"] b { color: var(--accent); }
+
+  label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
+  input[type=text], textarea { width: 100%; font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
+                               background: var(--bg); color: var(--ink); }
+  textarea { min-height: 76px; resize: vertical; }
+  .row { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
+  .row label { margin: 0; min-width: 120px; }
+  input[type=range] { flex: 1; accent-color: var(--accent); }
+  .hint { font-size: 12.5px; color: var(--muted); }
+  button.primary { margin-top: 12px; padding: 8px 16px; border-radius: 8px; border: 0; background: var(--accent); color: var(--accent-ink);
+                   font: inherit; font-weight: 600; cursor: pointer; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
+  .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+
+  ul.list { list-style: none; margin: 0; padding: 0; }
+  ul.list li { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 14px; }
+  ul.list li:first-child { border-top: 0; }
+  ul.list .meta { color: var(--muted); white-space: nowrap; }
+  .status { font-weight: 600; }
+  .status.busy { color: var(--accent); } .status.waiting { color: var(--warn); } .status.idle { color: var(--muted); }
+  .empty { color: var(--muted); font-size: 14px; }
+
+  /* sessions: click one to keep the buddy on it */
+  .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+  .section-head h2 { margin: 0; }
+  .sessions { display: grid; gap: 8px; }
+  .session { display: block; width: 100%; text-align: left; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line);
+             background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
+  .session:hover { border-color: var(--muted); }
+  .session[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: color-mix(in srgb, var(--accent) 7%, transparent); }
+  .session .top { display: flex; align-items: baseline; gap: 8px; }
+  .session .name { font-weight: 600; }
+  .session .badge { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; padding: 1px 7px; border-radius: 999px; }
+  .badge.busy { color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, transparent); }
+  .badge.waiting { color: var(--warn); background: color-mix(in srgb, var(--warn) 18%, transparent); }
+  .badge.idle { color: var(--muted); background: color-mix(in srgb, var(--muted) 14%, transparent); }
+  .session .when { margin-left: auto; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .session .pin { font-size: 12px; color: var(--accent); white-space: nowrap; }
+  .session .act { margin-top: 4px; font: 13px ui-monospace, Menlo, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .session .act .obj { color: var(--muted); }
+  .session .prompt { margin-top: 4px; font-size: 13px; font-style: italic; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .session .meta { margin-top: 5px; font-size: 12.5px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+  .todo { display: inline-flex; gap: 2px; width: 160px; }
+  .todo i { flex: 1; height: 5px; border-radius: 2px; background: var(--line); }
+  .todo i.done { background: var(--accent); }
+  .todo i.now { background: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+
+  /* today */
+  .stats { display: flex; gap: 28px; flex-wrap: wrap; }
+  .stats div b { display: block; font-size: 24px; letter-spacing: -0.01em; }
+  .stats div span { font-size: 12.5px; color: var(--muted); }
+  .hours { display: grid; grid-template-columns: repeat(24, 1fr); gap: 3px; align-items: end; height: 56px; margin-top: 14px; }
+  .hours i { background: var(--accent); border-radius: 2px 2px 0 0; min-height: 1px; opacity: .85; }
+  .hours i.zero { background: var(--line); }
+  .hours i.now { opacity: 1; outline: 1px solid var(--ink); outline-offset: 1px; }
+  /* usage */
+  .usage-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+  .asof { font-size: 12.5px; color: var(--muted); }
+  .asof.stale { color: #d98a1f; }
+  .limit { margin-top: 14px; }
+  .limit .row { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .limit .row b { font-size: 24px; letter-spacing: -0.01em; }
+  .limit .row b.low { color: #d98a1f; }
+  .limit .row span { color: var(--muted); font-size: 13.5px; }
+  .limit .row .right { margin-left: auto; font-size: 12.5px; }
+  .gauge { position: relative; height: 9px; border-radius: 5px; background: var(--line); margin-top: 6px; }
+  .gauge i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 5px; background: var(--accent); min-width: 3px; }
+  .gauge i.faded { opacity: .4; }
+  .gauge i.low { background: #d98a1f; }
+  .gauge u { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--ink); border-radius: 1px; }
+  .limit.minor .row b { font-size: 16px; }
+  .limit.minor .gauge { height: 6px; }
+  .week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 10px; align-items: end; height: 132px; margin-top: 22px; }
+  .week div { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 100%; gap: 4px; }
+  .week div span { font-size: 11.5px; color: var(--muted); }
+  .week div i { display: block; width: 100%; max-width: 64px; background: var(--accent); border-radius: 4px 4px 0 0; min-height: 2px; }
+  .week div i.before { opacity: .3; }
+  .week div.today em { font-weight: 600; color: var(--ink); }
+  .week div em { font-style: normal; font-size: 12px; color: var(--muted); }
+  .split { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 6px 28px; margin-top: 14px; font-size: 13.5px; }
+  .split p { margin: 0; color: var(--muted); }
+  .split p b { color: var(--ink); font-weight: 600; }
+  .hour-labels { display: grid; grid-template-columns: repeat(4, 1fr); font-size: 11px; color: var(--muted); margin-top: 4px; }
+  input[type=number] { width: 70px; font: inherit; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+  .check { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 14px; color: var(--ink); }
+  .check input { accent-color: var(--accent); }
+  code { font: 12.5px ui-monospace, Menlo, monospace; background: var(--bg); padding: 1px 5px; border-radius: 5px; }
+  /* hardware-only sections: shown while a buddy is plugged in and verified */
+  body:not(.hw-live) [data-hw] { display: none; }
+  .away { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; color: var(--muted, #888); opacity: .8; }
+  .away[hidden] { display: none; }
+  .away .hint { margin: 0; flex: 1 1 240px; }
+  .pill[hidden] { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Claude Buddy</h1>
+    <div class="pills">
+      <span class="pill" id="pill-device" hidden></span>
+      <span class="pill" id="pill-hooks">Claude Code: no events yet</span>
+    </div>
+  </header>
+
+  <!-- Sections marked data-hw only make sense with a buddy on the desk: they show while one is
+       plugged in and verified (body.hw-live). Without hardware the page is sessions, usage, today. -->
+  <section data-hw>
+    <div class="screen" id="pv-screen" aria-label="the buddy's screen">
+      <div class="band" id="pv-band">…</div>
+      <div class="body" id="pv-body">…</div>
+      <canvas id="pv-canvas" width="128" height="64" hidden></canvas>
+    </div>
+    <div class="caption" id="pv-caption">Rough preview of what the buddy shows</div>
+  </section>
+
+  <section data-hw>
+    <h2>Show on the buddy</h2>
+    <div class="modes" id="modes">
+      <button class="mode" data-mode="auto"><b>Auto</b><span>Claude while it works, the clock when it's quiet</span></button>
+      <button class="mode" data-mode="claude"><b>Claude</b><span>Always the session in focus: face and facts</span></button>
+      <button class="mode" data-mode="sessions"><b>Sessions</b><span>Every session at a glance</span></button>
+      <button class="mode" data-mode="clock"><b>Clock</b><span>Big clock, sessions as dots in the corner</span></button>
+      <button class="mode" data-mode="message"><b>Message</b><span>Your own text</span></button>
+      <button class="mode" data-mode="stats"><b>Today</b><span>Prompts, tool calls, time worked, hour by hour</span></button>
+      <button class="mode" data-mode="usage"><b>Usage</b><span>What's left of your plan, and the last seven days</span></button>
+      <button class="mode" data-mode="timer"><b>Timer</b><span>A countdown: start one below</span></button>
+    </div>
+  </section>
+
+  <section>
+    <div class="section-head">
+      <h2 id="sessions-title">Sessions</h2>
+      <button class="chip" id="follow" title="A session that needs you first, else the one you last prompted">Follow the active session</button>
+    </div>
+    <div class="sessions" id="sessions"></div>
+    <p class="hint" id="focus-note"></p>
+  </section>
+
+  <section class="away" id="away" hidden>
+    <span id="away-text">Buddy unplugged</span>
+    <span class="hint" id="away-hint">Its screen and controls come back when you plug it in. Its settings are kept.</span>
+    <button class="chip" id="away-on" hidden>Look for it again</button>
+    <button class="chip" id="forget" title="Go back to the look without hardware. Plug the buddy in and it is recognized again.">Forget this buddy</button>
+  </section>
+
+  <section data-hw>
+    <h2>Timer</h2>
+    <div class="chips" id="timer">
+      <button class="chip" data-min="5">5 min</button>
+      <button class="chip" data-min="15">15 min</button>
+      <button class="chip" data-min="25">25 min</button>
+      <button class="chip" data-min="50">50 min</button>
+      <input type="number" id="timer-min" min="1" max="180" placeholder="min" aria-label="minutes">
+      <button class="chip" id="timer-go">Start</button>
+      <button class="chip" id="timer-stop" hidden>Stop</button>
+    </div>
+    <p class="hint" id="timer-note">Counts down on the buddy, celebrates, then goes back to what it showed before. Claude can still interrupt: "needs you" flashes in the strip.</p>
+  </section>
+
+  <section data-hw>
+    <h2>Message</h2>
+    <label for="msg-title">Title (yellow strip)</label>
+    <input type="text" id="msg-title" maxlength="30" placeholder="hello">
+    <label for="msg-text">Text (blue area, wraps and scrolls)</label>
+    <textarea id="msg-text" maxlength="300" placeholder="Back in 10 minutes"></textarea>
+    <div class="hint">Plain ASCII shows best; accents and emoji get simplified.</div>
+    <button class="primary" id="msg-send">Show on buddy</button>
+  </section>
+
+  <section data-hw>
+    <h2>Brightness</h2>
+    <div class="row"><label for="brightness">Screen</label><input type="range" id="brightness" min="0" max="255"></div>
+    <div class="row"><label for="led">Status LED</label><input type="range" id="led" min="0" max="255"></div>
+  </section>
+
+  <section>
+    <h2>Try the faces</h2>
+    <div class="chips" id="sim">
+      <button class="chip" data-sim="live">Live</button>
+      <button class="chip" data-sim="sleep">Sleeping</button>
+      <button class="chip" data-sim="idle">Idle</button>
+      <button class="chip" data-sim="busy">Working</button>
+      <button class="chip" data-sim="waiting">Needs you</button>
+      <button class="chip" data-sim="done">Done!</button>
+    </div>
+    <p class="hint">Pretend Claude is doing something, with three made-up sessions, to see each state. Pick <b>Live</b> to go back to real sessions.</p>
+    <p class="hint" id="sim-note" hidden style="color: var(--warn)">Demo mode: your real Claude sessions are ignored until you pick <b>Live</b>.</p>
+  </section>
+
+  <section id="usage" hidden>
+    <div class="usage-head"><h2>Usage</h2><span class="asof" id="us-asof"></span></div>
+    <div id="us-limits"></div>
+    <p class="hint" id="us-breakdown"></p>
+    <div class="week" id="us-week" aria-label="output tokens per day, last seven days"></div>
+    <div class="split" id="us-split"></div>
+    <p class="hint">The bars count <b>output tokens</b>: what Claude wrote each day (text, thinking, tool calls), added up
+      from your local transcripts. Solid days count toward this week's limit; faded days were before it reset.
+      The plan figures are Claude Code's own, read from its cache: they are as fresh as its last look at <code>/usage</code>.</p>
+  </section>
+
+  <section>
+    <h2>Today</h2>
+    <div class="stats">
+      <div><b id="st-prompts">0</b><span>prompts</span></div>
+      <div><b id="st-tools">0</b><span>tool calls</span></div>
+      <div><b id="st-work">0m</b><span>Claude working</span></div>
+    </div>
+    <div class="hours" id="hours" aria-label="tool calls per hour today"></div>
+    <div class="hour-labels"><span>0</span><span>6</span><span>12</span><span>18</span></div>
+    <h2 style="margin-top:18px">Recent activity</h2>
+    <ul class="list" id="entries"></ul>
+  </section>
+
+  <section>
+    <h2>Settings</h2>
+    <label class="check"><input type="checkbox" id="show-prompts"> <span id="show-prompts-label">Show my prompt text</span></label>
+    <label class="check"><input type="checkbox" id="hardware"> Look for a Claude Buddy on USB</label>
+    <p class="hint" id="hardware-note"></p>
+  </section>
+</main>
+
+<script>
+const $ = (s) => document.querySelector(s);
+let state = null;
+let filledMessage = false;
+
+async function post(path, body) {
+  const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!r.ok) console.warn(path, await r.text());
+}
+
+function ago(t) {
+  if (!t) return '';
+  const s = Math.max(0, Math.round((Date.now() - t) / 1000));
+  if (s < 60) return `${s}s ago`;
+  if (s < 3600) return `${Math.round(s / 60)}m ago`;
+  return `${Math.round(s / 3600)}h ago`;
+}
+
+// "2:34", or "1h02" from an hour on: the same as on the buddy
+function clock(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return s >= 3600 ? `${Math.floor(s / 3600)}h${String(Math.floor(s / 60) % 60).padStart(2, '0')}` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function faceOf(hb, simulate) {
+  if (simulate === 'sleep' || hb.total === 0) return 'sleeping';
+  if (hb.waiting > 0) return 'needs you!';
+  if (hb.running > 0) return 'working…';
+  return 'idle';
+}
+
+// What there is to show about the hardware: 'live' (a buddy is plugged in and answered the
+// handshake), 'away' (there is one, but not now) or 'none' (never seen: no hardware UI at all).
+function hardware(s) {
+  const d = s.device;
+  if (d.verified ?? d.connected) return 'live';
+  return d.seen ? 'away' : 'none';
+}
+
+function preview(s) {
+  const hb = s.heartbeat, mode = s.settings.mode;
+  const now = new Date();
+  const face = faceOf(hb, s.simulate);
+  const active = hb.running > 0 || hb.waiting > 0;
+  let band = hb.msg, body = face, big = false, caption = '';
+  const shown = mode === 'auto' ? (active ? 'claude' : 'clock') : mode;
+  const f = hb.focus;
+  if (shown === 'claude' && f) {
+    band = f.name;
+    body = f.st === 'idle' ? (f.res === 'done' ? `done in ${clock(f.dur * 1000)}` : 'idle') : `${f.verb}${f.st === 'waiting' ? '?' : ''} ${f.obj}`;
+  } else if (shown === 'clock') {
+    band = now.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+    body = now.toTimeString().slice(0, 5); big = true;
+  } else if (shown === 'message') {
+    band = s.settings.message.title || 'message'; body = s.settings.message.text || '…';
+  } else if (shown === 'stats') {
+    band = 'today'; body = `${hb.prompts_today} prompts · ${hb.tools_today} tool calls`;
+  } else if (shown === 'usage') {
+    const l = s.usage?.plan?.limits?.[0];
+    band = 'usage'; body = l ? (l.expired ? 'limit has reset' : `${Math.round(l.left)}% left · ${l.label}`) : 'no plan figures';
+  } else if (shown === 'sessions') {
+    band = `${hb.total} session${hb.total === 1 ? '' : 's'}`; body = s.sessions.map((x) => x.label).join(' · ') || 'no sessions';
+  } else if (shown === 'timer') {
+    const t = s.settings.timer;
+    band = t ? t.label : 'timer'; body = t ? clock(Math.max(0, t.endsAt - Date.now())) : '--:--'; big = true;
+  }
+  if (mode === 'auto') caption = active ? 'Auto: Claude is active, so the face is showing' : 'Auto: quiet right now, so the clock is showing';
+  $('#pv-band').textContent = band;
+  $('#pv-body').textContent = body;
+  $('#pv-body').classList.toggle('big', big);
+  if (!live) $('#pv-caption').textContent = caption || 'Rough preview of what the buddy shows';
+}
+
+// Live mirror: the buddy streams its frame buffer while this page is visible (GET /api/screen).
+// U8g2 layout: 8 pages of 128 bytes, each byte a column of 8 pixels, least significant bit on top.
+let live = false, screenES = null, liveTimer = null;
+const OLED = { yellow: [0xff, 0xd8, 0x4a], blue: [0x5e, 0xc8, 0xff] };
+
+function setLive(on) {
+  live = on;
+  $('#pv-screen').classList.toggle('live', on);
+  $('#pv-canvas').hidden = !on;
+  if (on) $('#pv-caption').textContent = 'Live: exactly what the buddy shows right now';
+  else if (state) preview(state);
+}
+
+function drawFrame({ fb, c }) {
+  const bytes = Uint8Array.from(atob(fb), (ch) => ch.charCodeAt(0));
+  if (bytes.length !== 1024) return;
+  const canvas = $('#pv-canvas'), ctx = canvas.getContext('2d');
+  const img = ctx.createImageData(128, 64);
+  for (let y = 0; y < 64; y++) {
+    const [r, g, b] = y < 16 ? OLED.yellow : OLED.blue;
+    for (let x = 0; x < 128; x++) {
+      const on = (bytes[(y >> 3) * 128 + x] >> (y & 7)) & 1, i = (y * 128 + x) * 4;
+      img.data[i] = on * r; img.data[i + 1] = on * g; img.data[i + 2] = on * b; img.data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  canvas.style.filter = `brightness(${(0.35 + 0.65 * c / 255).toFixed(2)})`;
+  setLive(true);
+  clearTimeout(liveTimer);
+  liveTimer = setTimeout(() => setLive(false), 3000);  // frames stopped (old firmware, unplugged)
+}
+
+function watchScreen() {
+  // only while the page is visible, and only when there is a buddy to look at
+  if (document.hidden || !state || hardware(state) !== 'live') { screenES?.close(); screenES = null; if (live) setLive(false); return; }
+  if (screenES) return;
+  screenES = new EventSource('/api/screen');
+  screenES.onmessage = (e) => {
+    const f = JSON.parse(e.data);
+    if (f.fb) drawFrame(f); else setLive(false);
+  };
+}
+document.addEventListener('visibilitychange', watchScreen);
+
+function render(s) {
+  state = s;
+  const hw = hardware(s), d = s.device;
+  document.body.classList.toggle('hw-live', hw === 'live');
+  const dev = $('#pill-device');
+  dev.hidden = hw === 'none';   // no buddy, nothing to say about one
+  dev.textContent = hw === 'live' ? `buddy connected${d.fw ? ` · fw ${d.fw}` : ''}` : d.enabled === false ? 'buddy switched off' : 'buddy unplugged';
+  dev.className = 'pill' + (hw === 'live' ? ' on' : '');
+  $('#away').hidden = hw !== 'away';
+  $('#away-text').textContent = d.enabled === false ? 'Buddy switched off' : 'Buddy unplugged';
+  $('#away-hint').textContent = d.enabled === false
+    ? 'The bridge is not looking for it. Its settings are kept.'
+    : 'Its screen and controls come back when you plug it in. Its settings are kept.';
+  $('#away-on').hidden = d.off !== 'setting';
+  watchScreen();
+
+  $('#sessions-title').textContent = hw === 'live' ? 'Session on the buddy' : 'Sessions';
+  $('#focus-note').textContent = hw === 'live'
+    ? 'Click a session to keep the buddy on it. A session that needs you still takes over the yellow strip.'
+    : 'Click a session to keep the details on it, here and in the menu bar popover.';
+  $('#show-prompts-label').textContent = hw === 'none'
+    ? 'Show my prompt text in the menu bar popover and here'
+    : 'Show my prompt text on the buddy, in the menu bar popover and here';
+  const hwBox = $('#hardware');
+  hwBox.checked = s.settings.hardware !== false;
+  hwBox.disabled = d.off === 'env' || d.off === 'no-serialport';
+  $('#hardware-note').textContent =
+    d.off === 'env' ? 'Switched off for this bridge by BUDDY_DEVICE=off.'
+    : d.off === 'no-serialport' ? 'The serialport module is not installed, so the bridge runs without the hardware (npm install in bridge/ adds it).'
+    : d.off === 'setting' ? 'Off: the bridge does not list or open any serial port.'
+    : hw === 'live' ? `Connected on ${d.path}${d.fw ? `, firmware ${d.fw}` : ''}.`
+    : hw === 'away' ? `Not plugged in right now${d.lastFw ? ` (last seen with firmware ${d.lastFw})` : ''}.`
+    : 'A Claude Buddy is an optional little desk display for all this. The bridge asks USB devices that look like one (an Arduino Nano ESP32) who they are, once each time they are plugged in. Untick this and it never opens a serial port.';
+  const hooks = $('#pill-hooks');
+  hooks.textContent = s.lastHookAt ? `Claude Code: last event ${ago(s.lastHookAt)}` : 'Claude Code: no events yet';
+  hooks.className = 'pill' + (s.lastHookAt ? ' on' : '');
+
+  document.querySelectorAll('.mode').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === s.settings.mode)));
+  // "Done!" is a one-shot, so it never stays highlighted
+  document.querySelectorAll('#sim .chip').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.sim === (s.simulate || 'live'))));
+  $('#sim-note').hidden = !s.simulate;
+
+  if (!filledMessage) {
+    $('#msg-title').value = s.settings.message.title;
+    $('#msg-text').value = s.settings.message.text;
+    filledMessage = true;
+  }
+  if (document.activeElement !== $('#brightness')) $('#brightness').value = s.settings.brightness;
+  if (document.activeElement !== $('#led')) $('#led').value = s.settings.led;
+
+  renderSessions(s);
+  renderTimer(s);
+  renderToday(s);
+  renderUsage(s);
+  $('#show-prompts').checked = s.settings.showPrompts !== false;
+  $('#entries').innerHTML = s.entries.length
+    ? s.entries.map((e) => `<li><span>${esc(e.text)}</span><span class="meta">${new Date(e.at).toTimeString().slice(0, 5)}</span></li>`).join('')
+    : '<li class="empty">Nothing yet.</li>';
+  if (hw === 'live') preview(s);
+}
+
+// Rebuilt only when something other than the clocks changes, so a click never lands on a row
+// that is being replaced; the elapsed times are filled in separately, every second.
+let sessionsHtml = '';
+function renderSessions(s) {
+  const following = s.focus.following;
+  $('#follow').setAttribute('aria-pressed', String(following));
+  const names = { busy: 'working', waiting: 'needs you', idle: 'idle' };
+  const html = s.sessions.length ? s.sessions.map((x) => {
+    const pinned = x.focused && !following;
+    const what = hardware(s) === 'live' ? 'The buddy stays' : 'The details stay';
+    const act = x.status !== 'idle' && x.verb
+      ? `<div class="act">${esc(x.verb)}${x.status === 'waiting' ? '?' : ''} <span class="obj">${esc(x.obj)}</span></div>`
+      : x.result ? `<div class="act"><span class="obj">${x.result === 'done' ? `done in ${clock(x.lastDuration)}` : 'the last turn hit an error'}</span></div>` : '';
+    const todo = x.todos && x.todos.total
+      ? `<span class="todo">${Array.from({ length: Math.min(x.todos.total, 30) }, (_, i) => `<i class="${i < x.todos.done ? 'done' : i === x.todos.done && x.status === 'busy' ? 'now' : ''}"></i>`).join('')}</span><span>${x.todos.done}/${x.todos.total}${x.todos.task ? ' · ' + esc(x.todos.task) : ''}</span>`
+      : '';
+    const counts = x.tools ? `<span>${x.tools} tool call${x.tools === 1 ? '' : 's'}${x.files ? ` · ${x.files} file${x.files === 1 ? '' : 's'} changed` : ''}${x.mode === 'plan' ? ' · plan mode' : ''}</span>` : '';
+    return `<button class="session" data-id="${esc(x.id)}" aria-pressed="${x.focused}" title="${pinned ? `${what} on this session. Click to follow the active one again.` : `Keep ${what === 'The buddy stays' ? 'the buddy' : 'the details'} on this session`}">
+      <div class="top"><span class="name">${esc(x.label)}</span><span class="badge ${x.status}">${names[x.status]}</span>
+        ${x.focused ? `<span class="pin">${pinned ? '&#9679; pinned' : '&#9675; following'}</span>` : ''}<span class="when"></span></div>
+      ${act}
+      ${x.prompt ? `<div class="prompt">&ldquo;${esc(x.prompt)}&rdquo;</div>` : ''}
+      ${todo || counts ? `<div class="meta">${todo}${todo ? '' : counts}</div>` : ''}
+    </button>`;
+  }).join('') : '<div class="empty">No sessions yet. They appear once Claude Code hooks are installed (see README).</div>';
+  if (html !== sessionsHtml) $('#sessions').innerHTML = sessionsHtml = html;
+  document.querySelectorAll('#sessions .when').forEach((el, i) => {
+    const x = s.sessions[i];
+    el.textContent = x.status === 'idle' ? ago(x.since) : clock(Date.now() - x.since);
+  });
+  $('#focus-note').hidden = !s.sessions.length;
+}
+
+function renderTimer(s) {
+  const t = s.settings.timer;
+  const left = t ? t.endsAt - Date.now() : 0;
+  $('#timer-stop').hidden = !t;
+  $('#timer-note').textContent = t
+    ? (left > 0 ? `"${t.label}": ${clock(left)} left.` : "Time's up!")
+    : 'Counts down on the buddy, celebrates, then goes back to what it showed before. Claude can still interrupt: "needs you" flashes in the strip.';
+}
+
+// "855k", "4.0M", "2.2B"
+function tokens(n) {
+  if (n < 500) return '0';
+  if (n < 999_500) return `${Math.round(n / 1000)}k`;
+  if (n < 999_500_000) return n < 9_950_000 ? `${(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1e6)}M`;
+  return `${(n / 1e9).toFixed(1)}B`;
+}
+
+function resetText(l, now) {
+  if (!l.resetsAt) return '';
+  if (l.expired) return 'has reset since';
+  const mins = Math.max(1, Math.round((l.resetsAt - now) / 60000));
+  if (mins < 60) return `resets in ${mins}m`;
+  if (mins < 24 * 60) return `resets in ${Math.floor(mins / 60)}h ${String(mins % 60).padStart(2, '0')}m`;
+  const d = new Date(l.resetsAt);
+  return `resets ${d.toLocaleDateString('en-US', { weekday: 'short' })} ${d.toTimeString().slice(0, 5)}`;
+}
+
+function renderUsage(s) {
+  const u = s.usage;
+  $('#usage').hidden = !u;
+  if (!u) return;
+  const now = Date.now(), plan = u.plan;
+  const asof = $('#us-asof');
+  if (plan) {
+    const age = now - plan.at, stale = age > u.staleMs;
+    const at = new Date(plan.at).toTimeString().slice(0, 5);
+    asof.textContent = stale
+      ? `figures are ${age < 48 * 3600e3 ? Math.round(age / 3600e3) + ' h' : Math.round(age / 86400e3) + ' days'} old (fetched ${new Date(plan.at).toLocaleDateString(undefined, { weekday: 'short' })} ${at})`
+      : `as of ${at}`;
+    asof.className = 'asof' + (stale ? ' stale' : '');
+    $('#us-limits').innerHTML = plan.limits.map((l, i) => {
+      const k = l.windowSec && l.resetsAt > now ? 1 - (l.resetsAt - now) / (l.windowSec * 1000) : null;
+      const even = k !== null && k >= 0 && k <= 1 ? 100 * (1 - k) : null;
+      const pace = even === null || l.expired ? '' : ` · ${l.left >= even ? 'ahead of' : 'behind'} an even pace (${Math.round(even)}% left)`;
+      return `<div class="limit${i ? ' minor' : ''}">
+        <div class="row"><b class="${l.low && !l.expired ? 'low' : ''}">${l.expired ? 'Reset' : Math.round(l.left) + '%'}</b>
+          <span>${l.expired ? 'waiting for new figures · ' : 'left · '}${esc(l.name)}${l.active ? '' : ' (not in force now)'}</span>
+          <span class="right">${l.expired ? '' : esc(`${l.used}% used · `)}${esc(resetText(l, now))}${pace}</span></div>
+        <div class="gauge" title="The mark is where an even pace would be by now"><i class="${stale || l.expired ? 'faded' : ''}${l.low ? ' low' : ''}" style="width:${l.expired ? 0 : Math.max(0, Math.min(100, l.left))}%"></i>${even === null ? '' : `<u style="left:calc(${even}% - 1px)"></u>`}</div>
+      </div>`;
+    }).join('');
+    const rows = (plan.breakdown || []).filter((r) => r.percent > 0);
+    $('#us-breakdown').textContent = rows.length ? 'This week by product: ' + rows.map((r) => `${r.name} ${r.percent}%`).join(' · ') : '';
+  } else {
+    asof.textContent = ''; asof.className = 'asof';
+    $('#us-limits').innerHTML = '<p class="hint"><b>No plan figures yet.</b> Claude Code hasn\'t cached its usage numbers; open <code>/usage</code> there once.</p>';
+    $('#us-breakdown').textContent = '';
+  }
+
+  const top = Math.max(1, ...u.days.map((d) => d.out));
+  const dayEnd = (key) => { const [y, m, d] = key.split('-').map(Number); return new Date(y, m - 1, d + 1).getTime(); };
+  $('#us-week').innerHTML = u.days.map((d, i) => {
+    const [y, m, dd] = d.day.split('-').map(Number);
+    const date = new Date(y, m - 1, dd);
+    const before = u.weekStart && dayEnd(d.day) <= u.weekStart;
+    const models = Object.entries(d.models).map(([k, v]) => `${k} ${tokens(v)}`).join(', ');
+    const tip = `${date.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' })}: ${d.out.toLocaleString()} output tokens in ${d.messages} replies${models ? ' (' + models + ')' : ''}${before ? ' · before this week\'s limit reset' : ''}`;
+    return `<div class="${i === u.days.length - 1 ? 'today' : ''}" title="${esc(tip)}"><span>${d.out ? tokens(d.out) : ''}</span><i class="${before ? 'before' : ''}" style="height:${d.out ? Math.max(2, Math.round(d.out * 78 / top)) : 0}%"></i><em>${date.toLocaleDateString('en-US', { weekday: 'short' })} ${dd}</em></div>`;
+  }).join('');
+
+  const sum = (f) => u.days.reduce((a, d) => a + f(d), 0);
+  const merge = (key) => {
+    const all = {};
+    for (const d of u.days) for (const [k, v] of Object.entries(d[key] || {})) all[k] = (all[k] || 0) + v;
+    return Object.entries(all).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, v]) => `${esc(k)} ${tokens(v)}`).join(' · ') || 'nothing yet';
+  };
+  $('#us-split').innerHTML = `
+    <p><b>${tokens(sum((d) => d.out))}</b> output tokens in 7 days, ${sum((d) => d.messages).toLocaleString()} replies</p>
+    <p>By model: ${merge('models')}</p>
+    <p>By project: ${merge('projects')}</p>
+    <p>Also read: ${tokens(sum((d) => d.input + d.cacheWrite))} new input, ${tokens(sum((d) => d.cacheRead))} from cache (kept out of the bars: it would dwarf them)</p>`;
+}
+
+function renderToday(s) {
+  const t = s.today;
+  $('#st-prompts').textContent = t.prompts;
+  $('#st-tools').textContent = t.tools;
+  const m = Math.floor(t.workMs / 60000);
+  $('#st-work').textContent = m >= 60 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}` : `${m}m`;
+  const top = Math.max(1, ...t.hours), hour = new Date().getHours();
+  $('#hours').innerHTML = t.hours.map((n, h) => `<i class="${n ? '' : 'zero'}${h === hour ? ' now' : ''}" style="height:${n ? Math.max(6, Math.round(n * 100 / top)) : 2}%" title="${h}:00 · ${n} tool call${n === 1 ? '' : 's'}"></i>`).join('');
+}
+
+function esc(t) {
+  return String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+document.querySelectorAll('.mode').forEach((b) => b.addEventListener('click', () => post('/api/mode', { mode: b.dataset.mode })));
+document.querySelectorAll('#sim .chip').forEach((b) => b.addEventListener('click', () => post('/api/simulate', { state: b.dataset.sim })));
+$('#msg-send').addEventListener('click', () => post('/api/message', { title: $('#msg-title').value, text: $('#msg-text').value }));
+$('#follow').addEventListener('click', () => post('/api/focus', { session: null }));
+$('#sessions').addEventListener('click', (e) => {
+  const b = e.target.closest('.session');
+  if (!b || !state) return;
+  const pinned = !state.focus.following && state.focus.id === b.dataset.id;
+  post('/api/focus', { session: pinned ? null : b.dataset.id });
+});
+document.querySelectorAll('#timer [data-min]').forEach((b) => b.addEventListener('click', () => post('/api/timer', { minutes: Number(b.dataset.min) })));
+$('#timer-go').addEventListener('click', () => { const m = Number($('#timer-min').value); if (m > 0) post('/api/timer', { minutes: m }); });
+$('#timer-stop').addEventListener('click', () => post('/api/timer', { minutes: 0 }));
+$('#show-prompts').addEventListener('change', (e) => post('/api/settings', { showPrompts: e.target.checked }));
+$('#hardware').addEventListener('change', (e) => post('/api/device', { enabled: e.target.checked }));
+$('#away-on').addEventListener('click', () => post('/api/device', { enabled: true }));
+$('#forget').addEventListener('click', () => post('/api/device', { forget: true }));
+
+let sliderTimer = null;
+for (const id of ['brightness', 'led']) {
+  $('#' + id).addEventListener('input', (e) => {
+    clearTimeout(sliderTimer);
+    sliderTimer = setTimeout(() => post('/api/settings', { [id]: Number(e.target.value) }), 60);
+  });
+}
+
+const es = new EventSource('/api/events');
+es.onmessage = (e) => render(JSON.parse(e.data));
+es.onerror = () => { const p = $('#pill-device'); p.hidden = false; p.textContent = 'bridge not running'; p.className = 'pill warn'; };
+setInterval(() => state && render(state), 1000); // keep elapsed times, the timer and the clock preview ticking
+</script>
+</body>
+</html>

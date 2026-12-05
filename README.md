@@ -39,7 +39,7 @@ There are three pieces. Only the first is required:
 |---|---|---|
 | **Bridge** | A small Node program. Claude Code's hooks report to it. It keeps track of your sessions and serves a control panel at http://127.0.0.1:7337. | macOS, Linux, Windows (WSL) |
 | **Menu bar app** | The animated face in your menu bar, with a popover for the details. It runs the bridge for you. **No hardware needed.** | macOS 14+ |
-| **The buddy** | A desk gadget: an Arduino Nano ESP32, a 0.96" yellow/blue OLED, and a 3D-printed head that clips onto your monitor. About €50 in parts, with no soldering and no screws. | anything that runs the bridge |
+| **The buddy** | A desk gadget: an Arduino Nano ESP32, a 0.96" yellow/blue OLED, and a 3D-printed head that clips onto your monitor. About €50 in parts, with no soldering and no screws. | USB, on the computer that runs the bridge. Tested on macOS; Linux and WSL not tried yet |
 
 <p align="center">
   <img src="docs/media/menubar.gif" width="300" alt="The menu bar icon going from asleep to working to needs you to done">
@@ -66,15 +66,16 @@ Then start a new Claude Code session; the face follows it.
 - `./install.sh --help` lists the options (`--bridge-only`, `--no-hooks`, `--no-hardware`, …).
 - `./uninstall.sh` removes it all again (`--purge` also deletes its settings).
 
-**Needs:** Node 20+; for the menu bar app also the Xcode command line tools
-(`xcode-select --install`). The installer checks for them and says how to get anything missing.
+**Needs:** Claude Code, and Node 20+ on macOS or Linux (on Windows: inside WSL). For the menu bar
+app also macOS 14 or newer and the Xcode command line tools (`xcode-select --install`). The
+installer checks for them and says how to get anything missing.
 
 ### Pick your setup
 
 | Setup | Command | What you get |
 |---|---|---|
 | **Menu bar only** (most people) | `./install.sh` | The face in the menu bar, the popover, the control panel. No hardware controls anywhere until a buddy is plugged in. |
-| **Menu bar and the buddy** | `./install.sh`, then plug the buddy in | All of the above. When the buddy is plugged in, the popover also shows its live screen and the controls for it. |
+| **Menu bar and the buddy** | `./install.sh`, then plug the buddy in once it is built and flashed | All of the above. When the buddy is plugged in, the popover also shows its live screen and the controls for it. |
 | **The buddy without the Mac app** (Linux, WSL, or a Mac without the menu bar icon) | `./install.sh --bridge-only` | The bridge runs as a background service, and you control the buddy from the web control panel. |
 
 ### What the installer changes
@@ -86,6 +87,9 @@ Then start a new Claude Code session; the face follows it.
   `--bridge-only` it sets up a **launchd agent** (macOS) or a **systemd user service** (Linux).
   Without systemd, it starts the bridge in the background instead.
 - It never uses `sudo`.
+
+Every file it writes, and where, is listed in
+[INSTALL.md](INSTALL.md#what-the-installer-puts-where).
 
 ## Build the buddy
 
@@ -117,12 +121,14 @@ Print the fit tests first: four short plates (about 20 minutes each) check every
 The buddy has no buttons. You pick its screen from the menu bar or the control panel:
 
 - **Auto** (the default): the session in focus while Claude works or waits, the clock otherwise.
-- **Claude:** always the session in focus. In every mode except Message, the yellow strip lights up when anyone needs you.
+- **Claude:** always the session in focus.
 - **Sessions:** all sessions at a glance.
 - **Clock**, with the buddy peeking up now and then.
 - **Today:** your prompts, tool calls and working time.
 - **Usage:** how much of your plan is left.
 - **Timer** and **Message**.
+
+In every mode except Message, the yellow strip lights up when a session needs you.
 
 The design of every screen is in [docs/04-screens.md](docs/04-screens.md).
 
@@ -142,7 +148,8 @@ Claude Code ──hooks──▶ bridge (127.0.0.1:7337) ──▶ menu bar app 
   data. The **week's chart** counts output tokens in your local session transcripts: only the
   numbers, never your messages.
 - **The buddy** counts as one only after its firmware answers the bridge's hello, so other Arduino
-  boards on your desk are left alone. Hardware users can switch USB scanning off entirely.
+  boards on your desk are left alone. You can switch USB scanning off entirely (`--no-hardware`,
+  or Settings in the control panel).
 
 ## Documentation
 
@@ -153,7 +160,7 @@ Claude Code ──hooks──▶ bridge (127.0.0.1:7337) ──▶ menu bar app 
 | [docs/02-bridge.md](docs/02-bridge.md) | The bridge, the menu bar app, the control panel, hooks, usage, the wire protocol, running as a service |
 | [docs/04-screens.md](docs/04-screens.md) | The screen design, state by state |
 | [docs/03-case.md](docs/03-case.md) | The case design: mechanisms, the model checks, every parameter |
-| [docs/01-wiring.md](docs/01-wiring.md) | The hardware smoke test |
+| [docs/01-wiring.md](docs/01-wiring.md) | The hardware test: a separate firmware that checks the wiring and the display |
 | [AGENTS.md](AGENTS.md) | For agents (and people) working on the code: layout, builds, tests, rules |
 
 ## Working on it

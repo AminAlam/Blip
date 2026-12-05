@@ -19,11 +19,12 @@ without the menu bar app: see [With or without the buddy](#with-or-without-the-b
 ## Run it
 
 ```bash
-make app       # build + install the menu bar app; it runs the bridge and starts at login
+./install.sh   # macOS: the menu bar app, which runs the bridge and starts at login; plus the hooks
 make upload    # if you have a buddy: flash firmware/buddy (once)
 ```
 
-(The three setups, with what each needs installed, are in the [README](../README.md#pick-your-setup) and [INSTALL.md](../INSTALL.md).)
+(The three setups, with what each needs installed, are in the [README](../README.md#pick-your-setup) and [INSTALL.md](../INSTALL.md).
+`make app` builds and installs the menu bar app alone, without the checks and the hooks.)
 
 **Claude Buddy** (the menu bar app) lives in `~/Applications`. It starts the bridge in the background,
 restarts it if it dies, and turns on Start at Login.
@@ -78,35 +79,34 @@ The icon follows Claude whether or not there is a buddy: it never waits for hard
 The popover's content is built when it opens and dropped when it closes, so a closed popover costs
 nothing; elapsed times tick once a second while it is open.
 
-An open popover used to cost 10–15% CPU. Three things did that, and all three are gone:
+An open popover is kept cheap:
 
-- The head's glow and the antenna were redrawn by SwiftUI 30 times a second. They are now Core
-  Animation layers: the app sets one animation when the mood changes and the window server plays it,
-  so the app draws nothing in between.
-- The mirror's bloom was a blur inside a `Canvas`, re-rendered on the CPU for every frame from the
-  buddy. It is now the same pixels drawn twice with a view-level blur, which the compositor does.
-- Two pulsing SF Symbols kept their own animation running. The waiting mark now blinks with the
-  once-a-second tick that was already there.
+- The head's glow and the antenna are Core Animation layers: the app sets one animation when the
+  mood changes and the window server plays it, so the app draws nothing in between.
+- The mirror's bloom is the same pixels drawn twice with a view-level blur, which the compositor
+  does, rather than a blur re-rendered on the CPU for every frame from the buddy.
+- The waiting mark blinks with the once-a-second tick that is already there, not with an animation
+  of its own.
+- The app ignores state messages that change nothing, and only the mirror itself observes the
+  frame feed, so a new frame doesn't re-evaluate the whole popover.
+- While the popover is open the menu bar icon holds still (one picture per state, as with Reduce
+  Motion): the head in the popover is acting out the same thing right under it, and animating both
+  would pay for it twice. The icon moves again when the popover closes.
 
-Besides that, the app ignores state messages that change nothing, and only the mirror itself
-observes the frame feed, so a new frame no longer re-evaluates the whole popover. And while the
-popover is open the menu bar icon holds still (one picture per state, as with Reduce Motion): the
-head in the popover is acting out the same thing right under it, and animating both would pay for
-it twice. The icon moves again when the popover closes. Measured with the
-real views in an on-screen window, fed by the real bridge and the real buddy, 11 samples of 5 s per
-state: 2.5–5.4% while Claude works (was 9.6–11.4%), 3.0–4.7% while it needs you (was 10.3–14.5%),
+Measured with the real views in an on-screen window, fed by the real bridge and a real buddy, 11
+samples of 5 s per state: 2.5–5.4% of a core while Claude works, 3.0–4.7% while it needs you,
 2.4–4.5% asleep. What is left is mostly the mirror: decoding and drawing up to 14 frames a second.
 
 **Right-click** (or Control-click) for a plain menu with the same controls: with a buddy plugged in
-the modes, **Start a Timer** and **Screen Brightness**; always **Session on the Buddy** (**Session
-in Focus** without one) (Follow the Active Session, or one of the sessions; a check
-mark shows the current choice). The status lines at the top include the plan
+the modes, **Send a Message…**, **Start a Timer** and **Screen Brightness**; always **Session on
+the Buddy** (**Session in Focus** without one) (Follow the Active Session, or one of the sessions;
+a check mark shows the current choice). The status lines at the top include the plan
 (`Plan: 88% left this week (as of 21:56)`); hover it for every limit and today's output tokens.
 
 macOS shields `~/Documents` from background apps, so the app runs a **copy** of the bridge from
 `~/Library/Application Support/Claude Buddy/bridge`, and keeps its settings in `state.json` there.
-**Run `make app` again after changing anything in `bridge/`** to update that copy. The log is at
-`~/Library/Logs/Claude Buddy.log`.
+**Run `./install.sh` (or `make app`) again after changing anything in `bridge/`** to update that
+copy. The log is at `~/Library/Logs/Claude Buddy.log`.
 
 An app started at login doesn't get your shell's `PATH`, so it can't see a node from nvm, fnm,
 asdf, Volta or mise by itself. `make app` (and `install.sh`) pick the node your shell uses, with
@@ -163,8 +163,7 @@ from `device` in `/api/state`.
 ![The popover without a buddy (working, needs you), with a buddy that is unplugged, and with one connected](img/standalone.png)
 
 *Left to right: no buddy, Claude working; no buddy, Claude needs you; a buddy that is unplugged;
-a buddy connected. Made-up sessions and figures. More in `build/screens/standalone-*.png`, and
-the right-click menu for each state in `build/screens/standalone-menus.txt`.*
+a buddy connected. Made-up sessions and figures.*
 
 | State | When | Menu bar app | Control panel |
 |---|---|---|---|
@@ -196,7 +195,8 @@ Without the menu bar app, something else has to keep the bridge running. **`./in
 `~/Library/Application Support/Claude Buddy` (macOS) or `~/.local/share/claude-buddy` (Linux) and
 a launchd agent or systemd user unit like the ones below. To do it by hand instead: it is one
 process with no arguments; `BUDDY_STATE_FILE` says where it keeps its settings (default:
-`.state.json` next to `server.js`). Use absolute paths; adjust the two paths below.
+`.state.json` next to `server.js`). Use absolute paths; adjust the paths below (`/path/to`,
+`/Users/you`, and where your `node` is).
 
 **macOS (launchd)**: save as `~/Library/LaunchAgents/local.claude-buddy.bridge.plist`, then
 `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.claude-buddy.bridge.plist`.
@@ -212,8 +212,8 @@ process with no arguments; `BUDDY_STATE_FILE` says where it keeps its settings (
   <dict><key>BUDDY_STATE_FILE</key><string>/Users/you/Library/Application Support/Claude Buddy/state.json</string></dict>
   <key>RunAtLoad</key>         <true/>
   <key>KeepAlive</key>         <true/>
-  <key>StandardOutPath</key>   <string>/tmp/claude-buddy-bridge.log</string>
-  <key>StandardErrorPath</key> <string>/tmp/claude-buddy-bridge.log</string>
+  <key>StandardOutPath</key>   <string>/Users/you/Library/Logs/Claude Buddy.log</string>
+  <key>StandardErrorPath</key> <string>/Users/you/Library/Logs/Claude Buddy.log</string>
 </dict>
 </plist>
 ```
@@ -232,7 +232,7 @@ Description=Claude Buddy bridge
 
 [Service]
 ExecStart=/usr/bin/node /path/to/claude-buddy/bridge/server.js
-Environment=BUDDY_STATE_FILE=%h/.config/claude-buddy/state.json
+Environment=BUDDY_STATE_FILE=%h/.local/share/claude-buddy/state.json
 Restart=on-failure
 
 [Install]
@@ -308,8 +308,8 @@ sent to the buddy and shown in the popover and the panel. File names and command
 ## Usage
 
 The Usage page (on the buddy, in the popover, in the control panel) shows two things, from two
-files that Claude Code already keeps on this Mac. The bridge only reads them. It makes no network
-call for this, touches no credentials, and changes no Claude Code setting. The code is
+files that Claude Code already keeps on your computer. The bridge only reads them. It makes no
+network call for this, touches no credentials, and changes no Claude Code setting. The code is
 `bridge/usage.js`.
 
 ### How much of the plan is left
@@ -333,10 +333,10 @@ it accordingly:
   the value is missing, cut off or older than what the bridge has, the bridge **keeps the last good
   figures** and tries again at the next change.
 
-**How fresh the figures are.** As fresh as Claude Code's last fetch, which is not often. On the
-evening this was built, with two sessions working throughout, the file itself kept being rewritten
-but the figures in it were fetched once, at 21:56, and were still the same ones more than an hour
-and a half later. What makes Claude Code fetch them is not documented; it is clearly not a short
+**How fresh the figures are.** As fresh as Claude Code's last fetch, which is not often. In one
+evening's test, with two sessions working throughout, the file itself kept being rewritten but the
+figures in it were fetched once, at 21:56, and were still the same ones more than an hour and a
+half later. What makes Claude Code fetch them is not documented; it is clearly not a short
 timer, and it does not happen just because sessions are busy. So:
 
 - every surface shows the age (`as of 21:56`);
@@ -351,9 +351,8 @@ A fresher source exists and is left alone on purpose: Claude Code hands its **st
 a `rate_limits` object (`five_hour` and `seven_day`, each with `used_percentage` and `resets_at`)
 on every refresh. Using it means registering a status line command in `~/.claude/settings.json`,
 which the bridge doesn't do uninvited, and the status line may not run at all in the VS Code
-extension, where most of the work on this Mac happens. If the cache proves too stale in daily use,
-that is the next thing to try: a status line script that posts `rate_limits` to the bridge, with
-the cache as the fallback.
+extension. If the cache proves too stale in daily use, that is the next thing to try: a status
+line script that posts `rate_limits` to the bridge, with the cache as the fallback.
 
 ### What the week looked like
 
@@ -364,9 +363,10 @@ local day, for today and the six days before.
 **The bars are output tokens**: what Claude wrote that day (answers, thinking, tool calls). Each
 API message is counted once, by its message id (a transcript repeats a message when a reply has
 several parts, and a resumed session repeats its history; the largest copy counts). The three
-input-side counts are kept next to it and shown on the Mac, apart: new input, tokens written to
-the cache and tokens read from it. They are not in the bars because cache reads swamp everything:
-on a busy day here, 4.2 million output tokens stood next to 997 million read from cache.
+input-side counts are kept next to it and shown in the popover and the control panel, apart: new
+input, tokens written to the cache and tokens read from it. They are not in the bars because cache
+reads swamp everything: on one busy day, 4.2 million output tokens stood next to 997 million read
+from cache.
 
 The bars are **not** plan usage and are not converted into it. How Anthropic weighs token kinds
 and models against a plan isn't public, so the percentage comes only from Claude Code's own
@@ -388,9 +388,9 @@ Keeping it cheap:
 - **Incremental.** For each file the bridge remembers the byte offset it has read to, and reads
   only what was appended. A file that shrank is read again from the start.
 - Files not modified inside the seven days are skipped by their modification time.
-- The first scan is read a megabyte at a time and yields to the event loop between chunks. Here:
-  96 files, 448 MB, about 0.6 s in total, longest pause 3 ms. After a restart only new bytes are
-  read (about 50 ms).
+- The first scan is read a megabyte at a time and yields to the event loop between chunks. On a
+  week of real use (96 files, 448 MB): about 0.6 s in total, longest pause 3 ms. After a restart
+  only new bytes are read (about 50 ms).
 - Then one sweep a minute (a directory listing, a `stat` per file, the new bytes), and `usage.json`
   is written at most every five minutes. With two sessions working, the whole bridge used
   0.1–0.9% of a core (twelve 5 s samples, 0.3% on average).
@@ -410,13 +410,19 @@ Claude Code runs [hooks](https://code.claude.com/docs/en/hooks) on events. We re
 command hook that sends each event's JSON to the bridge with `curl`. It never slows Claude down, and it
 silently does nothing when the bridge isn't running.
 
+`./install.sh` adds them, after showing the change and asking (see
+[INSTALL.md, step 4](../INSTALL.md#4-ask-before-connecting-claude-code-the-hooks)), and
+`./uninstall.sh` removes them. Both call `bridge/install-hooks.js`, the only code that edits
+`~/.claude/settings.json`. To run it by hand, from the root of the clone:
+
 ```bash
-cd bridge
-npm run install-hooks     # adds hooks to ~/.claude/settings.json (backs it up first)
-npm run uninstall-hooks   # removes only ours
-npm run check-hooks       # are they there? (exit 0: yes)
-node install-hooks.js --dry-run   # preview without writing
+node bridge/install-hooks.js --dry-run     # print the resulting settings.json; write nothing
+node bridge/install-hooks.js               # add the hooks (backs the file up first)
+node bridge/install-hooks.js --check       # are they there? (exit 0: yes)
+node bridge/install-hooks.js --uninstall   # remove only ours
 ```
+
+It uses `BUDDY_PORT` (default 7337) for the address the hooks report to.
 
 `~/.claude/settings.json` is shared by the terminal CLI, the VS Code extension and the desktop app's
 Code sessions, so all of them report to the buddy. Start a new session after installing.
@@ -437,8 +443,7 @@ How hook events map to the display:
 | `StopFailure` | summary card with `Error` |
 | `SessionEnd` | session removed; if it was pinned, back to Follow |
 
-No new hook events were needed for 0.3: everything above comes from the events already registered,
-which carry `tool_name`, `tool_input` and `prompt`.
+Everything above comes from these 10 events, which carry `tool_name`, `tool_input` and `prompt`.
 
 `Stop` does **not** fire when you interrupt Claude with Esc. The `idle_prompt` notification (about 60 s
 later) or your next prompt clears the "working" face. As a last resort the bridge gives up on a silent
@@ -487,8 +492,8 @@ so the same parser can later take messages from the Claude desktop app over BLE.
 
 The first seven heartbeat fields are Anthropic's and keep their meaning. A heartbeat without `sess`
 (an older bridge, or the desktop app one day) still works: the buddy shows `msg` in the strip and the
-big face, as firmware 0.2 did. Lines can now be longer than before: the buddy's line buffer is 4096
-bytes (was 2048), and the bridge keeps a heartbeat well under that.
+big face, as firmware 0.2 did. The buddy's line buffer is 4096 bytes, and the bridge keeps a
+heartbeat well under that.
 
 `usage` travels on its own line, not in the heartbeat: it changes rarely, and the heartbeat stays
 Anthropic-shaped. Anything that needs a calendar (`as`, the reset text, the captions) arrives as
@@ -509,7 +514,7 @@ is a lease: the bridge renews it every second while someone watches `GET /api/sc
 popover, or the control panel while its tab is visible). If nobody is watching, or the bridge goes
 away, the buddy stops sending by itself.
 
-One oddity, measured on this setup (macOS 27, Node 26, serialport 13): the serial port only hands
+One oddity, measured on macOS 27 with Node 26 and serialport 13: the serial port only hands
 over what the buddy sent at the moment the bridge writes to it, so frames arrived in one lump a
 second, in step with the lease renewal. While someone is watching, the bridge therefore sends an
 empty line every 40 ms, which the buddy ignores. With that, frames arrive evenly at about 14 a second
@@ -575,9 +580,10 @@ The display font is ASCII-only, so the bridge flattens accents, curly quotes and
 ## Security
 
 The bridge listens on `127.0.0.1` only. It rejects requests whose `Host` header isn't
-`127.0.0.1:7337` or `localhost:7337` (DNS rebinding), and POSTs that carry another site's `Origin`, so
-a web page can't drive your buddy. Tool summaries (commands, file names) only travel from Claude Code
-to the bridge to the USB cable; nothing leaves the machine.
+`127.0.0.1:7337` or `localhost:7337` (or the port from `BUDDY_PORT`; this blocks DNS rebinding),
+and POSTs that carry another site's `Origin`, so a web page can't drive your buddy. Tool summaries
+(commands, file names) only travel from Claude Code to the bridge to the USB cable; nothing leaves
+the machine.
 
 The bridge opens a serial port only if it has the Nano ESP32's USB ID (or is named by
 `BUDDY_SERIAL`), writes one question to it, and streams to it only after the firmware's answer; see

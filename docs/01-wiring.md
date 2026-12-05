@@ -41,9 +41,9 @@ run `brew install dfu-util` once ([why](hardware.md#flash-it-macos-and-linux)).
 
 When you're done, flash the buddy firmware with a plain `make upload`.
 
-The test has an optional button menu on **D2** (button to GND). The buddy firmware itself has no
-buttons: what it shows is chosen from the bridge (see [02-bridge.md](02-bridge.md)). With nothing on
-D2, the menu is ignored.
+The test has an optional button menu on **D2**: any push button wired between D2 and GND. It isn't
+part of the parts list; the buddy firmware itself has no buttons, and what it shows is chosen from
+the bridge (see [02-bridge.md](02-bridge.md)). With nothing on D2, the menu is ignored.
 
 ## What you should see
 

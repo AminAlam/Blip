@@ -37,7 +37,7 @@ NODE=$("$ROOT/scripts/find-node.sh")
 echo "==> node: $NODE ($("$NODE" --version))"
 
 echo "==> copying the bridge to $SUPPORT/bridge"
-# the project lives in ~/Documents, which macOS shields from background apps, so run a copy
+# the clone may live in ~/Documents or ~/Desktop, which macOS shields from background apps, so run a copy
 if [ ! -d "$ROOT/bridge/node_modules" ]; then
   (cd "$ROOT/bridge" && PATH="$(dirname "$NODE"):$PATH" npm install --no-fund --no-audit) ||
     echo "    npm install failed: the bridge runs, but without the buddy hardware (serialport is optional)"

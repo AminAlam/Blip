@@ -6,8 +6,8 @@ For agents (and people) changing this repository. To install Claude Buddy for a 
 Claude Buddy shows what Claude Code sessions are doing. Claude Code hooks post every event to a
 small Node **bridge** on 127.0.0.1:7337. The bridge keeps track of the sessions and serves a web
 control panel. It feeds the optional **macOS menu bar app** and the optional **buddy**, an Arduino
-Nano ESP32 with an OLED in a printed head. The README explains the pieces; `docs/` has the design
-notes, one file per phase.
+Nano ESP32 with an OLED in a printed head. The README explains the pieces; `docs/` has the build
+guide (`hardware.md`) and the design notes, one file per piece.
 
 ## Layout
 
@@ -19,7 +19,7 @@ notes, one file per phase.
 | `firmware/sim/` | The same firmware compiled for the Mac, to draw screens without hardware | C++ |
 | `firmware/hw_test/` | Wiring smoke test | Arduino C++ |
 | `case/` | The printed head: `buddy_case.scad`, `render.sh`, `check.sh` (collision checks), `bambu_project.py`, `export.sh`; `case/print/` is the committed printable set | OpenSCAD, Python |
-| `tools/` | Screenshots and media: `screens.py` (simulator), `shot.py` (the real buddy, via the bridge) | Python |
+| `tools/` | Screenshots and media: `screens.py` (simulator), `shot.py` (the real buddy, via the bridge), `make_media.sh` (the README's animations in `docs/media`) | Python, sh |
 | `scripts/` | `find-node.sh` (picks the node for the installer and `make app`), `lib.sh` (paths shared by the two scripts below) | sh, bash |
 | `install.sh`, `uninstall.sh` | The installer and uninstaller (macOS and Linux) | bash 3.2 compatible |
 | `docs/` | `01-wiring.md`, `02-bridge.md` (bridge, app, API, protocol), `03-case.md`, `04-screens.md`, `hardware.md` (build your own) | |
@@ -36,7 +36,7 @@ committed.
 | Menu bar app, install | `make app`: compiles, installs `~/Applications/Claude Buddy.app`, copies `bridge/` to `~/Library/Application Support/Claude Buddy/bridge`, records the node in `node-path` there, turns on Start at Login, restarts the app | the same, plus Node |
 | Firmware | `make` (compile), `make upload` (compile and flash), `make monitor`, `make ports` | `arduino-cli`, the `esp32:esp32` core, U8g2, ArduinoJson; a Nano on USB to flash |
 | Screens, without hardware | `make screens` → `build/sim/screens/*.png` and `sheet.png` | a C++ compiler, Python 3, the U8g2 and ArduinoJson sources (`ARDUINO_LIBS` if not in `~/Documents/Arduino/libraries`) |
-| Case | `make case` (preview PNGs, STLs and Bambu Studio projects in `build/case`); `case/export.sh` (copies a default build to `case/print/`, the committed printable set); `case/check.sh` (collisions) | OpenSCAD (`brew install --cask openscad@snapshot`) |
+| Case | `make case` (preview PNGs, STLs and Bambu Studio projects in `build/case`, then `case/export.sh`, which copies a default build to `case/print/`, the committed printable set); `case/check.sh` (collisions) | OpenSCAD (`brew install --cask openscad@snapshot`), Python 3; Bambu Studio in `/Applications` for the `.3mf` projects |
 | Installer | `./install.sh --dry-run`; tests in a throwaway home, below | bash, curl, Node |
 
 The menu bar app runs a **copy** of the bridge (macOS keeps background apps out of `~/Documents`).
@@ -57,9 +57,10 @@ BUDDY_PORT=7338 BUDDY_DEVICE=off BUDDY_STATE_FILE=/tmp/buddy-test/state.json nod
 |---|---|
 | `BUDDY_PORT` | HTTP port (default 7337). `install-hooks.js`, `install.sh` and the app read it too |
 | `BUDDY_DEVICE=off` | never list or open a serial port |
-| `BUDDY_STATE_FILE` | settings file; `usage.json` goes next to it (default: `bridge/.state.json`) |
+| `BUDDY_STATE_FILE` | settings file; `usage.json` goes next to it (default: `bridge/.state.json`, with `bridge/.usage.json`) |
 | `BUDDY_SERIAL` | use this serial port instead of looking for the Nano's USB ID |
 | `BUDDY_NODE` | the node for `install.sh`, `app/build.sh` and the app (default: `scripts/find-node.sh`) |
+| `BUDDY_PROJECT_URL` | `app/build.sh` only: where the app's *Build a Claude Buddy…* menu item leads (default: `BuddyProjectURL` in `app/Info.plist`, empty, so no menu item) |
 
 Feed it events the way the hooks do, and read the result:
 

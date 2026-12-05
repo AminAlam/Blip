@@ -65,9 +65,10 @@ Two optional settings:
 
 - `--no-hardware`: the bridge never looks at USB ports. Without a buddy it makes little difference
   either way: without the flag, the bridge checks the USB list every 2 seconds, and the only thing
-  it ever sends to an Arduino Nano ESP32 that isn't a buddy is a short hello, once. Add it when
-  the user doesn't want the bridge to touch USB at all, or when a Nano ESP32 is plugged in that
-  this bridge shouldn't drive (another project, or a buddy that another bridge already drives).
+  it ever sends to an Arduino Nano ESP32 that isn't a buddy is a short hello (up to three times in
+  three seconds, each time it is plugged in). Add it when the user doesn't want the bridge to touch
+  USB at all, or when a Nano ESP32 is plugged in that this bridge shouldn't drive (another
+  project, or a buddy that another bridge already drives).
   The control panel (Settings) can switch the hardware back on.
 - Another port (bridge only; the menu bar app always uses 7337). Only when 7337 is taken: the dry
   run in step 3 stops with an error that says what is listening there and prints the command to
@@ -135,8 +136,8 @@ What the user is agreeing to, in short:
   ran, its result. The hook passes that to the bridge's port on 127.0.0.1, and nowhere else.
 - **What the bridge keeps**: in memory, per open session, the folder name, a one-line summary of
   what it is doing, counts, and the prompt (up to 500 characters; **Show Prompt Text** off hides
-  it everywhere). It ignores tool results. On disk it keeps only its settings and today's counts
-  (`state.json`).
+  it everywhere). It ignores tool results. On disk it keeps its settings and today's counts
+  (`state.json`), and the usage page's token totals per day, model and project (`usage.json`).
 - **What else it reads, for the usage page**: the plan figures Claude Code caches in
   `~/.claude.json` (that one value only) and the token counts in the transcripts under
   `~/.claude/projects`. Never message text, never credentials; it writes neither. Details:
@@ -260,7 +261,7 @@ make upload        # compiles firmware/buddy and flashes it
 - If the upload fails or no port shows up: double-tap the Nano's RESET button (the LED pulses
   green), then `make upload` again.
 
-After flashing, the buddy shows "Claude Buddy 0.4.0", then "waiting for bridge...". The bridge can
+After flashing, the buddy shows "Claude Buddy 0.4.1", then "waiting for bridge...". The bridge can
 keep running while you flash; within a few seconds it asks the buddy who it is and starts driving
 it:
 
@@ -278,9 +279,9 @@ On the Mac, the popover grows the buddy's live screen and its controls.
 | `NO   swiftc, from Apple's Command Line Tools` | The Command Line Tools aren't installed | `xcode-select --install`; the user clicks Install; run again when it has finished |
 | `The menu bar app is installed … runs its own bridge` | `--bridge-only` on a Mac that has the app | Keep the app (`./install.sh --menubar`), or remove it first: `./uninstall.sh --keep-hooks`, then `./install.sh --bridge-only` |
 | `A Claude Buddy bridge that this installer didn't set up answers on port 7337` | A bridge run by hand (`make bridge`, `npm start`), or someone else's: another account, another home folder's install | `Listening there:` under it shows the program (also `lsof -nP -iTCP:7337 -sTCP:LISTEN`). Only if the user says they started it: they stop it (Ctrl-C in its terminal), then run again. Otherwise leave it alone and use the command the error prints (another port, `--no-hardware`) |
-| `A Claude Buddy bridge service (local.claude-buddy.bridge) is already loaded, but not from …` | Another home folder on this account has a bridge-only install | Uninstall that one with its own `uninstall.sh`, or keep using it |
+| `A Claude Buddy bridge service (local.claude-buddy.bridge) is already loaded, but from …` | Another home folder on this account has a bridge-only install | Uninstall that one with its own `uninstall.sh`, or keep using it |
 | `Something other than Claude Buddy is using 127.0.0.1:7337` | Another program has the port | `Listening there:` under it shows which (also `lsof -nP -iTCP:7337 -sTCP:LISTEN`). The user stops it, or use the bridge alone on another port: the command the error prints (the hooks follow the port) |
-| `The bridge isn't answering` | It failed to start | Its log: macOS `tail -n 50 ~/Library/Logs/Claude\ Buddy.log`; Linux `journalctl --user -u claude-buddy-bridge -n 50`. Then run `./install.sh` again |
+| `The bridge isn't answering` | It failed to start | Its log: macOS `tail -n 50 ~/Library/Logs/Claude\ Buddy.log`; Linux `journalctl --user -u claude-buddy-bridge -n 50` (without systemd: `tail -n 50 ~/.local/share/claude-buddy/bridge.log`). Then run `./install.sh` again |
 | `npm ci failed` | No network, or the registry refused | Not fatal: the bridge runs without hardware support (`serialport` is optional). Run `./install.sh` again when online |
 | No face in the menu bar | The app isn't running, or the menu bar is full | `pgrep -x ClaudeBuddy`; start it with `open ~/Applications/Claude\ Buddy.app`. On a notched Mac, quit some menu bar apps |
 | Start at Login "needs approval" | macOS asks the user about login items | System Settings > General > Login Items: allow Claude Buddy |
@@ -317,18 +318,21 @@ up where it left off. The clone itself (with `bridge/node_modules`) is yours to 
 
 ```bash
 git pull
-./install.sh --menubar        # the same setup as before; hooks that are in place stay as they are
+./install.sh --menubar        # or --bridge-only: the same setup (and BUDDY_PORT) as before
 ```
+
+Hooks that are in place stay as they are. With a buddy, flash it again too (`make upload`, see
+[step 8](#8-the-buddy-hardware-only-with-a-buddy)), in case the firmware changed.
 
 ## What the installer puts where
 
 | | macOS | Linux |
 |---|---|---|
 | The bridge (a copy of `bridge/`), its settings (`state.json`) and usage history (`usage.json`) | `~/Library/Application Support/Claude Buddy/` | `~/.local/share/claude-buddy/` |
-| Which node runs it | `node-path` in the folder above (menu bar app) | in the service file |
+| Which node runs it | `node-path` in the folder above (menu bar app), or the service file (bridge only) | in the service file |
 | The menu bar app | `~/Applications/Claude Buddy.app`, and a login item | |
 | The bridge as a service | `~/Library/LaunchAgents/local.claude-buddy.bridge.plist` | `~/.config/systemd/user/claude-buddy-bridge.service` |
-| Log | `~/Library/Logs/Claude Buddy.log` | `journalctl --user -u claude-buddy-bridge` |
+| Log | `~/Library/Logs/Claude Buddy.log` | `journalctl --user -u claude-buddy-bridge`; without systemd, `~/.local/share/claude-buddy/bridge.log` |
 | Hooks | `~/.claude/settings.json`, backed up first to `settings.json.claude-buddy-backup-<time>` | the same |
 | The bridge's npm package | `bridge/node_modules` in the clone (and npm's own cache, `~/.npm`) | the same |
 

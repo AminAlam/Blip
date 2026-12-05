@@ -4,7 +4,7 @@
   tools/screens.py [outdir]     PNGs of each screen + sheet.png, default build/sim/screens
 
 No buddy needed: it feeds the firmware the same JSON lines the bridge would send. Handy while
-designing a screen; the pictures in build/screens come from the real panel (tools/shot.py).
+designing a screen; docs/img/screens.png comes from the real panel (tools/shot.py).
 """
 import json
 import os

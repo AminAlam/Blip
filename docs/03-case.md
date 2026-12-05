@@ -1,4 +1,4 @@
-# The case: design notes ("peeker", draft 2)
+# The case: design notes
 
 **Building one?** Printing, the fit test and assembly are in [hardware.md](hardware.md)
 ([step 3](hardware.md#step-3-print-the-case), [step 4](hardware.md#step-4-assemble)). This page is the
@@ -9,12 +9,16 @@ a springy arm presses against the back of the monitor. The screen is its face, a
 through the floor behind the monitor, where you can't see it. The Nano's LEDs face the back wall,
 so they stay hidden.
 
-Draft 2 goes together **without glue, tape or screws**:
+It goes together **without screws or tape**, and without glue unless the printed ears turn out
+loose:
 
 - the **Nano** drops into four corner seats in the back cover and clicks in, with the jumpers already on;
 - the **display** is held by a small frame that snaps over it;
 - the **two shells** click together and open again with a screwdriver;
 - the **clip** slides into a dovetail under the head, clicks, and is locked in when the case is closed.
+
+The seam between the two shells sits just behind the ears (`split_y = 36`). The back part is a
+shallow cover, so the Nano sits almost level with its rim and is easy to reach.
 
 ![assembly](img/case/assembly.png)
 
@@ -35,7 +39,7 @@ in `build/case/`, so `case/print/` always matches the `.scad` file as it is.
 | `buddy_back.stl` | back cover: Nano mount, USB slot, latches |
 | `buddy_frame.stl` | display frame |
 | `buddy_clip.stl` | monitor clip with its dovetail tongue |
-| `buddy_accents.stl` | 2 ears + antenna (unchanged since draft 1) |
+| `buddy_accents.stl` | 2 ears + antenna |
 | `fit_nano.stl`, `fit_display.stl`, `fit_seam_front.stl`, `fit_seam_back.stl`, `fit_clip_slot.stl` | fit-test coupons |
 
 Only in `build/case/` (pictures; the ones these docs show are copied to `docs/img/case/`):
@@ -52,21 +56,6 @@ Only in `build/case/` (pictures; the ones these docs show are copied to `docs/im
 | `section_detent.png` | slice along the clip's slot, seen from the side: the bump behind the step in the tongue, the floor tab behind it |
 | `inside_back.png`, `inside_front.png` | the back cover with the Nano in place; the front shell with the display and frame |
 | `fit_test.png` | the fit-test coupons |
-
-## What changed since draft 1, and why
-
-| Draft 1 problem | Cause | Draft 2 |
-|---|---|---|
-| The Nano couldn't go into its slot | The slot was a closed pocket that the board had to slide **up** into by 4 mm, but the floor was only 1 mm below the board. The pocket also left no room for the radio module, which sits on the end it gripped, or for the header strips. | Open seats under the four corners. The board goes in **from the front**, tilted, and swings down: nothing has to slide lengthwise. |
-| Nothing held the two shells together | The seam was a plain lip | Three snap latches in the lip, plus a floor tab |
-| Nothing held the display on its pins | Plain pins, meant for glue | A snap-on frame; the pins only locate the display |
-| The clip slid back out of its slot, and only one side of its tongue was slanted | Nothing closed the slot behind the tongue. The tongue was a narrow half dovetail: the clip prints on its side, and there the lower flank of a narrow full dovetail would start in mid-air. | The tongue is as wide as the clip, so **both flanks are slanted** and the lower one starts on the print bed. It **clicks** behind a spring band when it's home, and the cover's floor tab closes the slot behind it. |
-| (not reported) the window sat 1.9 mm too low on the glass | The visible area isn't centered on the PCB: per the datasheet it's 1.93 mm closer to the header | The display sits 1.93 mm lower behind the same window (`va_dz`) |
-
-The seam moved from the middle of the head to just behind the ears (`split_y = 36`). The back part is now
-a shallow cover, so the Nano sits almost level with its rim and is easy to reach.
-
-If you printed draft 1, keep its ears and antenna; they haven't changed. Print everything else again.
 
 ## Printing, fit test, assembly
 
@@ -230,3 +219,15 @@ The scripts need a recent OpenSCAD development snapshot (they use the Manifold b
 `brew install --cask openscad@snapshot`; the stable cask is blocked by Gatekeeper. `render.sh` finds
 `openscad` on the PATH. The display parameters are the Midas module's; for a generic 0.96" module see
 [hardware.md, display alternatives](hardware.md#display-alternatives).
+
+## Background: what the first draft got wrong
+
+The first printed version of the case had these problems. They explain some of the choices above.
+
+| Problem | Cause | Now |
+|---|---|---|
+| The Nano couldn't go into its slot | The slot was a closed pocket that the board had to slide **up** into by 4 mm, but the floor was only 1 mm below the board. The pocket also left no room for the radio module, which sits on the end it gripped, or for the header strips. | Open seats under the four corners. The board goes in **from the front**, tilted, and swings down: nothing has to slide lengthwise. |
+| Nothing held the two shells together | The seam was a plain lip, in the middle of the head | Three snap latches in the lip, plus a floor tab; the seam moved to just behind the ears |
+| Nothing held the display on its pins | Plain pins, meant for glue | A snap-on frame; the pins only locate the display |
+| The clip slid back out of its slot, and only one side of its tongue was slanted | Nothing closed the slot behind the tongue. The tongue was a narrow half dovetail: the clip prints on its side, and there the lower flank of a narrow full dovetail would start in mid-air. | The tongue is as wide as the clip, so **both flanks are slanted** and the lower one starts on the print bed. It **clicks** behind a spring band when it's home, and the cover's floor tab closes the slot behind it. |
+| The window sat 1.9 mm too low on the glass | The visible area isn't centered on the PCB: per the datasheet it's 1.93 mm closer to the header | The display sits 1.93 mm lower behind the same window (`va_dz`) |

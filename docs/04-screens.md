@@ -9,11 +9,15 @@ What the buddy shows, why, and where every pixel goes. The wire format and the M
 on), turn summary, a pinned session, the sessions list, clock, the clock's peek, today, timer, done,
 asleep.*
 
+File names like `now.png` below are the pictures that `make screens` draws with the simulator, into
+`build/sim/screens/` (see [Working on the screens](#working-on-the-screens)). They are not in the
+repository.
+
 ## The idea: a face, and the facts
 
-Version 0.2 gave three quarters of the screen to a face and one scrolling line to everything else. It
-had charm, and it answered one question: *is Claude busy?* It couldn't answer the questions you
-actually turn your head for:
+An early version gave three quarters of the screen to a face and one scrolling line to everything
+else. It had charm, and it answered one question: *is Claude busy?* It couldn't answer the questions
+you actually turn your head for:
 
 1. **Which session is this?** (You usually have two or three.)
 2. **What is it doing, and for how long?**
@@ -21,10 +25,10 @@ actually turn your head for:
 4. **Does anything need me, and what exactly?**
 5. **How did the last turn go?**
 
-Version 0.3 keeps the character and answers all five, with one rule: **the face is big when there is
+The screens keep the character and answer all five, with one rule: **the face is big when there is
 nothing to say, and steps aside when there is.**
 
-- Nothing happening (asleep, idle, celebrating): the face fills the blue area, as before.
+- Nothing happening (asleep, idle, celebrating): the face fills the blue area.
 - Something to tell: the face shrinks into the top-left corner of the blue area, still alive, still
   blinking and glancing, and a **card** of facts slides in from the right. When the facts run out, the
   card leaves and the face grows back.
@@ -97,7 +101,7 @@ catch the eye from the side.
 | Captions and labels on the usage page | `4x6` | 32 characters a line |
 
 Two bold sizes and two plain sizes, each with one job. The heading is the only large thing in the
-blue area, so the eye lands on the verb first. The usage page, added in 0.4, is the dense one: it
+blue area, so the eye lands on the verb first. The usage page is the dense one: it
 needed a number you can read from across the desk and a font small enough to label a chart 55 pixels
 wide, so it brings one font for each and uses them nowhere else.
 
@@ -110,9 +114,9 @@ One screen with several states. All of them describe a single session, the one i
 
 | State | Strip | Blue | Picture |
 |---|---|---|---|
-| asleep (no sessions, or no bridge) | `no sessions` | closed eyes that breathe, floating z's; the panel dims | `build/screens/claude-sleep.png` |
-| idle | session name, pips, time | open eyes; blinks, looks around, now and then a wink, a squint, a double blink | `build/screens/claude-idle.png` |
-| done (3.5 s after a turn ends) | name of the session that finished, `done!` | happy ^ ^ eyes, a smile, sparkles | `build/screens/claude-done.png` |
+| asleep (no sessions, or no bridge) | `no sessions` | closed eyes that breathe, floating z's; the panel dims | `sleep.png` |
+| idle | session name, pips, time | open eyes; blinks, looks around, now and then a wink, a squint, a double blink | `idle.png` |
+| done (3.5 s after a turn ends) | name of the session that finished, `done!` | happy ^ ^ eyes, a smile, sparkles | `done.png` |
 
 The face is centred at (64, 36). The done celebration is for whichever session finished, even one
 that isn't in focus: finishing is worth a look. It names the session, because with three sessions
@@ -120,8 +124,8 @@ that isn't in focus: finishing is worth a look. It names the session, because wi
 
 ### Working: the Now card
 
-`build/screens/claude-working.png`, `claude-morph.png` (the face stepping aside, five frames),
-`hooks-2-edit.png`, `hooks-3-run.png`
+`now.png`, `morph-1.png` to `morph-3.png` (the face stepping aside), `now-run.png`,
+`now-run-scroll.png`, `now-crowded.png` (six sessions)
 
 ```
  row 16 ┌──────────────┬──────────────────────────────────────────────┐
@@ -149,14 +153,14 @@ that isn't in focus: finishing is worth a look. It names the session, because wi
   `14 tools  3 files`: the tool calls and the files changed in this turn.
 
 While Claude is only thinking there is no object to show, so your prompt gets both text lines
-(`hooks-1-thinking.png`).
+(`now-think.png`).
 
 Why the turn timer: it is the cheapest honest progress signal there is. "Run 0:06" and "Run 14:20"
 are different situations.
 
 ### Needs you: the Ask card
 
-`build/screens/claude-needs-you.png` and `-lamp.png`, `hooks-4-permission.png`
+`ask-a.png` (lamp on), `ask-b.png` (lamp off), `ask-long.png`
 
 ```
         │  ◉ ◉  !      │  Run?                                  0:43  │  what it wants, and how long it has waited
@@ -172,7 +176,7 @@ question from Claude (`AskUserQuestion`) shows as `Answer?` with the question.
 
 ### Just finished: the Summary card
 
-`build/screens/claude-summary.png`, `hooks-6-summary.png`, `sim-summary-error.png`
+`summary.png`, `summary-error.png`
 
 For a minute after a turn ends, the card stays and says how it went: a check mark and `Done` with the
 turn's length, `14 tools, 3 files`, your prompt, and the finished todo bar. A turn that failed shows a
@@ -181,7 +185,7 @@ celebration is over in 3.5 s and you can't tell what just finished if you looked
 
 ## Sessions: everyone at a glance
 
-`build/screens/sessions.png`, `sessions-needs-you.png`, `hooks-7-sessions.png`, `sessions-empty.png`
+`sessions.png`, `sessions-ask.png`
 
 ```
  3 sessions                                                    22:23
@@ -200,7 +204,7 @@ any one of them.
 
 ## Clock
 
-`build/screens/clock.png`, `clock-quiet.png`, `clock-needs-you-lamp.png`, `clock-peek.png`
+`clock.png`, `clock-quiet.png`, `clock-peek.png`
 
 The date in the strip, pips on the right (Claude's presence, even here), 32 px digits, and a line
 along the bottom that grows through the minute. The digits shift a pixel or two every minute to spare
@@ -213,7 +217,7 @@ looks around for three seconds, and sinks again. It is the one purely playful th
 
 ## Today
 
-`build/screens/today.png`
+`today.png`
 
 Three numbers (prompts, tool calls, time Claude spent working) over a 24-bar chart of tool calls per
 hour, scaled to the busiest hour. The current hour has a mark under it, and its tip blinks while
@@ -226,9 +230,8 @@ across restarts.
 
 *Top row: the real panel; the lamp over it; a plan whose session limit is the tighter one. Middle:
 nearly out; figures nine hours old; a limit that has reset. Bottom: a full plan after a quiet week;
-no plan figures at all; no bridge data yet. The first two are from the real panel
-(`build/screens/usage.png`, `usage-needs-you-lamp.png`), the rest from the simulator
-(`build/screens/usage-sim-*.png`).*
+no plan figures at all; no bridge data yet. The first two are from the real panel,
+the rest from the simulator (`tools/screens.py out usage` draws them all).*
 
 The page answers two questions: **how much of my plan is left**, and **what did this week look
 like**. They come from different places and are different kinds of fact, so they get one column
@@ -251,14 +254,14 @@ each and are never mixed.
 
 ### Left: the plan
 
-- **The big number is what is left**, not what is used. The owner asked for "the left credits", and a
-  gauge that empties reads like a fuel gauge without a legend. `88%` is 18 px tall, the only large
-  thing on the page.
+- **The big number is what is left**, not what is used: "how much do I have left?" is the question
+  you look up for, and a gauge that empties reads like a fuel gauge without a legend. `88%` is 18 px
+  tall, the only large thing on the page.
 - **Which limit.** A plan has several limits at once (the week, the five-hour session, a week for one
   model, and whatever comes next). The page leads with the one that is in force and closest to
   running out, and says which in the caption: `left this week`, `left this session`,
   `left: Fable week`. The next one gets a small line (`Fable 96%`), and `+1` if there are more. The
-  Mac shows all of them.
+  popover and the control panel show all of them.
 - **The gauge** is that number as a bar, full on the left. The **notch** through it marks where you
   would be if you spent the limit evenly until it resets: fuel to the right of the notch is fuel in
   hand, and a fill that ends left of the notch means you are spending faster than the window
@@ -273,13 +276,13 @@ States:
 
 | State | What changes | Picture |
 |---|---|---|
-| nearly out (10% or less left, or Claude Code itself flags the limit) | the gauge's last drops blink, once a second | `usage-sim-low.png`, `usage-sim-low-blink.png` |
-| figures older than two hours | the strip says `9h ago` instead of a time, and the gauge is hatched instead of solid: this may have moved | `usage-sim-stale.png` |
-| the reset time has passed and no new figures have come | `--` and `has reset`, with an empty gauge. The old percentage would be wrong, and zero used would be a guess | `usage-sim-reset.png` |
-| no figures at all | `no plan data` and one sentence why; the week still shows | `usage-sim-no-plan.png` |
-| nothing from the bridge yet | `waiting...` and nothing else | `usage-sim-waiting.png` |
+| nearly out (10% or less left, or Claude Code itself flags the limit) | the gauge's last drops blink, once a second | `usage-low.png`, `usage-low-blink.png` |
+| figures older than two hours | the strip says `9h ago` instead of a time, and the gauge is hatched instead of solid: this may have moved | `usage-stale.png` |
+| the reset time has passed and no new figures have come | `--` and `has reset`, with an empty gauge. The old percentage would be wrong, and zero used would be a guess | `usage-reset.png` |
+| no figures at all | `no plan data` and one sentence why; the week still shows | `usage-no-plan.png` |
+| nothing from the bridge yet | `waiting...` and nothing else | `usage-waiting.png` |
 | bridge gone | `offline` in the strip; the last figures stay | |
-| someone needs you | the lamp takes the strip, as everywhere | `usage-needs-you.png`, `usage-needs-you-lamp.png` |
+| someone needs you | the lamp takes the strip, as everywhere | `usage-needs-you.png` |
 
 ### Right: the week
 
@@ -288,15 +291,15 @@ the seven. Under them the weekday letters with today's inverted, and today's fig
 `today 4.1M`.
 
 **What a bar measures: output tokens**, which is what Claude wrote that day: its answers, its
-thinking and its tool calls, in every session on this Mac, subagents included, each API message
+thinking and its tool calls, in every session on this computer, subagents included, each API message
 counted once. The header says so (`output tokens`), because a bar chart with no unit is decoration.
 
 Why output tokens and not "all tokens": Claude Code re-reads the conversation from its cache on
-every step, so cache reads outnumber everything else by two orders of magnitude (on the busiest day
-here, about 1,000 million tokens read from cache against 4 million written by Claude). A bar of
-total tokens would measure how long your conversations are, not how much work was done, and one
-long session would flatten the rest of the week. Output tokens follow the work. The other three
-counts are kept and shown on the Mac, apart.
+every step, so cache reads outnumber everything else by two orders of magnitude (on one busy day,
+about 1,000 million tokens read from cache against 4 million written by Claude). A bar of total
+tokens would measure how long your conversations are, not how much work was done, and one long
+session would flatten the rest of the week. Output tokens follow the work. The other three counts
+are kept and shown in the popover and the control panel, apart.
 
 What the bars are **not**: they are not the plan percentage. Anthropic does not publish how tokens
 of different kinds and models turn into plan usage, so the two columns stay separate facts and the
@@ -307,7 +310,7 @@ Two details tie the columns together without mixing them:
 
 - **Solid bars are days in the plan's current week; hatched bars are days before its last reset.**
   So the solid bars are what the big number is made of, and the hatched ones are history. (The
-  weekly limit resets on its own schedule, here Friday 03:00, not on Monday.) If the reset time is
+  weekly limit resets on its own schedule, Friday 03:00 in this example, not on Monday.) If the reset time is
   unknown, all bars are solid.
 - A day with nothing has a small dash on the baseline instead of a bar, so "nothing" can be told
   from "one pixel".
@@ -325,9 +328,10 @@ fresh enough to trust for an alarm (see "how fresh" in [02-bridge.md](02-bridge.
 
 ## Timer
 
-`build/screens/timer.png`, `timer-done.png`
+`timer.png`, `timer-up.png`
 
-A countdown you start from the Mac (5, 15, 25, 50 minutes, or any number): its label in the strip,
+A countdown you start from the menu bar or the control panel (5, 15, 25, 50 minutes, or in the
+panel any number up to 180): its label in the strip,
 big digits, and a bar along the bottom that runs down. At zero the buddy celebrates (`time's up!`,
 happy face, green LED) for 8 s, then goes back to whatever it showed before. Claude can still
 interrupt: the lamp takes the strip. The bridge owns the clock, so the countdown survives the buddy
@@ -338,16 +342,15 @@ minutes of your own work, look up when either is done".
 
 ## Message, and Auto
 
-**Message** is unchanged: your title in the strip, your text in the blue area, scrolling if long. It
-is the one screen the lamp leaves alone, since you put it there on purpose. `build/screens/message.png`
+**Message**: your title in the strip, your text in the blue area, scrolling if long. It is the one
+screen the lamp leaves alone, since you put it there on purpose. `message.png`
 
 **Auto** (the default) is not a screen but a rule: the Claude screen while anything is working or
 waiting, and for a minute after; the clock otherwise.
 
 ## Session focus
 
-The buddy details one session at a time. Which one is decided on the Mac, by the bridge, in one of
-two ways.
+The buddy details one session at a time. Which one is decided by the bridge, in one of two ways.
 
 (The same choice decides which session the menu bar popover and the control panel detail, so it
 works without a buddy too; there the lists are simply titled *Sessions*. See
@@ -367,7 +370,7 @@ prompt), or when a session needs you.
 
 **Pin**: pick a session and the buddy stays on it, whatever the others do. The strip shows the pin.
 Other sessions still reach you in the two ways that matter: their pips, and the lamp, which names
-them (`build/screens/claude-pinned-other-needs-you-lamp.png`: pinned on `website`, while `api` asks).
+them (`ask-elsewhere.png`: pinned on `website`, while `api` asks).
 
 Where to choose:
 
@@ -407,16 +410,15 @@ the machine. If you'd rather not have prompts on a screen that faces the room, t
 Text** (gear menu in the popover, or the checkbox in the control panel): the bridge then stops sending
 prompt text to the buddy and hides it in the app and the panel. File names and commands still show.
 
-## Things I left out, on purpose
+## Left out, on purpose
 
 - **A carousel that rotates through screens by itself.** A glanceable display should be where you
   left it. Auto mode changes screens only when the situation changes.
-- **Cost in dollars, or a plan percentage of my own.** 0.3 left out token counters altogether,
-  because hooks don't carry them. 0.4 has them, from two places that do: Claude Code's own copy of
-  the plan figures, and the token counts in its transcripts. What is still left out is anything
-  that would have to be invented: a price (a subscription has none per token), and a "live" plan
-  percentage worked out from tokens (the formula isn't public). The page shows the real figure with
-  its age instead.
+- **Cost in dollars, or a plan percentage of its own.** Hooks don't carry token counts; the usage
+  page takes them from two places that do: Claude Code's own copy of the plan figures, and the
+  token counts in its transcripts. What is left out is anything that would have to be invented: a
+  price (a subscription has none per token), and a "live" plan percentage worked out from tokens
+  (the formula isn't public). The page shows the real figure with its age instead.
 - **Usage in Auto, or a usage alarm.** See [Usage](#why-it-is-not-in-auto).
 - **Tiny per-session faces in a grid.** Faces under about 20 px wide stop reading as faces on this
   panel; pips say the same thing in 5 px.
@@ -438,10 +440,12 @@ tools/sheet.py all.png a.png b.png --cols 3  # join pictures into a contact shee
 ```
 
 `tools/screens.py` feeds the simulator the same JSON lines the bridge sends, so a scene is a few
-lines: a heartbeat, a wait, a snapshot. The pictures in `build/screens` come from the real panel; the
-ones whose names start with `sim-` or `usage-sim-` are states that are awkward to stage on a desk (a
-failed turn, six sessions, an old bridge, a plan that is nearly out or has just reset) and come from
-the simulator. `tools/screens.py out usage` draws every usage state.
+lines: a heartbeat, a wait, a snapshot. The scene names are the picture names used on this page.
+The simulator also covers states that are awkward to stage on a desk: a failed turn
+(`summary-error`), six sessions (`now-crowded`), an old bridge (`legacy`), a plan that is nearly out
+or has just reset (`usage-low`, `usage-reset`). `tools/screens.py out usage` draws every usage
+state. The picture at the top of this page comes from the real panel, through the mirror
+(`tools/shot.py`).
 
 The buddy also reports its own frame timing: `GET /api/device` returns the frames drawn, the worst
 gap between two frames and the average time to draw one since the last call. On the real board that

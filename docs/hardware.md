@@ -4,7 +4,7 @@ This page takes you from a shopping list to a working buddy on your monitor. You
 and no screws, and glue only if the printed ears turn out loose.
 
 The software (the bridge, the macOS menu bar app and the Claude Code hooks) works without any
-hardware and is set up separately, in the [README](../README.md#pick-your-setup). You only need it in
+hardware and is set up separately, with [INSTALL.md](../INSTALL.md). You only need it in
 [step 5](#step-5-connect-it-to-your-computer).
 
 - [What you'll build](#what-youll-build)
@@ -174,7 +174,8 @@ If your module is at 0x3D, do one of these:
 ## Tools
 
 - A computer with a USB port, running macOS, Linux or Windows. The project is developed and tested on
-  macOS; flashing from Linux and Windows is described below but untested.
+  macOS; flashing from Linux and Windows is described below but untested. On Windows the bridge
+  runs only inside WSL (see [step 5](#step-5-connect-it-to-your-computer)).
 - A 3D printer. Every part is 54 mm or smaller, so any bed is big enough. The ready-made projects are
   for a Bambu Lab A1 with a 0.4 mm nozzle; the STLs work in any slicer.
 - A flat screwdriver or a coin, to open the head again.
@@ -495,10 +496,13 @@ How each snap works, and what the model checks, is in [03-case.md](03-case.md).
 ## Step 5: connect it to your computer
 
 Install the software with [INSTALL.md](../INSTALL.md) (or hand it to your coding agent, as the
-[README](../README.md#install) shows) and choose a setup with the buddy. Then plug the buddy in. The bridge finds it, asks who it is (the `hello` line from
-[step 2](#check-that-it-works)) and starts sending it what Claude Code is doing. How the bridge and the
-buddy talk is in [02-bridge.md](02-bridge.md), and what each screen means is in
-[04-screens.md](04-screens.md).
+[README](../README.md#install) shows) and choose a setup with the buddy. Then plug the buddy in.
+The bridge finds it, asks who it is (the `hello` line from [step 2](#check-that-it-works)) and
+starts sending it what Claude Code is doing. How the bridge and the buddy talk is in
+[02-bridge.md](02-bridge.md), and what each screen means is in [04-screens.md](04-screens.md).
+
+On Windows the bridge runs only inside WSL, so the buddy's USB port has to be passed through to
+WSL (for example with usbipd-win). That hasn't been tried yet; nor has the buddy on Linux.
 
 ## Troubleshooting
 

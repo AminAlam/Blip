@@ -74,7 +74,7 @@ installer checks for them and says how to get anything missing.
 
 | Setup | Command | What you get |
 |---|---|---|
-| **Menu bar only** (most people) | `./install.sh` | The face in the menu bar, the popover with the buddy's screen and its animations, the control panel. No hardware controls anywhere until a buddy is plugged in. |
+| **Menu bar only** (most people) | `./install.sh` | The face in the menu bar, the popover with the buddy's screen and its animations (and what it shows: Claude, clock, usage, timer…), the control panel. No hardware controls anywhere until a buddy is plugged in. |
 | **Menu bar and the buddy** | `./install.sh`, then plug the buddy in once it is built and flashed | All of the above. When the buddy is plugged in, the popover mirrors it and shows the controls for it. |
 | **The buddy without the Mac app** (Linux, WSL, or a Mac without the menu bar icon) | `./install.sh --bridge-only` | The bridge runs as a background service, and you control the buddy from the web control panel. |
 

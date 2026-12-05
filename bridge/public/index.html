@@ -139,6 +139,8 @@
   code { font: 12.5px ui-monospace, Menlo, monospace; background: var(--bg); padding: 1px 5px; border-radius: 5px; }
   /* hardware-only sections: shown while a buddy is plugged in and verified */
   body:not(.hw-live) [data-hw] { display: none; }
+  /* what the screen shows: whenever there is a screen, the buddy's or the virtual buddy's */
+  body:not(.has-screen) [data-screen] { display: none; }
   .away { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; color: var(--muted, #888); opacity: .8; }
   .away[hidden] { display: none; }
   .away .hint { margin: 0; flex: 1 1 240px; }
@@ -156,9 +158,10 @@
   </header>
 
   <!-- The buddy's screen shows whenever the bridge has one: the buddy's own, or the virtual buddy's
-       (its firmware running in the bridge) when none is plugged in.
+       (its firmware running in the bridge) when none is plugged in. Sections marked data-screen pick
+       what that screen shows (body.has-screen); the message box joins them when Message is picked.
        Sections marked data-hw only make sense with a buddy on the desk: they show while one is
-       plugged in and verified (body.hw-live). Without hardware the page is the screen, sessions, usage, today. -->
+       plugged in and verified (body.hw-live). -->
   <section id="screen-box" hidden>
     <div class="screen" id="pv-screen" aria-label="the buddy's screen">
       <div class="band" id="pv-band">…</div>
@@ -168,8 +171,8 @@
     <div class="caption" id="pv-caption">Rough preview of what the buddy shows</div>
   </section>
 
-  <section data-hw>
-    <h2>Show on the buddy</h2>
+  <section data-screen>
+    <h2 id="modes-title">Show on the buddy</h2>
     <div class="modes" id="modes">
       <button class="mode" data-mode="auto"><b>Auto</b><span>Claude while it works, the clock when it's quiet</span></button>
       <button class="mode" data-mode="claude"><b>Claude</b><span>Always the session in focus: face and facts</span></button>
@@ -193,12 +196,12 @@
 
   <section class="away" id="away" hidden>
     <span id="away-text">Buddy unplugged</span>
-    <span class="hint" id="away-hint">Its screen and controls come back when you plug it in. Its settings are kept.</span>
+    <span class="hint" id="away-hint">Until you plug it in, the screen above is the virtual buddy's. Its settings are kept.</span>
     <button class="chip" id="away-on" hidden>Look for it again</button>
     <button class="chip" id="forget" title="Go back to the look without hardware. Plug the buddy in and it is recognized again.">Forget this buddy</button>
   </section>
 
-  <section data-hw>
+  <section data-screen>
     <h2>Timer</h2>
     <div class="chips" id="timer">
       <button class="chip" data-min="5">5 min</button>
@@ -212,14 +215,14 @@
     <p class="hint" id="timer-note">Counts down on the buddy, celebrates, then goes back to what it showed before. Claude can still interrupt: "needs you" flashes in the strip.</p>
   </section>
 
-  <section data-hw>
+  <section id="msg-box" hidden>
     <h2>Message</h2>
     <label for="msg-title">Title (yellow strip)</label>
     <input type="text" id="msg-title" maxlength="30" placeholder="hello">
     <label for="msg-text">Text (blue area, wraps and scrolls)</label>
     <textarea id="msg-text" maxlength="300" placeholder="Back in 10 minutes"></textarea>
     <div class="hint">Plain ASCII shows best; accents and emoji get simplified.</div>
-    <button class="primary" id="msg-send">Show on buddy</button>
+    <button class="primary" id="msg-send">Show on the buddy</button>
   </section>
 
   <section data-hw>
@@ -400,6 +403,12 @@ function render(s) {
   state = s;
   const hw = hardware(s), d = s.device;
   document.body.classList.toggle('hw-live', hw === 'live');
+  document.body.classList.toggle('has-screen', hasScreen(s));
+  // the message box: always with a buddy; without one, while Message is what the screen shows
+  $('#msg-box').hidden = !(hw === 'live' || (hasScreen(s) && s.settings.mode === 'message'));
+  const where = hw === 'live' ? 'the buddy' : 'the screen';
+  $('#modes-title').textContent = `Show on ${where}`;
+  $('#msg-send').textContent = `Show on ${where}`;
   const dev = $('#pill-device');
   dev.hidden = hw === 'none';   // no buddy, nothing to say about one
   dev.textContent = hw === 'live' ? `buddy connected${d.fw ? ` · fw ${d.fw}` : ''}` : d.enabled === false ? 'buddy switched off' : 'buddy unplugged';
@@ -408,7 +417,7 @@ function render(s) {
   $('#away-text').textContent = d.enabled === false ? 'Buddy switched off' : 'Buddy unplugged';
   $('#away-hint').textContent = d.enabled === false
     ? 'The bridge is not looking for it. Its settings are kept.'
-    : 'Its screen and controls come back when you plug it in. Its settings are kept.';
+    : 'Until you plug it in, the screen above is the virtual buddy's. Its settings are kept.';
   $('#away-on').hidden = d.off !== 'setting';
   $('#screen-box').hidden = !hasScreen(s);
   watchScreen();
@@ -497,7 +506,7 @@ function renderTimer(s) {
   $('#timer-stop').hidden = !t;
   $('#timer-note').textContent = t
     ? (left > 0 ? `"${t.label}": ${clock(left)} left.` : "Time's up!")
-    : 'Counts down on the buddy, celebrates, then goes back to what it showed before. Claude can still interrupt: "needs you" flashes in the strip.';
+    : `Counts down on ${hardware(s) === 'live' ? 'the buddy' : 'the screen'}, celebrates, then goes back to what it showed before. Claude can still interrupt: "needs you" flashes in the strip.`;
 }
 
 // "855k", "4.0M", "2.2B"

@@ -311,10 +311,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
       menu.addItem(info("Starting the bridge…"))
     }
 
-    // what the buddy shows: only when there is one on the desk
-    if hardware == .live {
+    // what the screen shows, the buddy's or the virtual buddy's; brightness only with a buddy
+    if let s = state, s.hasScreen {
       menu.addItem(.separator())
-      menu.addItem(.sectionHeader(title: "Show on the Buddy"))
+      menu.addItem(.sectionHeader(title: hardware == .live ? "Show on the Buddy" : "Show on the Screen"))
       let modes = [("Auto", "auto"), ("Claude", "claude"), ("Sessions", "sessions"), ("Clock", "clock"),
                    ("Message", "message"), ("Today", "stats"), ("Usage", "usage"), ("Timer", "timer")]
       for (title, mode) in modes {
@@ -324,7 +324,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
         item.state = state?.settings.mode == mode ? .on : .off
         menu.addItem(item)
       }
-      menu.addItem(action("Send a Message…", #selector(sendMessage)))
+      if hardware == .live || s.settings.mode == "message" {
+        menu.addItem(action("Send a Message…", #selector(sendMessage)))
+      }
 
       let timer = NSMenu()
       for minutes in [5, 15, 25, 50] {
@@ -344,20 +346,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
       timerItem.submenu = timer
       menu.addItem(timerItem)
 
-      let brightness = NSMenu()
-      let levels = [("Dim", 16), ("Low", 64), ("Medium", 128), ("High", 200), ("Max", 255)]
-      let current = state?.settings.brightness ?? 255
-      let nearest = levels.min { abs($0.1 - current) < abs($1.1 - current) }?.1
-      for (title, value) in levels {
-        let item = NSMenuItem(title: title, action: #selector(setBrightness(_:)), keyEquivalent: "")
-        item.target = self
-        item.tag = value
-        item.state = value == nearest ? .on : .off
-        brightness.addItem(item)
+      if hardware == .live {
+        let brightness = NSMenu()
+        let levels = [("Dim", 16), ("Low", 64), ("Medium", 128), ("High", 200), ("Max", 255)]
+        let current = state?.settings.brightness ?? 255
+        let nearest = levels.min { abs($0.1 - current) < abs($1.1 - current) }?.1
+        for (title, value) in levels {
+          let item = NSMenuItem(title: title, action: #selector(setBrightness(_:)), keyEquivalent: "")
+          item.target = self
+          item.tag = value
+          item.state = value == nearest ? .on : .off
+          brightness.addItem(item)
+        }
+        let brightnessItem = NSMenuItem(title: "Screen Brightness", action: nil, keyEquivalent: "")
+        brightnessItem.submenu = brightness
+        menu.addItem(brightnessItem)
       }
-      let brightnessItem = NSMenuItem(title: "Screen Brightness", action: nil, keyEquivalent: "")
-      brightnessItem.submenu = brightness
-      menu.addItem(brightnessItem)
     }
 
     // which session is shown in detail: on the buddy if there is one, and in the popover either way
@@ -454,7 +458,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
   @objc private func sendMessage() {
     NSApp.activate(ignoringOtherApps: true)
     let alert = NSAlert()
-    alert.messageText = "Show a message on the buddy"
+    alert.messageText = state?.hardware == .live ? "Show a message on the buddy" : "Show a message on the screen"
     alert.informativeText = "The title goes in the yellow strip, the text in the blue area."
     let title = NSTextField(string: state?.settings.message.title ?? "")
     title.placeholderString = "Title"

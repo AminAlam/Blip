@@ -72,9 +72,10 @@ The icon follows Claude whether or not there is a buddy: it never waits for hard
   gauge with a mark for an even pace), when it resets, the other limits, how old the figures are,
   and output tokens for each of the last seven days. Hover a bar for that day's numbers. See
   [Usage](#usage).
-- *Only with a buddy plugged in:* what it shows (Auto / Claude / Sessions / Clock / Message /
-  Today / Usage / Timer), in two rows of four; picking Timer shows a row to start one (5, 15, 25,
-  50 minutes) or stop it; a message to send; screen brightness.
+- **What the screen shows** (Auto / Claude / Sessions / Clock / Message / Today / Usage / Timer),
+  in two rows of four, with or without a buddy; picking Timer shows a row to start one (5, 15, 25,
+  50 minutes) or stop it, and picking Message a box for the message. With a buddy plugged in the
+  message box is always there, and so is its screen brightness.
 - Try the faces, the control panel, and a gear menu with Show Prompt Text, Start at Login, Animate
   Menu Bar Icon, Open Log and Quit.
 
@@ -101,9 +102,10 @@ samples of 5 s per state: 2.5–5.4% of a core while Claude works, 3.0–4.7% wh
 The virtual buddy's frames are drawn by the same view at about the same rate (up to 12 a second for
 a busy screen).
 
-**Right-click** (or Control-click) for a plain menu with the same controls: with a buddy plugged in
-the modes, **Send a Message…**, **Start a Timer** and **Screen Brightness**; always **Session on
-the Buddy** (**Session in Focus** without one) (Follow the Active Session, or one of the sessions;
+**Right-click** (or Control-click) for a plain menu with the same controls: the modes and
+**Start a Timer** (under *Show on the Buddy*, or *Show on the Screen* without one), **Send a
+Message…** when Message is picked or a buddy is plugged in, and **Screen Brightness** with a buddy;
+always **Session on the Buddy** (**Session in Focus** without one) (Follow the Active Session, or one of the sessions;
 a check mark shows the current choice). The status lines at the top include the plan
 (`Plan: 88% left this week (as of 21:56)`); hover it for every limit and today's output tokens.
 
@@ -164,8 +166,9 @@ while someone is watching the screen.
 ### What the app and the panel show
 
 One rule: **hardware controls exist only while there is hardware to control.** The state comes
-from `device` in `/api/state`. The buddy's screen is not one of them: without a buddy it comes from
-the virtual buddy (`screen` in `/api/state` says whose it is).
+from `device` in `/api/state`. The buddy's screen is not hardware-only: without a buddy it comes
+from the virtual buddy (`screen` in `/api/state` says whose it is), so what it shows (the modes,
+the timer, a message) can be picked either way.
 
 ![The popover without a buddy, with a buddy that is unplugged, and with one connected: the buddy's screen in all three](img/standalone.png)
 
@@ -174,14 +177,14 @@ connected. Without a buddy the screen is the virtual buddy's. Made-up sessions a
 
 | State | When | Menu bar app | Control panel |
 |---|---|---|---|
-| **No buddy** | none has ever been verified on this machine (`seen` false) | The face in the menu bar follows Claude; the popover's head shows the virtual buddy's screen. Session in focus, the session list (titled *Sessions*: a click keeps the details on one), plan usage, Try the faces, the gear menu. Nothing mentions a buddy; if the app was built with a project address, the right-click menu has one item, *Build a Claude Buddy…* | The screen (the virtual buddy's), Sessions, Try the faces, Usage, Today, Settings. No modes, timer, message or brightness |
-| **Buddy away** | one has been seen, but none is verified now (unplugged, or switched off) | The same, plus one dim line where its controls were: *Buddy unplugged* (or *Buddy switched off*). The tooltip adds "(buddy unplugged)". Its settings (mode, message, brightness, timer) are kept. The gear and right-click menus offer **Forget This Buddy**, which goes back to the first row; plugging it in brings it straight back | The same line, with **Forget this buddy** |
-| **Buddy connected** | verified | The head mirrors the buddy itself; the list is titled *On the Buddy*; the modes, timer, message and brightness appear | Everything |
+| **No buddy** | none has ever been verified on this machine (`seen` false) | The face in the menu bar follows Claude; the popover's head shows the virtual buddy's screen. Session in focus, the session list (titled *Sessions*: a click keeps the details on one), plan usage, Try the faces, the gear menu. Nothing mentions a buddy; if the app was built with a project address, the right-click menu has one item, *Build a Claude Buddy…* | The screen (the virtual buddy's), what it shows, the timer, Sessions, Try the faces, Usage, Today, Settings; the message box while Message is picked. No brightness |
+| **Buddy away** | one has been seen, but none is verified now (unplugged, or switched off) | The same, plus one dim line about it: *Buddy unplugged* (or *Buddy switched off*). The tooltip adds "(buddy unplugged)". Its settings (mode, message, brightness, timer) are kept. The gear and right-click menus offer **Forget This Buddy**, which goes back to the first row; plugging it in brings it straight back | The same line, with **Forget this buddy** |
+| **Buddy connected** | verified | The head mirrors the buddy itself; the list is titled *On the Buddy*; the message box is always there, and brightness appears | Everything |
 
-Hardware-only: what the buddy shows (the eight modes), Message, Timer, screen and LED brightness.
-Everything else works on its own, including the session pick: it decides which session the popover
-and the panel detail, and the buddy too when there is one. The virtual buddy shows whatever mode
-the buddy is set to: Auto, unless it was changed while a buddy was plugged in.
+Hardware-only: screen and LED brightness, and the message box while Message isn't picked.
+Everything else works on its own, including the modes (one setting, for the buddy and the virtual
+buddy alike) and the session pick: it decides which session the popover and the panel detail, and
+the buddy too when there is one.
 
 **Try the faces** stays in all three states. Without a buddy it is how you find out what the menu
 bar face and the popover do when Claude needs you, without waiting for it to happen.

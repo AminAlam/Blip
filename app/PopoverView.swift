@@ -3,9 +3,11 @@
 //
 // The head always shows the buddy's screen, with the firmware's own faces and animations: mirrored
 // from the buddy when one is plugged in, otherwise from the virtual buddy, the same firmware running
-// in the bridge (BuddyState.screen). The controls depend on the hardware (BuddyState.hardware):
-//   live   a buddy is plugged in: the controls for it (what it shows, timer, message, brightness)
-//   away   there is a buddy but it is unplugged: one dim line where the controls were
+// in the bridge (BuddyState.screen). What that screen shows (the modes, and a mode's own control:
+// the timer, the message) can be picked either way. The rest depends on the hardware
+// (BuddyState.hardware):
+//   live   a buddy is plugged in: also the message box at all times, and brightness
+//   away   there is a buddy but it is unplugged: one dim line about it
 //   none   no buddy has ever been connected: nothing about hardware at all
 // FaceHead, a drawn face, stands in only when the bridge has no screen to show (an older bridge).
 
@@ -171,6 +173,7 @@ struct PopoverView: View {
 
   @ViewBuilder private func controls(_ s: BuddyState) -> some View {
     VStack(alignment: .leading, spacing: 12) {
+      if s.hasScreen { screenControls(s) }
       switch s.hardware {
       case .live: buddyControls(s)
       case .away:
@@ -179,16 +182,17 @@ struct PopoverView: View {
           .font(.caption).foregroundStyle(.tertiary)
           .help(s.device.enabled == false
             ? "The bridge isn't looking for the buddy. Turn it back on from the right-click menu or the control panel."
-            : "Its screen and controls come back when you plug it in")
+            : "Until you plug it in, the screen above is the virtual buddy's, and its brightness control is hidden")
       case .none: EmptyView()
       }
       tryTheFaces(s)
     }
   }
 
-  /// What only makes sense with a buddy on the desk: what it shows, timer, message, brightness.
-  @ViewBuilder private func buddyControls(_ s: BuddyState) -> some View {
-      // what the buddy shows: two rows of four
+  /// What the screen shows, the buddy's or the virtual buddy's: the modes, the timer while it's
+  /// picked or running, and the message box while Message is picked (always, with a buddy).
+  @ViewBuilder private func screenControls(_ s: BuddyState) -> some View {
+      // two rows of four
       VStack(spacing: 4) {
         ForEach([0, 4], id: \.self) { first in
           HStack(spacing: 4) {
@@ -217,15 +221,20 @@ struct PopoverView: View {
         TimerRow(model: model, timer: s.settings.timer)
       }
 
-      HStack(spacing: 6) {
-        TextField("Title", text: $form.title).frame(width: 84)
-        TextField("Show a message…", text: $form.text).onSubmit(sendMessage)
-        Button(action: sendMessage) { Image(systemName: "paperplane.fill") }
-          .help("Show this message on the buddy")
-          .disabled(form.title.isEmpty && form.text.isEmpty)
+      if s.hardware == .live || s.settings.mode == "message" {
+        HStack(spacing: 6) {
+          TextField("Title", text: $form.title).frame(width: 84)
+          TextField("Show a message…", text: $form.text).onSubmit(sendMessage)
+          Button(action: sendMessage) { Image(systemName: "paperplane.fill") }
+            .help(s.hardware == .live ? "Show this message on the buddy" : "Show this message on the screen")
+            .disabled(form.title.isEmpty && form.text.isEmpty)
+        }
+        .textFieldStyle(.roundedBorder)
       }
-      .textFieldStyle(.roundedBorder)
+  }
 
+  /// What only makes sense with a buddy on the desk: the screen's brightness.
+  @ViewBuilder private func buddyControls(_ s: BuddyState) -> some View {
       HStack(spacing: 8) {
         Image(systemName: "sun.min").foregroundStyle(.secondary)
         Slider(value: $form.brightness, in: 0...255) { editing in
@@ -591,7 +600,7 @@ struct TimerRow: View {
             .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
         }
         .buttonStyle(.plain)
-        .help("Start a \(minutes) minute countdown on the buddy")
+        .help("Start a \(minutes) minute countdown on the screen")
       }
       if timer != nil {
         Button { model.startTimer(minutes: 0) } label: {

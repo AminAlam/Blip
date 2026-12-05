@@ -57,7 +57,7 @@ asking.
 
 | Setup | What they get | Flags |
 |---|---|---|
-| **Menu bar only** (macOS) | A small face in the menu bar that acts out what Claude Code is doing, a popover with the session, its progress and plan usage, and a web control panel. No hardware. | `--menubar` |
+| **Menu bar only** (macOS) | A small face in the menu bar that acts out what Claude Code is doing, a popover with the buddy's screen (its firmware, running in the bridge), the session, its progress and plan usage, and a web control panel. No hardware. | `--menubar` |
 | **Menu bar and the buddy** (macOS) | The same, plus the desk gadget: an Arduino Nano ESP32 with a small OLED screen in a 3D-printed head. | `--menubar`, then [step 8](#8-the-buddy-hardware-only-with-a-buddy) |
 | **Bridge only** (Linux, or a Mac without the menu bar app) | The bridge as a background service and the web control panel, for the buddy or for the panel alone. | `--bridge-only` |
 

@@ -291,6 +291,8 @@ Environment variables the bridge reads:
 | `BUDDY_STATE_FILE` | where settings are kept; the usage store sits next to it |
 | `BUDDY_DEVICE=off` | never look for the hardware |
 | `BUDDY_SERIAL` | the buddy's serial port, instead of looking for it by USB ID. It still has to answer the hello |
+| `BUDDY_USAGE_REFRESH=off` | never ask Claude Code for fresh plan figures ([How fresh the figures are](#how-fresh-the-figures-are)) |
+| `BUDDY_CLAUDE` | the `claude` to ask, instead of looking for it |
 
 ## What the buddy can show
 
@@ -360,9 +362,10 @@ sent to the buddy and shown in the popover and the panel. File names and command
 ## Usage
 
 The Usage page (on the buddy, in the popover, in the control panel) shows two things, from two
-files that Claude Code already keeps on your computer. The bridge only reads them. It makes no
-network call for this, touches no credentials, and changes no Claude Code setting. The code is
-`bridge/usage.js`.
+files that Claude Code already keeps on your computer. The bridge only reads them, and now and then
+asks Claude Code to refresh the plan figures ([below](#how-fresh-the-figures-are)). It makes no
+network call itself, touches no credentials, and changes no Claude Code setting. The code is
+`bridge/usage.js` and `bridge/plan-refresh.js`.
 
 ### How much of the plan is left
 
@@ -385,26 +388,52 @@ it accordingly:
   the value is missing, cut off or older than what the bridge has, the bridge **keeps the last good
   figures** and tries again at the next change.
 
-**How fresh the figures are.** As fresh as Claude Code's last fetch, which is not often. In one
-evening's test, with two sessions working throughout, the file itself kept being rewritten but the
-figures in it were fetched once, at 21:56, and were still the same ones more than an hour and a
-half later. What makes Claude Code fetch them is not documented; it is clearly not a short
-timer, and it does not happen just because sessions are busy. So:
+### How fresh the figures are
+
+Claude Code fetches the figures rarely: around the time a session starts, and when you open
+`/usage`. Busy sessions don't make it fetch again. In one evening's test, with two sessions working
+throughout, the figures were fetched once, at 21:56, and were the same more than an hour and a half
+later. On another machine, with two VS Code sessions open since the evening before, they were 20
+hours old the next afternoon, and had been fetched within a minute of those sessions starting.
+Sessions stay open for days in the VS Code extension and the desktop app. So the bridge asks Claude Code for them (`bridge/plan-refresh.js`):
+
+- **How.** It runs `claude -p` in the background and sends one `get_usage` control request, the
+  request Claude Code's SDK has for usage. Claude Code fetches the figures with its own login, as
+  `/usage` does, rewrites its cache and answers. The bridge then reads the cache as usual. If the
+  cache wasn't rewritten, it takes the figures from the answer, through the same whitelist.
+- **What runs.** No prompt is sent, so no tokens are used. The headless Claude Code saves no session
+  (`--no-session-persistence`) and runs no hooks (`disableAllHooks`; otherwise it would show up as
+  a session). It loads no settings files, MCP servers or slash commands, and doesn't update itself.
+  A refresh took 1.4 to 1.7 s on an Apple silicon Mac.
+- **When.** Figures 10 minutes old are refreshed if Claude Code did anything since they were
+  fetched (a hook arrived), or once a limit's reset time has passed. Otherwise they are refreshed
+  once an hour, since the plan is shared with claude.ai and other computers. Figures under 10
+  minutes old are never refreshed, because Claude Code answers from its cache when that is under 5
+  minutes old.
+- **When it can't.** The bridge looks for `claude` on its PATH, in `~/.local/bin`,
+  `~/.claude/local`, Homebrew's folders and npm's; `BUDDY_CLAUDE` names it outright. If it isn't
+  found, or Claude Code doesn't answer within 30 s, the bridge tries again after 10, 20 and 40
+  minutes, then every hour. The control panel shows why. A login without plan limits (an API key, a
+  cloud provider) is asked again every 6 hours.
+- **Turning it off.** Untick **Keep the plan figures fresh** in the control panel
+  (`POST /api/settings {"usageRefresh":false}`), or start the bridge with `BUDDY_USAGE_REFRESH=off`.
+  The figures are then as fresh as Claude Code's own fetches.
+
+Wherever the figures show:
 
 - every surface shows the age (`as of 21:56`);
 - after two hours the figures are marked **stale** (`9h ago`, a hatched gauge on the buddy, an
   orange label on the Mac);
 - once a limit's reset time has passed, its percentage is shown as unknown (`--`, "has reset")
   until new figures arrive, since the old number is certainly wrong;
-- the bridge logs every refresh it sees (`usage: plan figures refreshed (fetched 21:56)`) and keeps
-  the last 40 fetch times in `usage.json`, so you can check the rhythm on your own machine.
+- the bridge logs the fetches Claude Code makes on its own (`usage: plan figures refreshed (fetched
+  21:56)`), its own first refresh and any failure. It keeps the last 40 fetch times in
+  `usage.json`.
 
-A fresher source exists and is left alone on purpose: Claude Code hands its **status line** script
-a `rate_limits` object (`five_hour` and `seven_day`, each with `used_percentage` and `resets_at`)
-on every refresh. Using it means registering a status line command in `~/.claude/settings.json`,
-which the bridge doesn't do uninvited, and the status line may not run at all in the VS Code
-extension. If the cache proves too stale in daily use, that is the next thing to try: a status
-line script that posts `rate_limits` to the bridge, with the cache as the fallback.
+Claude Code also hands its **status line** script a `rate_limits` object (`five_hour` and
+`seven_day`) after every reply. The bridge doesn't use it. Using it means registering a status line
+command in `~/.claude/settings.json`, and the status line may not run at all in the VS Code
+extension or the desktop app.
 
 ### What the week looked like
 
@@ -606,7 +635,7 @@ The bridge's HTTP side, for anything else you want to build on it:
 | `POST /api/focus` | `{"session":"<id>"}` pins, `{"session":null}` follows, `{"cycle":1}` or `-1` steps through follow → each session → follow |
 | `POST /api/timer` | `{"minutes":25,"label":"focus"}` starts a countdown and switches to the timer; `{"minutes":0}` stops it |
 | `POST /api/message` | `{"title":…,"text":…}` |
-| `POST /api/settings` | any of `{"brightness":0-255,"led":0-255,"showPrompts":true}` |
+| `POST /api/settings` | any of `{"brightness":0-255,"led":0-255,"showPrompts":true,"usageRefresh":true}`; `usageRefresh` on asks Claude Code at once if the figures are 10 minutes old (409 under `BUDDY_USAGE_REFRESH=off`) |
 | `POST /api/simulate` | `{"state":"sleep|idle|busy|waiting|done|peek|live"}`: Try the faces |
 | `POST /hook` | Claude Code hook events |
 | `POST /hook/permission` | Claude Code's `PermissionRequest` HTTP hook (above). Answers `{}` (no decision) unless phone access is on with a phone connected; then it holds the request until the phone answers |
@@ -643,6 +672,12 @@ The bridge's HTTP side, for anything else you want to build on it:
          "breakdown":[{"name":"Claude Code","percent":95}]},   // the week by product, if present
  "weekStart":1796349600000,                     // when the weekly limit last reset (null if unknown)
  "staleMs":7200000,                             // older than this = stale
+ "refresh":{"on":true,                           // asking Claude Code for fresh figures (plan-refresh.js)
+            "off":null,                         // why not: "env" (BUDDY_USAGE_REFRESH=off), "setting"
+            "everyMs":600000,"idleMs":3600000,  // while Claude Code works, and otherwise
+            "running":false,"lastTry":1796423700000,"lastOk":1796423701500,
+            "error":null,                       // why the last try failed
+            "unavailable":false},               // the login has no plan limits
  "metric":"output_tokens",                      // what `out` is, and what the bars show
  "days":[{"day":"2026-12-04","out":4186125,"input":6864,"cacheWrite":15101764,"cacheRead":996621838,
           "messages":3291,"models":{"Opus":3130533,"Fable":971097},"projects":{"website":1234567}}],   // 7, oldest first; models and projects: output tokens
@@ -651,7 +686,8 @@ The bridge's HTTP side, for anything else you want to build on it:
 
 Settings are kept in `state.json`: mode, message, brightness, LED, the pinned session, Show Prompt
 Text, a running timer, today's counters (so a restart doesn't zero the day), `hardware` (the off
-switch) and `buddy` (the firmware and time of the last verified buddy; this is "seen").
+switch), `usageRefresh` (Keep the plan figures fresh) and `buddy` (the firmware and time of the
+last verified buddy; this is "seen").
 
 The display font is ASCII-only, so the bridge flattens accents, curly quotes and emoji before sending.
 
@@ -670,8 +706,9 @@ The bridge opens a serial port only if it has the Nano ESP32's USB ID (or is nam
 The bridge reads three things of Claude Code's, read-only: one value out of `~/.claude.json` and
 the token counts in the transcripts under `~/.claude/projects`, for the Usage page, and each
 session's name from its transcript ([Session names](#session-names)). It does not read credentials,
-does not call Anthropic, and keeps no account details and no message content; see
-[Usage](#usage).
+does not call Anthropic itself, and keeps no account details and no message content. To keep the
+plan figures fresh it runs `claude` in the background, which fetches them with its own login as
+`/usage` does; see [How fresh the figures are](#how-fresh-the-figures-are).
 
 **Phone access** is the one thing that makes the bridge talk to anything outside the machine. It is
 off until you turn it on.

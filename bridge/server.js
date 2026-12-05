@@ -22,6 +22,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createUsage, pace } from './usage.js';
+import { createPlanRefresh } from './plan-refresh.js';
 import { createVirtualBuddy } from './virtual.js';
 import { createRemote } from './remote.js';
 
@@ -55,6 +56,7 @@ const settings = {
   showPrompts: true,    // show your prompt text on the buddy, in the popover and in the panel
   timer: null,          // { endsAt, total (s), label, backTo (mode) } while a countdown runs
   hardware: true,       // look for a buddy on USB (false: never touch a serial port)
+  usageRefresh: true,   // ask Claude Code for fresh plan figures now and then (plan-refresh.js)
   buddy: null,          // { fw, at } once a buddy has connected and said hello: this Mac has one
   today: null,          // today's counters, so they survive a restart
 };
@@ -695,6 +697,16 @@ const usage = createUsage({
   },
 });
 
+// Claude Code fetches the plan figures rarely; this asks it to, every 10 minutes while it works.
+// BUDDY_USAGE_REFRESH=off turns it off for good (tests, throwaway bridges), the setting from the panel.
+const REFRESH_OFF = /^(off|0|false|no)$/i.test(process.env.BUDDY_USAGE_REFRESH || '');
+const planRefresh = createPlanRefresh({
+  usage, log,
+  enabled: () => !REFRESH_OFF && settings.usageRefresh !== false,
+  lastActivity: () => lastHookAt,
+});
+const refreshStatus = () => ({ ...planRefresh.status(), off: REFRESH_OFF ? 'env' : settings.usageRefresh === false ? 'setting' : null });
+
 // "resets Fri 03:00", "resets in 3h 20m": at most 16 characters, the width of the buddy's small print.
 function resetText(l, now) {
   if (!l.resetsAt) return '';
@@ -987,7 +999,7 @@ function publicState() {
     sessions: byStart(world()).map((s) => publicSession(s, focus.id)),   // in the order they were opened, so rows stay put
     entries: entries.slice(0, 10),
     today: { prompts: today.prompts, tools: today.tools, workMs: today.workMs + (simulate ? 0 : busyNowMs(Date.now())), hours: today.hours },
-    usage: usage.view(),
+    usage: { ...usage.view(), refresh: refreshStatus() },
     remote: remote ? remoteSummary() : null,
     lastHookAt,
     doneAt,
@@ -1196,6 +1208,11 @@ const server = http.createServer(async (req, res) => {
           send({ cmd: 'led', value: settings.led });
         }
         if (body.showPrompts !== undefined) settings.showPrompts = Boolean(body.showPrompts);
+        if (body.usageRefresh !== undefined) {
+          if (REFRESH_OFF && body.usageRefresh) return sendJson(res, 409, { error: 'switched off by BUDDY_USAGE_REFRESH=off' });
+          settings.usageRefresh = Boolean(body.usageRefresh);
+          if (settings.usageRefresh) planRefresh.poke();
+        }
         break;
 
       case '/api/device':   // {"enabled": false} stops looking for the hardware, {"forget": true} forgets there ever was one, {"retry": true} looks again
@@ -1285,6 +1302,8 @@ server.listen(HTTP_PORT, HOST, () => {
   else if (settings.hardware === false) log('buddy hardware is switched off in the settings: not looking at serial ports');
   scan();
   usage.start();
+  planRefresh.start();
+  if (REFRESH_OFF) log('BUDDY_USAGE_REFRESH=off: the plan figures come only from Claude Code\'s own fetches');
 });
 
 // keepalive heartbeat (the buddy treats 30 s of silence as "bridge offline"), clock resync, stale sessions

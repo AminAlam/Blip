@@ -147,6 +147,11 @@ What the user is agreeing to, in short:
   only), and from the transcripts under `~/.claude/projects` the token counts and each session's
   name (its title records). Never message text, never credentials; it writes neither. Details:
   [docs/02-bridge.md](docs/02-bridge.md#usage) and [Session names](docs/02-bridge.md#session-names).
+- **What it runs**: Claude Code refreshes those plan figures rarely (around when a session
+  starts). So every 10 minutes while Claude Code works, and hourly otherwise, the bridge runs
+  `claude -p` in the background to fetch them, as `/usage` does. It sends no prompt and uses no
+  tokens; hooks are off for that run and no session is saved. **Keep the plan figures fresh** in
+  the control panel turns it off. [How fresh the figures are](docs/02-bridge.md#how-fresh-the-figures-are).
 
 In the dry run's output, find the section `==> Connecting Claude Code (hooks)`.
 

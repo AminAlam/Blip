@@ -127,7 +127,7 @@ const relay = start(path.join(RELAY_DIR, 'node_modules', '.bin', 'wrangler'),
   ['dev', '--port', String(RELAY_PORT), '--ip', '127.0.0.1', '--persist-to', path.join(tmp, 'wrangler')], { cwd: RELAY_DIR }, 'relay');
 const bridge = start(process.execPath, ['server.js'], {
   cwd: BRIDGE_DIR,
-  env: { ...process.env, BUDDY_PORT: String(BRIDGE_PORT), BUDDY_DEVICE: 'off', BUDDY_STATE_FILE: path.join(tmp, 'state.json'),
+  env: { ...process.env, BUDDY_PORT: String(BRIDGE_PORT), BUDDY_DEVICE: 'off', BUDDY_USAGE_REFRESH: 'off', BUDDY_STATE_FILE: path.join(tmp, 'state.json'),
     BUDDY_RELAY: `ws://127.0.0.1:${RELAY_PORT}`, CLAUDE_CONFIG_DIR: claudeDir, HOME: tmp },
 }, 'bridge');
 

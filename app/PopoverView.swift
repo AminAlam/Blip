@@ -678,9 +678,7 @@ struct UsageCard: View {
           Label(asOf, systemImage: stale ? "exclamationmark.arrow.circlepath" : "clock")
             .font(.system(size: 10))
             .foregroundStyle(stale ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.tertiary))
-            .help(stale
-              ? "Claude Code last fetched these figures a while ago. They refresh when Claude Code fetches its usage again, for instance when you open /usage."
-              : "When Claude Code last fetched these figures. The buddy reads Claude Code's own cache; it never asks Anthropic itself.")
+            .help(asOfHelp(stale: stale))
         }
       }
       HStack(alignment: .top, spacing: 14) {
@@ -689,6 +687,20 @@ struct UsageCard: View {
       }
     }
     .padding(.horizontal, 2)
+  }
+
+  private func asOfHelp(stale: Bool) -> String {
+    let r = usage.refresh
+    if let error = r?.error, r?.on == true {
+      return "When Claude Code last fetched these figures. Asking it for fresh ones failed: \(error)."
+    }
+    if r?.on == true {
+      return stale
+        ? "These figures are old. The bridge asks Claude Code for fresh ones every 10 minutes while it works, and every hour otherwise."
+        : "When Claude Code last fetched these figures. The bridge asks it for fresh ones every 10 minutes while it works; Claude Code fetches them as /usage does."
+    }
+    return (stale ? "These figures are old. " : "When Claude Code last fetched these figures. ")
+      + "Claude Code fetches them rarely: around when a session starts, and when you open /usage. To have the bridge ask for them every 10 minutes, turn on Keep the plan figures fresh in the control panel."
   }
 
   // MARK: plan
@@ -714,7 +726,9 @@ struct UsageCard: View {
     } else {
       VStack(alignment: .leading, spacing: 3) {
         Text("No plan figures yet").font(.callout.weight(.medium))
-        Text("Claude Code hasn't fetched its usage; open /usage there once.")
+        Text(usage.refresh?.on == true && usage.refresh?.error == nil
+             ? "Asking Claude Code for them."
+             : "Claude Code hasn't fetched its usage; open /usage there once.")
           .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       }
     }

@@ -94,6 +94,9 @@ struct BuddyState: Decodable, Equatable {
     let weekStart: Double     // when the plan's current week began, ms (0 = unknown)
     let staleMs: Double
     let days: [Day]           // oldest first, today last
+    /// Asking Claude Code for fresh figures (bridge/plan-refresh.js); nil from an older bridge.
+    struct Refresh: Decodable, Equatable { let on: Bool; let error: String? }
+    let refresh: Refresh?
   }
   /// Decodes to nil instead of failing the whole state when a newer bridge changes the shape.
   struct Lossy<T: Decodable & Equatable>: Decodable, Equatable {

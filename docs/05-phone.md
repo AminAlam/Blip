@@ -143,7 +143,8 @@ This is remote control of your Mac, so:
 
 The bridge's other promises still hold:
 - It listens on 127.0.0.1 only and checks `Host` and `Origin`.
-- It makes no other network calls.
+- It makes no other network calls of its own. (It does run `claude` to refresh the plan figures;
+  see [02-bridge.md](02-bridge.md#how-fresh-the-figures-are).)
 - It sends nothing anywhere until you turn phone access on.
 
 ## The protocol

@@ -272,8 +272,9 @@ each and are never mixed.
   and being a problem (it started half an hour ago).
 - **`resets Fri 03:00`**, or `resets in 3h 20m` inside the last day, or `resets in 42m`.
 - **The age of the figures** sits in the strip: `as of 21:56`. These numbers are a copy that Claude
-  Code keeps and refreshes when it likes (see [02-bridge.md](02-bridge.md#usage)), so the page
-  always says how old they are.
+  Code keeps. The bridge asks it to refresh them every 10 minutes while it works, and every hour
+  otherwise (see [02-bridge.md](02-bridge.md#how-fresh-the-figures-are)), so the page always says
+  how old they are.
 
 States:
 
@@ -324,10 +325,10 @@ page. The bar itself moves about once a minute, when the bridge has read the new
 ### Why it is not in Auto
 
 Auto has one rule: Claude's screen while Claude is busy, the clock otherwise. Usage is a figure you
-look up, not an event, and the plan figures change a few times a day at most. So it is a mode you
-pick, like Today, and it stays where you left it. What does deserve an interruption is running out,
-and the right place for that would be the lamp; it is not built, on purpose, until the figures are
-fresh enough to trust for an alarm (see "how fresh" in [02-bridge.md](02-bridge.md#usage)).
+look up, not an event. So it is a mode you pick, like Today, and it stays where you left it. What
+does deserve an interruption is running out, and the right place for that would be the lamp. That
+isn't built yet: the figures are now at most about 10 minutes old while Claude Code works (see
+[02-bridge.md](02-bridge.md#how-fresh-the-figures-are)), which may be fresh enough for it.
 
 ## Timer
 

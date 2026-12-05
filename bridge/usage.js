@@ -6,7 +6,8 @@
 //     "cachedUsageUtilization". That is an internal cache, not an API: we cut that one value out of
 //     the file, keep a whitelist of numbers and labels from it, and ignore everything else in the
 //     file (it also holds account details, which are never parsed, stored, logged or passed on).
-//     Anything unexpected means "keep the last good figures".
+//     Anything unexpected means "keep the last good figures". Claude Code refreshes that cache
+//     only now and then; plan-refresh.js asks it to, and hands over what it answered.
 //
 //  2. The week: token counts from the session transcripts in ~/.claude/projects/**/*.jsonl. Only the
 //     usage numbers, the timestamp, the model and the project folder are taken from a line; message
@@ -95,7 +96,7 @@ function normalizePlan(cache) {
   const u = cache?.utilization;
   if (!Number.isFinite(at) || at <= 0 || !u || typeof u !== 'object') return null;
   const limits = [];
-  if (Array.isArray(u.limits)) {
+  if (Array.isArray(u.limits) && u.limits.length) {
     for (const l of u.limits.slice(0, 8)) {
       if (!l || typeof l !== 'object') continue;
       const kind = str(l.kind, 32), group = str(l.group, 32);
@@ -158,21 +159,29 @@ export function createUsage({ file, log = () => {}, onChange = () => {} }) {
 
   // ---- plan
 
-  async function pollPlan() {
+  // Figures in the cache's shape ({fetchedAtMs, utilization}), from the cache or straight from
+  // Claude Code: taken if usable and newer than ours. `quiet` when plan-refresh.js asked for them
+  // (it logs for itself), so a refresh every few minutes doesn't fill the log.
+  function offerPlan(raw, { quiet = false } = {}) {
+    const plan = normalizePlan(raw);
+    if (!plan || !plan.limits.length) return false;            // nothing usable: keep what we have
+    if (store.plan && plan.at <= store.plan.at) return false;  // not newer
+    store.plan = plan;
+    store.refreshes = [...store.refreshes, plan.at].slice(-40);
+    const hm = new Date(plan.at);
+    if (!quiet) log(`usage: plan figures refreshed (fetched ${pad(hm.getHours())}:${pad(hm.getMinutes())})`);
+    changed();
+    save(true);
+    return true;
+  }
+
+  async function pollPlan({ force = false, quiet = false } = {}) {
     try {
       const st = await fsp.stat(CLAUDE_JSON);
-      if (st.mtimeMs === planMtime) return;
+      if (st.mtimeMs === planMtime && !force) return;
       planMtime = st.mtimeMs;
       const slice = sliceObject(await fsp.readFile(CLAUDE_JSON, 'utf8'), 'cachedUsageUtilization');
-      const plan = slice ? normalizePlan(JSON.parse(slice)) : null;
-      if (!plan || !plan.limits.length) return;            // nothing usable: keep what we have
-      if (store.plan && plan.at <= store.plan.at) return;  // not newer
-      store.plan = plan;
-      store.refreshes = [...store.refreshes, plan.at].slice(-40);
-      const hm = new Date(plan.at);
-      log(`usage: plan figures refreshed (fetched ${pad(hm.getHours())}:${pad(hm.getMinutes())})`);
-      changed();
-      save(true);
+      if (slice) offerPlan(JSON.parse(slice), { quiet });
     } catch { /* missing, half-written or not JSON: keep the last good figures */ }
   }
 
@@ -326,7 +335,12 @@ export function createUsage({ file, log = () => {}, onChange = () => {} }) {
     setInterval(sweep, SWEEP_MS);
   }
 
-  return { start, view, refreshes: () => store.refreshes };
+  return {
+    start, view, offerPlan,
+    checkPlan: pollPlan,                    // read the cache now ({force: true}: even if its mtime didn't change)
+    planAt: () => store.plan?.at ?? 0,      // when the figures we have were fetched (0 = none)
+    refreshes: () => store.refreshes,
+  };
 }
 
 // "claude-opus-4-5-20251101" -> "Opus"

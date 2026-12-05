@@ -15,7 +15,7 @@ guide (`hardware.md`) and the design notes, one file per piece.
 
 | Path | What | Language |
 |---|---|---|
-| `bridge/` | The bridge: `server.js` (hooks, sessions, HTTP API, serial link to the buddy), `usage.js` (plan usage and token counts, read-only), `virtual.js` + `buddy.wasm` (the virtual buddy: the firmware, compiled to WebAssembly, whose screen shows when no buddy is plugged in), `public/index.html` (control panel), `install-hooks.js` (the only code that edits `~/.claude/settings.json`), `remote.js` (phone access: the relay link, pairing, held permission requests, the session inboxes), `e2e.js` (its crypto, matched by the app's `E2E.swift`) | Node 20+ (phone access needs 22+, for the built-in WebSocket), ES modules, one optional dependency (`serialport`) |
+| `bridge/` | The bridge: `server.js` (hooks, sessions, HTTP API, serial link to the buddy), `usage.js` (plan usage and token counts, read-only), `plan-refresh.js` (asks Claude Code for fresh plan figures: `claude -p` with one `get_usage` request), `virtual.js` + `buddy.wasm` (the virtual buddy: the firmware, compiled to WebAssembly, whose screen shows when no buddy is plugged in), `public/index.html` (control panel), `install-hooks.js` (the only code that edits `~/.claude/settings.json`), `remote.js` (phone access: the relay link, pairing, held permission requests, the session inboxes), `e2e.js` (its crypto, matched by the app's `E2E.swift`) | Node 20+ (phone access needs 22+, for the built-in WebSocket), ES modules, one optional dependency (`serialport`) |
 | `app/` | The menu bar app: `ClaudeBuddy.swift` (app, menu, runs the bridge), `NodeFinder.swift` (which node runs the bridge), `BuddyModel.swift` (state from the bridge), `MenuBarFace.swift`, `FaceHead.swift`, `PopoverView.swift`, `LoginItem.swift`, `PhoneAccess.swift` (the Phone Access menu and the pairing window); `build.sh` | Swift, built with `swiftc` alone (no Xcode project) |
 | `relay/` | The relay: `src/index.js` (a Worker, one Durable Object per Mac, push notifications), `wrangler.toml`; `test/e2e.test.mjs` (bridge, relay and a scripted phone, end to end) | JavaScript (Cloudflare Workers), wrangler |
 | `ios/` | Agent Buddy: `AgentBuddy/Core` (crypto, pairing, the link to each Mac), `AgentBuddy/UI` (SwiftUI), `AgentBuddy/App` (iOS only), `NotificationService/`, `Config/`; `Tools/check.sh` (compiles Core and UI for macOS, renders the screens, builds the interop test) | Swift, SwiftUI, iOS 17; Xcode 16 for the app itself |
@@ -66,6 +66,8 @@ BUDDY_PORT=7338 BUDDY_DEVICE=off BUDDY_STATE_FILE=/tmp/buddy-test/state.json nod
 | `BUDDY_DEVICE=off` | never list or open a serial port |
 | `BUDDY_STATE_FILE` | settings file; `usage.json` goes next to it (default: `bridge/.state.json`, with `bridge/.usage.json`) |
 | `BUDDY_SERIAL` | use this serial port instead of looking for the Nano's USB ID |
+| `BUDDY_USAGE_REFRESH=off` | never run `claude` to refresh the plan figures (the relay test sets it) |
+| `BUDDY_CLAUDE` | the `claude` that `plan-refresh.js` runs, instead of looking for it |
 | `BUDDY_NODE` | the node for `install.sh`, `app/build.sh` and the app (default: `scripts/find-node.sh`) |
 | `BUDDY_PROJECT_URL` | `app/build.sh` only: where the app's *Build a Claude Buddy…* menu item leads (default: `BuddyProjectURL` in `app/Info.plist`, the build guide on GitHub; empty, no menu item) |
 
@@ -147,7 +149,11 @@ HOME=$H BUDDY_PORT=7338 ./uninstall.sh --purge
   nothing when nothing changes; keep it that way.
 - **Everything stays local**, with one exception: phone access.
   - The bridge binds 127.0.0.1, rejects other `Host` headers and foreign `Origin`s, makes no network
-    calls and sends no telemetry.
+    calls of its own and sends no telemetry.
+  - To refresh the plan figures, `plan-refresh.js` runs `claude -p` with one `get_usage` request,
+    and Claude Code makes that call with its own login. Keep that run inert: no prompt, hooks off, no
+    session saved, no settings files. Never read Claude Code's credentials to call Anthropic from
+    the bridge.
   - With phone access, the bridge connects to the user's relay, but only after the user turns it on.
   - Everything it sends there is sealed for paired phones (`e2e.js`). The exceptions are the
     handshake's public keys and, for a push, the phone's push token, the kind of request and its

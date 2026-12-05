@@ -149,14 +149,17 @@ Claude Code ──hooks──▶ bridge (127.0.0.1:7337) ──▶ menu bar app 
 ```
 
 - **Everything stays on your machine.** The bridge listens on `127.0.0.1` only and makes no network
-  calls. Requests from web pages are refused.
+  calls of its own. Requests from web pages are refused.
 - **Phone access** is the one exception, and it is off until you turn it on. With it on, the bridge
   connects to your own relay. Everything it sends is end-to-end encrypted to the phones you paired,
   so the relay can't read it.
-- **Plan usage** comes from the usage figures Claude Code caches on disk. That file is
-  undocumented, so a Claude Code update could change it; the buddy then just says it has no plan
-  data. The **week's chart** counts output tokens in your local session transcripts, and each
-  session is called by the name Claude Code gives it there: only those, never your messages.
+- **Plan usage** comes from the usage figures Claude Code caches on disk. Claude Code refreshes
+  them rarely (around when a session starts), so every 10 minutes while it works the bridge asks it
+  to. It runs `claude` in the background, which fetches them as `/usage` does: no prompt, no
+  tokens. You can turn this off in the control panel. The cache is undocumented, so a Claude Code
+  update could change it; the buddy then just says it has no plan data.
+- **The week's chart** counts output tokens in your local session transcripts, and each session is
+  called by the name Claude Code gives it there: only those, never your messages.
 - **No buddy?** The bridge runs the buddy's firmware itself, compiled to WebAssembly, and the popover
   and the control panel show its screen: the same faces and animations as on the desk.
 - **The buddy** counts as one only after its firmware answers the bridge's hello, so other Arduino

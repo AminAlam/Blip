@@ -253,7 +253,7 @@
     <div class="split" id="us-split"></div>
     <p class="hint">The bars count <b>output tokens</b>: what Claude wrote each day (text, thinking, tool calls), added up
       from your local transcripts. Solid days count toward this week's limit; faded days were before it reset.
-      The plan figures are Claude Code's own, read from its cache: they are as fresh as its last look at <code>/usage</code>.</p>
+      <span id="us-source"></span></p>
   </section>
 
   <section>
@@ -274,6 +274,8 @@
     <label class="check"><input type="checkbox" id="show-prompts"> <span id="show-prompts-label">Show my prompt text</span></label>
     <label class="check"><input type="checkbox" id="hardware"> Look for a Claude Buddy on USB</label>
     <p class="hint" id="hardware-note"></p>
+    <label class="check"><input type="checkbox" id="usage-refresh"> Keep the plan figures fresh</label>
+    <p class="hint" id="usage-refresh-note"></p>
   </section>
 </main>
 
@@ -527,9 +529,28 @@ function resetText(l, now) {
   return `resets ${d.toLocaleDateString('en-US', { weekday: 'short' })} ${d.toTimeString().slice(0, 5)}`;
 }
 
+// Where the plan figures come from, and whether the last try to refresh them worked.
+function renderRefresh(r) {
+  const box = $('#usage-refresh');
+  box.checked = Boolean(r?.on);
+  box.disabled = !r || r.off === 'env';
+  const own = 'as fresh as Claude Code\'s own last fetch, which happens around when a session starts and when you open <code>/usage</code>';
+  const note = !r ? ''
+    : r.off === 'env' ? `Switched off for this bridge by BUDDY_USAGE_REFRESH=off: the plan figures are ${own}.`
+    : r.off === 'setting' ? `Off: the plan figures are ${own}.`
+    : r.unavailable ? 'Claude Code has no plan limits on this login (an API key, or a cloud provider), so there is nothing to refresh.'
+    : `Every ${Math.round(r.everyMs / 60000)} minutes while Claude Code is working (every ${Math.round(r.idleMs / 60000)} minutes otherwise), the bridge runs <code>claude</code> in the background to ask for its usage, as <code>/usage</code> does. It sends no prompt and uses no tokens.`
+      + (r.error ? ` <b>The last try failed:</b> ${esc(r.error)}.` : '');
+  $('#usage-refresh-note').innerHTML = note;
+  $('#us-source').innerHTML = !r ? '' : r.on && !r.unavailable
+    ? `The plan figures are Claude Code's own: the bridge asks it for them every ${Math.round(r.everyMs / 60000)} minutes while it works.`
+    : `The plan figures are Claude Code's own, read from its cache: they are ${own}.`;
+}
+
 function renderUsage(s) {
   const u = s.usage;
   $('#usage').hidden = !u;
+  renderRefresh(u?.refresh);
   if (!u) return;
   const now = Date.now(), plan = u.plan;
   const asof = $('#us-asof');
@@ -612,6 +633,7 @@ $('#timer-go').addEventListener('click', () => { const m = Number($('#timer-min'
 $('#timer-stop').addEventListener('click', () => post('/api/timer', { minutes: 0 }));
 $('#show-prompts').addEventListener('change', (e) => post('/api/settings', { showPrompts: e.target.checked }));
 $('#hardware').addEventListener('change', (e) => post('/api/device', { enabled: e.target.checked }));
+$('#usage-refresh').addEventListener('change', (e) => post('/api/settings', { usageRefresh: e.target.checked }));
 $('#away-on').addEventListener('click', () => post('/api/device', { enabled: true }));
 $('#forget').addEventListener('click', () => post('/api/device', { forget: true }));
 

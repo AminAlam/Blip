@@ -4,8 +4,9 @@
 build one, on a tiny robot head on top of your monitor.
 
 <p align="center">
-  <img src="docs/media/buddy-story.gif" width="607" alt="The buddy's screen: Claude edits theme.css, then another session needs you, then the turn finishes and the buddy celebrates">
+  <img src="docs/media/buddy-modes.gif" width="607" alt="The buddy's screen: Claude edits theme.css, another session needs you, the turn finishes and the buddy celebrates. Then the menu bar app's buttons switch the screen to the sessions, today's numbers, plan usage, the clock and a timer">
 </p>
+<p align="center"><sub>Pick what the screen shows from the menu bar: what Claude is doing, every session, today, your plan, a clock or a timer.</sub></p>
 
 <p align="center"><b>Give this to your coding agent</b> (Claude Code, or any agent that can run commands):</p>
 
@@ -15,9 +16,9 @@ Install Claude Buddy for me: git clone https://github.com/OWNER/claude-buddy and
 
 <p align="center">
   <img src="docs/media/popover.gif" width="396" alt="The menu bar popover: the buddy's screen, the session in focus, all sessions, and how much of the plan is left">
-  &nbsp;&nbsp;
-  <img src="docs/media/case-turntable.gif" width="300" alt="The 3D-printed head turning on its monitor clip">
+  <img src="docs/media/case-turntable.gif" width="320" alt="The buddy: the 3D-printed head turning on its monitor clip">
 </p>
+<p align="center"><sub>In the menu bar, no hardware needed &nbsp;·&nbsp; On your desk, if you build one</sub></p>
 
 ## What it does
 
@@ -113,10 +114,6 @@ The full guide is **[docs/hardware.md](docs/hardware.md)**. It covers:
 5. assembly.
 
 Print the fit tests first: four short plates (about 20 minutes each) check every snap fit on your printer.
-
-<p align="center">
-  <img src="docs/media/screens-tour.gif" width="607" alt="The buddy's other screens: clock, sessions, today, plan usage, timer">
-</p>
 
 The buddy has no buttons. You pick its screen from the menu bar or the control panel:
 

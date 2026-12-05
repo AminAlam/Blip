@@ -153,20 +153,6 @@ struct PopoverView: View {
 
   // MARK: controls
 
-  private static let modes = [("auto", "Auto", "wand.and.stars"), ("claude", "Claude", "face.smiling"),
-                              ("sessions", "Sessions", "list.bullet"), ("clock", "Clock", "clock"),
-                              ("message", "Message", "text.bubble"), ("stats", "Today", "chart.bar.fill"),
-                              ("usage", "Usage", "gauge.with.dots.needle.33percent"), ("timer", "Timer", "timer")]
-  private static let modeHelp = [
-    "auto": "Claude while it works, the clock when it's quiet",
-    "claude": "Always the session in focus",
-    "sessions": "Every session at a glance",
-    "clock": "Big clock; sessions as dots in the corner",
-    "message": "Your own text",
-    "stats": "Today: prompts, tool calls, time worked, hour by hour",
-    "usage": "How much of your plan is left, and the last seven days",
-    "timer": "A countdown; pick how long below",
-  ]
   private static let faces = [("live", "Live", "dot.radiowaves.left.and.right"), ("sleep", "Sleeping", "moon.zzz"),
                               ("idle", "Idle", "face.smiling"), ("busy", "Working", "sparkles"),
                               ("waiting", "Needs you", "exclamationmark.bubble"), ("done", "Done!", "party.popper")]
@@ -192,30 +178,7 @@ struct PopoverView: View {
   /// What the screen shows, the buddy's or the virtual buddy's: the modes, the timer while it's
   /// picked or running, and the message box while Message is picked (always, with a buddy).
   @ViewBuilder private func screenControls(_ s: BuddyState) -> some View {
-      // two rows of four
-      VStack(spacing: 4) {
-        ForEach([0, 4], id: \.self) { first in
-          HStack(spacing: 4) {
-            ForEach(Self.modes[first..<first + 4], id: \.0) { id, name, symbol in
-              let on = s.settings.mode == id
-              Button { model.setMode(id) } label: {
-                HStack(spacing: 5) {
-                  Image(systemName: symbol).font(.system(size: 11.5, weight: .medium)).frame(width: 15)
-                  Text(name).font(.system(size: 11, weight: on ? .semibold : .regular)).lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, minHeight: 26)
-                .foregroundStyle(on ? Color.white : Color.primary)
-                .background(on ? claudeOrange : Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 7))
-                .contentShape(Rectangle())
-              }
-              .buttonStyle(.plain)
-              .help(Self.modeHelp[id] ?? name)
-              .accessibilityLabel(name)
-              .accessibilityAddTraits(on ? .isSelected : [])
-            }
-          }
-        }
-      }
+      ModeGrid(mode: s.settings.mode) { model.setMode($0) }
 
       if s.settings.mode == "timer" || s.settings.timer != nil {
         TimerRow(model: model, timer: s.settings.timer)
@@ -600,6 +563,56 @@ struct SessionPicker: View {
     case "busy": return claudeOrange
     case "waiting": return .orange
     default: return .secondary
+    }
+  }
+}
+
+// MARK: - What the screen shows
+
+/// The eight modes, two rows of four; the one picked is orange. Also drawn into the README's
+/// animation (tools/media_app.swift), so the buttons there are these.
+struct ModeGrid: View {
+  let mode: String
+  let pick: (String) -> Void
+
+  static let modes = [("auto", "Auto", "wand.and.stars"), ("claude", "Claude", "face.smiling"),
+                      ("sessions", "Sessions", "list.bullet"), ("clock", "Clock", "clock"),
+                      ("message", "Message", "text.bubble"), ("stats", "Today", "chart.bar.fill"),
+                      ("usage", "Usage", "gauge.with.dots.needle.33percent"), ("timer", "Timer", "timer")]
+  static let help = [
+    "auto": "Claude while it works, the clock when it's quiet",
+    "claude": "Always the session in focus",
+    "sessions": "Every session at a glance",
+    "clock": "Big clock; sessions as dots in the corner",
+    "message": "Your own text",
+    "stats": "Today: prompts, tool calls, time worked, hour by hour",
+    "usage": "How much of your plan is left, and the last seven days",
+    "timer": "A countdown; pick how long below",
+  ]
+
+  var body: some View {
+    VStack(spacing: 4) {
+      ForEach([0, 4], id: \.self) { first in
+        HStack(spacing: 4) {
+          ForEach(Self.modes[first..<first + 4], id: \.0) { id, name, symbol in
+            let on = mode == id
+            Button { pick(id) } label: {
+              HStack(spacing: 5) {
+                Image(systemName: symbol).font(.system(size: 11.5, weight: .medium)).frame(width: 15)
+                Text(name).font(.system(size: 11, weight: on ? .semibold : .regular)).lineLimit(1)
+              }
+              .frame(maxWidth: .infinity, minHeight: 26)
+              .foregroundStyle(on ? Color.white : Color.primary)
+              .background(on ? claudeOrange : Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 7))
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(Self.help[id] ?? name)
+            .accessibilityLabel(name)
+            .accessibilityAddTraits(on ? .isSelected : [])
+          }
+        }
+      }
     }
   }
 }

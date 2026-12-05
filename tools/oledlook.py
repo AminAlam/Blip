@@ -37,8 +37,9 @@ def rows_of(fb):
 class Look:
     """Panel geometry and colours at one scale. All sizes in output pixels."""
 
-    def __init__(self, scale=4, glass=18, bevel=8, face=22, radius=26, zone_gap=None):
+    def __init__(self, scale=4, glass=18, bevel=8, face=22, radius=26, zone_gap=None, key=KEY):
         s = self.s = scale
+        self.key = key
         # the unlit band between yellow and blue: about 0.32 mm on the glass, two pixel pitches (0.17 mm)
         self.zone_gap = 2 * scale if zone_gap is None else zone_gap
         self.pw = W * s - 1                                     # panel: no gap after the last column
@@ -89,13 +90,16 @@ class Look:
                 near_corner = (px < r or px >= w - r) and (py < r or py >= h - r)
                 cov = coverage_round_rect(px, py, 0, 0, w, h, r) if near_corner else 1.0
                 if cov < 0.5:
-                    row += bytes(KEY)
+                    row += bytes(self.key)
                     continue
                 # the plate, with a lighter rim one pixel in
                 c = face_c
                 inner = coverage_round_rect(px, py, 1, 1, w - 1, h - 1, r - 1) if near_corner or px in (0, w - 1) or py in (0, h - 1) else 1.0
                 c = mix(rim_c, face_c, inner)
                 # the window: a bevel that opens toward you, lit from above
+                if gx0 + 2 <= px <= gx1 - 3 and gy0 + 2 <= py <= gy1 - 3:
+                    row += bytes(self.c_glass)   # well inside the glass (what the slow path gives there)
+                    continue
                 if bx0 - 1 <= px <= bx1 and by0 - 1 <= py <= by1:
                     win = coverage_round_rect(px, py, bx0, by0, bx1, by1, 6)
                     if win > 0:

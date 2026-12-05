@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""The README's screen animations: the real firmware, in the simulator, living through a short story.
+"""The README's screen animation: the real firmware, in the simulator, living through a short story,
+then showing its other screens as they are picked from the menu bar app's buttons.
 
-  tools/media_screens.py [outdir]            docs/media/buddy-story.gif and screens-tour.gif
-  tools/media_screens.py [outdir] --check    also write a few frames of each as PNGs into build/media/check
+  tools/media_screens.py [outdir]            docs/media/buddy-modes.gif
+  tools/media_screens.py [outdir] --check    also write a few frames as PNGs into build/media/check
 
 The simulator (firmware/sim, built into build/media/sim) is fed the same JSON lines the bridge sends,
 at the moments it would send them, and records every frame the firmware draws (one every 33 ms). Each
-frame is drawn like the panel (tools/oledlook.py) and the frames become a GIF with ffmpeg's
-palettegen + paletteuse. No buddy and no bridge needed.
+frame is drawn like the panel (tools/oledlook.py). Under it are the popover's mode buttons, drawn by
+the app's own view (ModeGrid, through the harness in tools/media_app.swift), and the arrow pointer
+that clicks them. ffmpeg's palettegen + paletteuse make the GIF. No buddy and no bridge needed.
 
-The story loops without a seam: it starts and ends on the idle face, and the loop is cut where the
-frame after the last one is the first one again, or else in the middle of a blink, at a moment when
-the pips in the strip beat just as they did at the start (see seam() and best_story()).
+The loop is cut where the pointer clicks Claude: the GIF starts on the Claude screen, picked.
 """
 import calendar
 import json
@@ -23,7 +23,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 from gifinfo import set_transparent  # noqa: E402
-from oledlook import KEY, Look, write_png  # noqa: E402
+from oledlook import Look, write_png  # noqa: E402
 
 WORK = os.path.join(ROOT, "build", "media")
 SIM = os.path.join(WORK, "sim", "sim")
@@ -87,7 +87,7 @@ STORY_REC_AT = 2000                 # the recording starts this long after boot,
 def story(P, summary, finish=700):
     """The story with the prompt sent P ms after the recording starts, web's turn ending `finish` ms
     after you allow api's tool, and the summary card up for `summary` ms. Returns the lines before
-    the recording, the (ms, line) events, the end, and where the loop may be cut."""
+    the recording, the (ms, line) events, and when the card leaves and the face grows back."""
     ev = []
     web_idle = dict(verb="", obj="", ic="", tools=11, files=3, res="done", dur=134, todo=[4, 4], task="")
 
@@ -134,10 +134,7 @@ def story(P, summary, finish=700):
     later = done + 3500 + summary
     at(later, hb(world(web="i", web_secs=61, api_secs=366),
                  focus("web", "i", pin=True, t=61, prompt=PROMPT, **web_idle), prompts=13, tools=99, work=6254))
-    end = later + 5000
-    # the loop: at least a second of the idle face before the prompt and after the face is back
-    marks = {"head": (300, P - 1000), "tail": (later + 1000, end), "length": (13600, 15400)}
-    return pre, ev, end, marks
+    return pre, ev, later
 
 
 def align(t, period):
@@ -148,38 +145,35 @@ def align(t, period):
     return (t + late if late <= period // 2 else t + late - period) + 20
 
 
-# ------------------------------------------------------------------ the tour
+# ------------------------------------------------------------------ the other screens
+# After the story you pick the other screens one by one from the popover, as the bridge passes on:
+# the sessions, today, plan usage, the clock and a timer; then Claude again, where the loop starts.
 
-def tour():
-    """The other screens, as the bridge switches modes: clock (the buddy peeks), sessions, today, usage, timer."""
-    ev = []
-    quiet = [sess("api", "i", False, 720), sess("web", "i", True, 190), sess("docs", "i", False, 1260)]
-    web_idle = focus("web", "i", t=190, tools=11, files=3, res="done", dur=134, todo=[4, 4], prompt=PROMPT)
-    busy = [sess("api", "i", False, 760), sess("web", "b", True, 155, "Edit"), sess("docs", "b", False, 31, "Read")]
-    web_busy = focus("web", "b", verb="Edit", obj="server.js", ic="edit", t=155, tools=14, files=3,
-                     prompt="make the login tests pass", todo=[3, 7], task="Fixing the auth tests")
-    week = ["week", 11.7, 14, "resets Fri 03:00", 1, "left this week"]
-    fable = ["Fable", 3.6, 14, "resets Fri 03:00", 0, "left: Fable week"]
-    usage = {"usage": {"as": "as of 21:40", "stale": 0, "lim": [week, fable],
-                       "days": [0, 855, 443, 274, 504, 2249, 3933], "wd": 5, "wk": 1}}
+USAGE = {"usage": {"as": "as of 21:40", "stale": 0,
+                   "lim": [["week", 11.7, 14, "resets Fri 03:00", 1, "left this week"],
+                           ["Fable", 3.6, 14, "resets Fri 03:00", 0, "left: Fable week"]],
+                   "days": [0, 855, 443, 274, 504, 2249, 3933], "wd": 5, "wk": 1}}
+TOUR = [("sessions", 2100), ("stats", 2100), ("usage", 2500), ("clock", 2000), ("timer", 2300), ("claude", 0)]
+GLIDE = 480     # the pointer's trip from one button to the next, ms
+HOVER = 140     # it rests on the button this long before the click
 
-    pre = [TIME, mode("clock"), hb(quiet, web_idle), usage]
-    t = 500
-    ev.append((t, "peek"))                     # the buddy peeks in: up, a look around, down again (3.9 s)
-    t += 3900
-    ev.append((t, hb(busy, web_busy, tools=91)))   # meanwhile you got two sessions working
-    ev.append((t, mode("sessions")))
-    t += 1900
-    ev.append((t, mode("stats")))
-    t += 1900
-    ev.append((t, mode("usage")))
-    t += 2100
-    # a 25 minute timer, from the Mac: the bridge sends the timer, the mode, then a heartbeat
-    ev.append((t, {"cmd": "timer", "left": 1500, "total": 1500, "label": "focus"}))
-    ev.append((t, mode("timer")))
-    ev.append((t, hb(busy, dict(web_busy, t=163), tools=93)))
-    t += 1800
-    return pre, ev, t, None
+
+def hero():
+    """The story, then the tour. Returns the lines before the recording, the events, the end, and
+    the clicks [(ms, mode)]; the end is the click on Claude."""
+    pre, ev, back = story(1500, 2300)
+    pre.append(USAGE)
+    t = back + 1800                          # a moment of the face, back from the summary
+    clicks = []
+    for m, dwell in TOUR:
+        t += GLIDE + HOVER
+        clicks.append((t, m))
+        if m == "timer":                     # a 25 minute timer, as the popover's timer row starts one
+            ev.append((t, {"cmd": "timer", "left": 1500, "total": 1500, "label": "focus"}))
+        if m != "claude":
+            ev.append((t, mode(m)))
+        t += dwell
+    return pre, ev, clicks[-1][0], clicks
 
 
 # ------------------------------------------------------------------ simulator
@@ -212,124 +206,113 @@ def record(name, pre, events, end, rec_at):
     return frames
 
 
-def lit(fb, pages):
-    return sum(bin(b).count("1") for p in pages for b in fb[p * 128:(p + 1) * 128])
+# ------------------------------------------------------------------ the picture
+
+KEY = (0xFF, 0x00, 0xFF)    # outside the rounded corners: made transparent in the GIF
+GAP = 24                    # between the screen and the buttons, px
+PIXELS = 2.8                # button pixels per point: the popover's buttons, 1.4 times their size at 2x
 
 
-def seam(frames, marks, target=14500):
-    """First and last frame (the last one excluded) for a loop without a visible seam, and a score
-    (lower is better), or None.
+class Panel:
+    """The popover's mode buttons (raw pictures from the harness, one per mode picked) and the
+    pointer. Finds each button from where its picture differs from the one with none picked."""
 
-    Both ends of the story are the idle face, but its eyes wander to random places, so the picture
-    at the end is rarely the one at the start. Best is a frame at the end that is exactly a frame at
-    the start. Else the loop is cut where the buddy blinks: the GIF ends with its eyes shut and
-    starts with the first frame after another blink, so the eyes just open looking somewhere else.
-    Either way the strip must go on as if nothing happened: the pips beat with the clock, so a
-    few frames on each side of the cut are compared too (none of them may differ, ideally)."""
-    lo, hi = marks["head"]
-    tlo, thi = marks["tail"]
-    nlo, nhi = marks["length"]
-    heads = [i for i, f in enumerate(frames) if lo <= f[0] <= hi]
-    tails = [i for i, f in enumerate(frames) if tlo <= f[0] <= thi]
-    cache = {}
+    def __init__(self, width):
+        import media_app   # the harness, built from the app's sources (it imports this module too)
+        media_app.build()
+        d = os.path.join(WORK, "modes")
+        subprocess.run([media_app.HARNESS, "modes", d, str(width), str(PIXELS)], check=True)
+        info = json.load(open(os.path.join(d, "modes.json")))
+        self.w, self.h = info["width"], info["height"]
+        self.pics = {m: open(os.path.join(d, f"panel-{m}.rgb"), "rb").read() for m in info["ids"]}
+        none = self.pics["none"]
+        self.boxes = {}
+        for m, pic in self.pics.items():
+            if m == "none":
+                continue
+            xs, ys = [], []
+            for y in range(self.h):
+                row, base = slice(y * self.w * 3, (y + 1) * self.w * 3), none[y * self.w * 3:(y + 1) * self.w * 3]
+                if pic[row] == base:
+                    continue
+                line = pic[row]
+                diff = [x for x in range(self.w) if line[x * 3:x * 3 + 3] != base[x * 3:x * 3 + 3]]
+                xs += [diff[0], diff[-1]]
+                ys.append(y)
+            self.boxes[m] = (min(xs), min(ys), max(xs), max(ys))
+        c = info["cursor"]
+        self.cw, self.ch, self.hot = c["width"], c["height"], c["hot"]
+        rgba = open(os.path.join(d, "cursor.rgba"), "rb").read()
+        # the pointer's visible pixels: (x, y, r, g, b, alpha), premultiplied
+        self.cursor = [(i % self.cw, i // self.cw) + tuple(rgba[i * 4:i * 4 + 4])
+                       for i in range(self.cw * self.ch) if rgba[i * 4 + 3]]
 
-    def shut(i):
-        if i not in cache:
-            cache[i] = 0 <= i < len(frames) and lit(frames[i][2], range(2, 8)) < 120
-        return cache[i]
-
-    def run(i, step):   # shut frames from i on, going `step`
-        n = 0
-        while shut(i + n * step):
-            n += 1
-        return n
-
-    pairs = []
-    first = {}
-    for h in heads:
-        first.setdefault(frames[h][1:], []).append(h)
-    for t in tails:
-        pairs += [(h, t, 0) for h in first.get(frames[t][1:], [])]
-    # a cut inside a blink: the GIF ends with the eyes shut and starts with them still shut, or
-    # opening; together the two halves of the blink last about as long as a blink does
-    ends = [t for t in tails if shut(t - 1)]
-    starts = [h for h in heads if shut(h - 1)]
-    pairs += [(h, t, 1) for t in ends for h in starts if 3 <= run(t - 1, -1) + run(h, 1) <= 5]
-
-    def strip_breaks(h, t):
-        return sum(frames[h + k][2][:256] != frames[t + k][2][:256]
-                   for k in range(-6, 7) if h + k >= 0 and t + k < len(frames))
-
-    best = None
-    for h, t, blink in pairs:
-        n = frames[t][0] - frames[h][0]
-        if not nlo <= n <= nhi:
-            continue
-        score = (blink, strip_breaks(h, t), abs(n - target))
-        if best is None or score < best[0]:
-            best = (score, h, t)
-    return best
+    def target(self, m):
+        """Where the pointer's tip goes on a button: right of the label, so the label stays clear."""
+        x0, y0, x1, y1 = self.boxes[m]
+        return x0 + 0.9 * (x1 - x0), y0 + 0.6 * (y1 - y0)
 
 
-def best_story():
-    """Tries timings until the loop's ends meet well. The prompt's time moves the start of the
-    loop; when web's turn ends moves the rest, in steps of the simulator's 11 ms, so a blink at
-    the end can fall on the pips' beat as it was at the start."""
-    best = None
-
-    def good():
-        return best and best[0][0][1] == 0 and best[0][0][2] < 600
-
-    for summary in (2300, 2500):
-        for P in range(3500, 5600, 66):
-            for finish in range(600, 1000, 11):
-                pre, ev, end, marks = story(P, summary, finish)
-                frames = record("story", pre, ev, end, STORY_REC_AT)
-                found = seam(frames, marks, target=14000)
-                if found and (best is None or found[0] < best[0][0]):
-                    best = (found, (P, summary, finish))
-                if good():
-                    break
-            if good():
-                break
-        if good():
+def pointer_at(ms, clicks, panel):
+    """Where the pointer is at `ms`: on Claude at first (it was just clicked), then gliding to each
+    button in turn, easing in and out, to arrive HOVER ms before the click."""
+    x, y = panel.target("claude")
+    for t, m in clicks:
+        tx, ty = panel.target(m)
+        t0 = t - HOVER - GLIDE
+        if ms < t0:
             break
-    if best is None:
-        sys.exit("no loop point found: make the idle stretches at the start and the end longer")
-    (score, h, t), (P, summary, finish) = best
-    pre, ev, end, marks = story(P, summary, finish)
-    frames = record("story", pre, ev, end, STORY_REC_AT)
-    how = "at a blink" if score[0] else "on the same frame"
-    print(f"  prompt at {P} ms, done {finish} ms after allow, summary {summary} ms; loop {(frames[t][0] - frames[h][0]) / 1000:.2f} s, cut {how}"
-          + (f", the strip jumps in {score[1]} frames there" if score[1] else ""))
-    return frames[h:t]
+        k = min(1.0, (ms - t0) / GLIDE)
+        k = k * k * (3 - 2 * k)
+        x, y = x + (tx - x) * k, y + (ty - y) * k
+    return x, y
 
 
-# ------------------------------------------------------------------ GIF
+def picked_at(ms, clicks):
+    m = "claude"
+    for t, mm in clicks:
+        if ms >= t:
+            m = mm
+    return m
 
-def encode(frames, look, out_gif, check_dir=None, check_every=None):
-    """Frames as the firmware draws them, one every 33 ms; ffmpeg writes delays of 3 and 4 hundredths."""
+
+def compose(look, panel, fb, contrast, picked, at):
+    """One frame: the screen, a gap, the buttons with `picked` orange, the pointer's tip at `at`."""
+    w = look.width
+    out = bytearray(look.rgb(fb, contrast) + bytes(KEY) * w * GAP + panel.pics[picked])
+    top = look.height + GAP
+    ox, oy = int(round(at[0])) - panel.hot[0], top + int(round(at[1])) - panel.hot[1]
+    for x, y, r, g, b, a in panel.cursor:
+        px, py = ox + x, oy + y
+        i = (py * w + px) * 3
+        k = 255 - a
+        out[i] = r + out[i] * k // 255
+        out[i + 1] = g + out[i + 1] * k // 255
+        out[i + 2] = b + out[i + 2] * k // 255
+    return bytes(out)
+
+
+def encode(frames, size, out_gif, check_dir=None, check_every=None):
+    """Raw RGB frames, one every 33 ms, to a looping GIF; ffmpeg writes delays of 3 and 4 hundredths."""
+    w, h = size
     raw = os.path.join(WORK, "frames.rgb")
     with open(raw, "wb") as f:
-        for ms, contrast, fb in frames:
-            f.write(look.rgb(fb, contrast))
-    size = f"{look.width}x{look.height}"
-    src = ["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", size, "-framerate", f"1000/{FRAME_MS}", "-i", raw]
+        for i, rgb in enumerate(frames):
+            f.write(rgb)
+            if check_dir and i % check_every == 0:
+                base = os.path.splitext(os.path.basename(out_gif))[0]
+                write_png(os.path.join(check_dir, f"{base}-{i:04d}.png"), rgb, w, h, key=KEY)
+    src = ["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-framerate", f"1000/{FRAME_MS}", "-i", raw]
     pal = os.path.join(WORK, "palette.png")
     ff = ["ffmpeg", "-v", "error", "-y"]
-    # The frames use only a few dozen colours, so the palette holds every one of them exactly and no
-    # dithering is needed: pixels stay crisp.
+    # The screen uses a few dozen colours and the buttons a few more, so the palette holds them all and
+    # no dithering is needed: pixels stay crisp.
     subprocess.run(ff + src + ["-vf", "palettegen=stats_mode=full", pal], check=True)
     subprocess.run(ff + src + ["-i", pal, "-lavfi", "[0:v][1:v]paletteuse=dither=none:diff_mode=rectangle",
                                "-loop", "0", out_gif], check=True)
     set_transparent(out_gif, KEY)
-    if check_dir:
-        os.makedirs(check_dir, exist_ok=True)
-        base = os.path.splitext(os.path.basename(out_gif))[0]
-        for i in range(0, len(frames), check_every):
-            write_png(os.path.join(check_dir, f"{base}-{i:04d}.png"), look.rgb(frames[i][2], frames[i][1]), look.width, look.height)
     os.remove(raw)
-    print(f"  {os.path.relpath(out_gif, ROOT)}: {len(frames)} frames, {os.path.getsize(out_gif) / 1e6:.2f} MB, {size}")
+    print(f"  {os.path.relpath(out_gif, ROOT)}: {os.path.getsize(out_gif) / 1e6:.2f} MB, {w}x{h}")
 
 
 def main():
@@ -339,18 +322,21 @@ def main():
     os.makedirs(out, exist_ok=True)
     env = dict(os.environ, SIM_OUT=os.path.join(WORK, "sim"))
     subprocess.run([os.path.join(ROOT, "firmware", "sim", "build.sh")], check=True, env=env)
-    look = Look(scale=4)
     check_dir = os.path.join(WORK, "check") if check else None
-    if check_dir and os.path.isdir(check_dir):
-        shutil.rmtree(check_dir)
+    if check_dir:
+        shutil.rmtree(check_dir, ignore_errors=True)
+        os.makedirs(check_dir)
 
-    print("==> buddy-story.gif")
-    encode(best_story(), look, os.path.join(out, "buddy-story.gif"), check_dir, 15)
-
-    print("==> screens-tour.gif")
-    pre, ev, end, _ = tour()
-    frames = record("tour", pre, ev, end, 1000)
-    encode(frames, look, os.path.join(out, "screens-tour.gif"), check_dir, 15)
+    print("==> buddy-modes.gif")
+    # twice the size it is shown at, for screens with 2x pixels: the frame around the panel doubled too
+    look = Look(scale=8, glass=36, bevel=16, face=44, radius=52, key=KEY)
+    panel = Panel(look.width)
+    pre, ev, end, clicks = hero()
+    frames = record("hero", pre, ev, end, STORY_REC_AT)
+    pics = (compose(look, panel, fb, contrast, picked_at(ms, clicks), pointer_at(ms, clicks, panel))
+            for ms, contrast, fb in frames)
+    print(f"  {len(frames)} frames, {frames[-1][0] / 1000:.1f} s")
+    encode(pics, (look.width, look.height + GAP + panel.h), os.path.join(out, "buddy-modes.gif"), check_dir, 30)
 
 
 if __name__ == "__main__":

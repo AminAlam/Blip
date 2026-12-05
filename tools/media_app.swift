@@ -9,6 +9,10 @@
 //                                             the real popover (PopoverView), fed by a bridge at
 //                                             BUDDY_PORT, while the script posts hook events to it:
 //                                             <outdir>/seq/f%04d.png at 20 fps
+//   harness modes <outdir> <width px> <pixels per point>
+//                                             the popover's mode buttons (ModeGrid) on a panel, once
+//                                             per mode picked, and the arrow pointer: raw pixels for
+//                                             the README's screen animation (tools/media_screens.py)
 //
 // Everything runs in real time, with the app's own timers and animations. Nothing appears on
 // screen: the views live in a window that is never shown, and are drawn with CALayer.render(in:)
@@ -30,9 +34,11 @@ final class RetinaWindow: NSWindow {
   override var backingScaleFactor: CGFloat { scale }
 }
 
-/// A picture `size` points big at 2x, drawn with AppKit (y up), its corners rounded off to the key colour.
-func picture(_ size: CGSize, corner: CGFloat, _ draw: () -> Void) -> NSBitmapImageRep {
-  let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale),
+/// A picture `size` points big at 2x (or `pixels` per point), drawn with AppKit (y up), its corners
+/// rounded off to the key colour.
+func picture(_ size: CGSize, corner: CGFloat, pixels: CGFloat = scale, _ draw: () -> Void) -> NSBitmapImageRep {
+  let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int((size.width * pixels).rounded()),
+                             pixelsHigh: Int((size.height * pixels).rounded()),
                              bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                              colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
   rep.size = size
@@ -40,8 +46,22 @@ func picture(_ size: CGSize, corner: CGFloat, _ draw: () -> Void) -> NSBitmapIma
   NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
   draw()
   NSGraphicsContext.restoreGraphicsState()
-  roundCorners(rep, radius: corner * scale)
+  roundCorners(rep, radius: corner * pixels)
   return rep
+}
+
+/// The picture's pixels as raw bytes, top row first: RGB, or RGBA (premultiplied) with `alpha`.
+func writeRaw(_ rep: NSBitmapImageRep, _ path: String, alpha: Bool = false) {
+  let w = rep.pixelsWide, h = rep.pixelsHigh, row = rep.bytesPerRow, n = alpha ? 4 : 3
+  let src = rep.bitmapData!
+  var out = Data(capacity: w * h * n)
+  for y in 0..<h {
+    for x in 0..<w {
+      let p = src + y * row + x * 4
+      out.append(p, count: n)
+    }
+  }
+  try! out.write(to: URL(fileURLWithPath: path))
 }
 
 /// Pixels outside a rounded rectangle become the key colour; the rest stays opaque (no blending with
@@ -397,6 +417,63 @@ func popover(scriptPath: String, out: String, dark: Bool) {
   print("popover: \(frames.count) pictures, \(n) frames, \(String(format: "%.2f", script.end)) s, \(Int(size.width * scale))x\(Int(size.height * scale))")
 }
 
+// MARK: - modes: the popover's mode buttons, for the README's screen animation
+
+/// The popover's mode buttons (the app's own ModeGrid) on a panel `width` pixels wide, at `pixels`
+/// pixels per point: one picture per mode picked, and one with none (to find where each button is),
+/// as raw RGB with the key colour outside the rounded corners. Also the arrow pointer, raw RGBA.
+/// tools/media_screens.py puts them under the buddy's screen. modes.json says the sizes.
+@MainActor
+func modes(out: String, width: Int, pixels: CGFloat) {
+  try! FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)
+  let pad: CGFloat = 12
+  let ptW = CGFloat(width) / pixels
+  let material = NSColor(srgbRed: 0.165, green: 0.165, blue: 0.17, alpha: 1)   // the dark popover, as in popover()
+  var size = CGSize.zero
+  let ids = ["none"] + ModeGrid.modes.map(\.0)
+  for id in ids {
+    let grid = ModeGrid(mode: id, pick: { _ in })
+      .frame(width: ptW - 2 * pad)
+      .environment(\.colorScheme, .dark)
+    let r = ImageRenderer(content: grid)
+    r.scale = pixels
+    let cg = r.cgImage!
+    let gridSize = CGSize(width: CGFloat(cg.width) / pixels, height: CGFloat(cg.height) / pixels)
+    size = CGSize(width: ptW, height: (gridSize.height + 2 * pad).rounded())
+    let rep = picture(size, corner: 11, pixels: pixels) {
+      let rect = NSRect(origin: .zero, size: size)
+      material.setFill()
+      rect.fill()
+      let edge = NSBezierPath(roundedRect: rect.insetBy(dx: 0.25, dy: 0.25), xRadius: 11, yRadius: 11)
+      NSColor(white: 1, alpha: 0.12).setStroke()
+      edge.lineWidth = 0.5
+      edge.stroke()
+      NSImage(cgImage: cg, size: gridSize).draw(in: NSRect(x: pad, y: size.height - pad - gridSize.height,
+                                                           width: gridSize.width, height: gridSize.height))
+    }
+    writeRaw(rep, "\(out)/panel-\(id).rgb")
+  }
+  // the arrow pointer, at the same size as the buttons
+  let arrow = NSCursor.arrow
+  let cs = arrow.image.size
+  let cursor = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int((cs.width * pixels).rounded()),
+                                pixelsHigh: Int((cs.height * pixels).rounded()), bitsPerSample: 8, samplesPerPixel: 4,
+                                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+  cursor.size = cs
+  NSGraphicsContext.saveGraphicsState()
+  NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: cursor)
+  arrow.image.draw(in: NSRect(origin: .zero, size: cs))
+  NSGraphicsContext.restoreGraphicsState()
+  writeRaw(cursor, "\(out)/cursor.rgba", alpha: true)
+  let info: [String: Any] = [
+    "width": width, "height": Int((size.height * pixels).rounded()), "ids": ids, "key": [255, 0, 255],
+    "cursor": ["width": cursor.pixelsWide, "height": cursor.pixelsHigh,
+               "hot": [Int((arrow.hotSpot.x * pixels).rounded()), Int((arrow.hotSpot.y * pixels).rounded())]],
+  ]
+  try! JSONSerialization.data(withJSONObject: info, options: [.sortedKeys]).write(to: URL(fileURLWithPath: out + "/modes.json"))
+  print("modes: \(ids.count) panels, \(width)x\(info["height"]!), pointer \(cursor.pixelsWide)x\(cursor.pixelsHigh)")
+}
+
 // MARK: - main
 
 @main
@@ -410,8 +487,10 @@ enum MediaHarness {
       menubar(out: args[2])
     case "popover" where args.count >= 4:
       popover(scriptPath: args[2], out: args[3], dark: !(args.count > 4 && args[4] == "light"))
+    case "modes" where args.count >= 5:
+      MainActor.assumeIsolated { modes(out: args[2], width: Int(args[3])!, pixels: CGFloat(Double(args[4])!)) }
     default:
-      print("usage: harness menubar <outdir> | harness popover <script.json> <outdir> [light]")
+      print("usage: harness menubar <outdir> | harness popover <script.json> <outdir> [light] | harness modes <outdir> <width px> <pixels per point>")
       exit(2)
     }
     exit(0)

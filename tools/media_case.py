@@ -19,6 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import media_screens as ms  # noqa: E402
+from gifinfo import set_transparent  # noqa: E402
 from oledlook import rows_of  # noqa: E402
 
 WORK = os.path.join(ROOT, "build", "media", "case")
@@ -79,10 +80,10 @@ def write_screens(fbs):
 
 # ------------------------------------------------------------------ OpenSCAD
 
-def render(png, camera, size, **params):
+def render(png, camera, size, scheme="Tomorrow", **params):
     """One picture. camera: (center x, y, z, rot x, y, z, distance), OpenSCAD's gimbal camera."""
     args = [OPENSCAD, "-o", png, "-D", 'view="media"', "--camera=" + ",".join(f"{c:.3f}" for c in camera),
-            f"--imgsize={size[0]},{size[1]}", "--colorscheme=Tomorrow", "--render", "--backend=manifold",
+            f"--imgsize={size[0]},{size[1]}", f"--colorscheme={scheme}", "--render", "--backend=manifold",
             "--projection=perspective"]
     for k, v in params.items():
         args += ["-D", f"{k}={v:.4f}" if isinstance(v, float) else f'{k}="{v}"' if isinstance(v, str)
@@ -109,23 +110,73 @@ def gif(pattern, fps, out, width, dither="none", colors=256, extra=""):
 
 
 # ------------------------------------------------------------------ the turntable
+# A card as tall as the popover's picture (docs/media/popover.gif, tools/media_app.py), on the same
+# dark desktop with the same rounded corners, so the README can show the two side by side. OpenSCAD
+# draws the head on black (the Starnight colours); "lighten" puts it on the desktop, whose colours are
+# only a little lighter than black, so its edges blend in.
 
 TT_CENTER = (0, 22, 13)     # middle of the head with its clip, antenna included
 TT_TILT = 68                # 90 = level, less = looking down
-TT_DIST = 320
+TT_DIST = 460               # turning, the head takes up to 86% of the card's width
+CARD_W = 640                # px; the README shows it at half that, beside the popover
+DESKTOP = ((0.10, 0.105, 0.125), (0.075, 0.08, 0.095))   # top and bottom, as desktop() in tools/media_app.swift
+CORNER = 24                 # px, as picture(corner: 12) at 2x in tools/media_app.swift
+KEY = (0xFF, 0x00, 0xFF)    # outside the corners: transparent in the GIF
 
 
-def turntable(out, frames=48, fps=12, size=600):
+def card_height(out):
+    """The popover picture's height, so the two cards match: from popover.gif next to `out`, or the
+    committed one."""
+    for d in (out, os.path.join(ROOT, "docs", "media")):
+        p = os.path.join(d, "popover.gif")
+        if os.path.exists(p):
+            head = open(p, "rb").read(10)
+            return head[8] | head[9] << 8
+    return 1633
+
+
+def desktop(w, h):
+    """The card's backdrop as raw RGB: the desktop's gradient, the corners KEY."""
+    top, bottom = DESKTOP
+    rows = []
+    for y in range(h):
+        k = y / (h - 1)
+        c = bytes(int(round(255 * (a + (b - a) * k))) for a, b in zip(top, bottom))
+        row = bytearray(c * w)
+        dy = max(CORNER - y - 0.5, y + 0.5 - (h - CORNER), 0)
+        if dy:
+            for x in list(range(CORNER)) + list(range(w - CORNER, w)):
+                dx = max(CORNER - x - 0.5, x + 0.5 - (w - CORNER), 0)
+                if dx * dx + dy * dy > CORNER * CORNER:
+                    row[x * 3:x * 3 + 3] = bytes(KEY)
+        rows.append(bytes(row))
+    return b"".join(rows)
+
+
+def turntable(out, frames=48, fps=12):
     d = os.path.join(WORK, "turntable")
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d)
+    w, h = CARD_W, card_height(out)
     jobs = []
     for i in range(frames):
         rz = 30 - 360 * i / frames      # start with the face turned a little toward you, in the light
         cam = TT_CENTER + (TT_TILT, 0, rz, TT_DIST)
-        jobs.append(((os.path.join(d, f"f{i:03d}.png"), cam, (2 * size, 2 * size)), dict(media="turntable")))
+        jobs.append(((os.path.join(d, f"f{i:03d}.png"), cam, (2 * w, 2 * h)), dict(media="turntable", scheme="Starnight")))
     render_all(jobs)
-    gif(os.path.join(d, "f%03d.png"), fps, out, size)
+    back = os.path.join(d, "desktop.rgb")
+    with open(back, "wb") as f:
+        f.write(desktop(w, h))
+    pal = os.path.join(d, "palette.png")
+    ff = ["ffmpeg", "-v", "error", "-y", "-framerate", str(fps), "-i", os.path.join(d, "f%03d.png"),
+          "-stream_loop", "-1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-i", back]
+    card = (f"[0:v]scale={w}:{h}:flags=lanczos,format=gbrp[m];[1:v]format=gbrp[b];"
+            f"[b][m]blend=all_mode=lighten:shortest=1,format=rgb24")
+    subprocess.run(ff + ["-filter_complex", f"{card},palettegen=stats_mode=full", "-update", "1", pal], check=True)
+    subprocess.run(ff + ["-i", pal, "-filter_complex", f"{card}[c];[c][2:v]paletteuse=dither=none:diff_mode=rectangle",
+                         "-frames:v", str(frames), "-loop", "0", out], check=True)
+    set_transparent(out, KEY)
+    print(f"  {os.path.relpath(out, ROOT)}: {os.path.getsize(out) / 1e6:.2f} MB, {w}x{h}")
 
 
 # ------------------------------------------------------------------ the assembly

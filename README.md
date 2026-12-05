@@ -146,8 +146,8 @@ Claude Code ──hooks──▶ bridge (127.0.0.1:7337) ──▶ menu bar app 
   calls. Requests from web pages are refused.
 - **Plan usage** comes from the usage figures Claude Code caches on disk. That file is
   undocumented, so a Claude Code update could change it; the buddy then just says it has no plan
-  data. The **week's chart** counts output tokens in your local session transcripts: only the
-  numbers, never your messages.
+  data. The **week's chart** counts output tokens in your local session transcripts, and each
+  session is called by the name Claude Code gives it there: only those, never your messages.
 - **No buddy?** The bridge runs the buddy's firmware itself, compiled to WebAssembly, and the popover
   and the control panel show its screen: the same faces and animations as on the desk.
 - **The buddy** counts as one only after its firmware answers the bridge's hello, so other Arduino

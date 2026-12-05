@@ -373,13 +373,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
       follow.target = self
       follow.state = following ? .on : .off
       menu.addItem(follow)
-      for session in s.sessions.prefix(9) {
-        let what = session.status == "waiting" ? "needs you" : session.status == "busy" ? "working" : "idle"
-        let item = NSMenuItem(title: "\(session.name) (\(what))", action: #selector(setFocus(_:)), keyEquivalent: "")
-        item.target = self
-        item.representedObject = session.id
-        item.state = !following && session.id == s.focus?.id ? .on : .off
-        menu.addItem(item)
+      // a long list keeps the menu short: past nine sessions, the rest go in a submenu
+      let shown = s.sessions.count > 9 ? 8 : 9
+      for session in s.sessions.prefix(shown) {
+        menu.addItem(sessionItem(session, s, following))
+      }
+      if s.sessions.count > shown {
+        let more = NSMenu()
+        for session in s.sessions.dropFirst(shown) { more.addItem(sessionItem(session, s, following)) }
+        let moreItem = NSMenuItem(title: "\(s.sessions.count - shown) More", action: nil, keyEquivalent: "")
+        moreItem.submenu = more
+        menu.addItem(moreItem)
       }
     }
 
@@ -432,6 +436,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
   private func action(_ title: String, _ sel: Selector, key: String = "") -> NSMenuItem {
     let item = NSMenuItem(title: title, action: sel, keyEquivalent: key)
     item.target = self
+    return item
+  }
+
+  /// A session in the menu: pick it to keep the buddy on it. The title is capped, as Claude Code's can run long.
+  private func sessionItem(_ session: BuddyState.Session, _ s: BuddyState, _ following: Bool) -> NSMenuItem {
+    let what = session.status == "waiting" ? "needs you" : session.status == "busy" ? "working" : "idle"
+    let name = session.name.count > 48 ? session.name.prefix(47) + "…" : session.name
+    let item = NSMenuItem(title: "\(name) (\(what))", action: #selector(setFocus(_:)), keyEquivalent: "")
+    item.target = self
+    item.representedObject = session.id
+    item.state = !following && session.id == s.focus?.id ? .on : .off
     return item
   }
 

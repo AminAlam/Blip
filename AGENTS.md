@@ -132,9 +132,9 @@ HOME=$H BUDDY_PORT=7338 ./uninstall.sh --purge
   `HOME=$(mktemp -d)`. `install-hooks.js` backs the file up, touches only our hooks and writes
   nothing when nothing changes; keep it that way.
 - **Everything stays local.** The bridge binds 127.0.0.1, rejects other `Host` headers and foreign
-  `Origin`s, makes no network calls and sends no telemetry. The usage page reads one value out of
-  `~/.claude.json` and token counts from the transcripts: never message content, never credentials,
-  never written. See [Security](docs/02-bridge.md#security).
+  `Origin`s, makes no network calls and sends no telemetry. The bridge reads one value out of
+  `~/.claude.json`, and token counts and session names (`ai-title`, `custom-title` records) from
+  the transcripts: never message content, never credentials, never written. See [Security](docs/02-bridge.md#security).
 - **Serial ports**: nothing is written to a port that hasn't answered the hello, apart from the
   hello itself. One port, one owner: don't open the buddy's port while a bridge has it.
 - **The user's running setup**: their app and bridge on 7337 and their buddy are in use. Don't stop,

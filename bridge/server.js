@@ -14,7 +14,8 @@
 
 import http from 'node:http';
 import { existsSync } from 'node:fs';
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, open as openFile, stat } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createUsage, pace } from './usage.js';
@@ -196,10 +197,73 @@ function newSession(map, id, project) {
     result: null,            // how the last turn ended: 'done' | 'error'
     lastDuration: 0,         // ... and how long it took, ms
     mode: '',                // permission mode: default | plan | acceptEdits | ...
+    title: '',               // Claude Code's name for the session, once it has one (see readTitle)
+    titles: { ai: '', custom: '' },
+    transcript: null,        // its transcript, where that name is kept
+    titleAt: 0,              // how far into the transcript readTitle has looked, bytes
+    titleBusy: false,
   };
 }
 
-const label = (s) => (s.n > 1 ? `${s.project} #${s.n}` : s.project);
+// What a session is called: Claude Code's name for it, as soon as it has one; until then its
+// project folder, and "project #2" for a second session there.
+const label = (s) => s.title || (s.n > 1 ? `${s.project} #${s.n}` : s.project);
+
+// ------------------------------------------------------------------ session names
+// Claude Code names each session: it starts with the first prompt or a placeholder, and soon writes
+// a name of its own ("ai-title" in the transcript), which it may change later; a name you give it
+// (/rename, or the desktop app) is a "custom-title" and comes first, as in Claude Code. The bridge
+// reads those two kinds of record from the transcript and nothing else, only the part written since
+// it last looked (at most the last MiB), whenever the session reports and every few seconds while it
+// is active. Claude Code repeats the latest name every few turns, so a look at the end finds it.
+const PROJECTS_DIR = path.join(os.homedir(), '.claude', 'projects');
+const TITLE_TAIL = 1024 * 1024;
+const TITLE_ACTIVE_MS = 10 * 60_000;   // keep looking this long after the session last reported
+
+// The transcript a hook names, if it is one of Claude Code's (a .jsonl under ~/.claude/projects).
+function transcriptOf(ev) {
+  if (typeof ev.transcript_path !== 'string' || !ev.transcript_path) return null;
+  const p = path.resolve(ev.transcript_path);
+  return p.endsWith('.jsonl') && p.startsWith(PROJECTS_DIR + path.sep) ? p : null;
+}
+
+const cleanTitle = (t) => (typeof t === 'string' ? t.replace(/\s+/g, ' ').trim().slice(0, 80) : '');
+
+async function readTitle(s) {
+  if (!s.transcript || s.titleBusy) return;
+  s.titleBusy = true;
+  let fh = null;
+  try {
+    const { size } = await stat(s.transcript);
+    if (size < s.titleAt) s.titleAt = 0;   // not the file it was
+    if (size === s.titleAt) return;
+    const from = Math.max(s.titleAt, size - TITLE_TAIL);
+    const buf = Buffer.alloc(size - from);
+    fh = await openFile(s.transcript, 'r');
+    const { bytesRead } = await fh.read(buf, 0, buf.length, from);
+    const end = buf.subarray(0, bytesRead).lastIndexOf(10);  // the last complete line
+    if (end < 0) return;
+    // after a jump ahead, the first line is a piece of one: skip it
+    const start = from > s.titleAt ? buf.indexOf(10) + 1 : 0;
+    s.titleAt = from + end + 1;
+    for (const line of buf.subarray(start, end).toString('utf8').split('\n')) {
+      if (!line.includes('"aiTitle"') && !line.includes('"customTitle"')) continue;
+      let rec;
+      try { rec = JSON.parse(line); } catch { continue; }
+      if (rec?.type === 'ai-title' && cleanTitle(rec.aiTitle)) s.titles.ai = cleanTitle(rec.aiTitle);
+      if (rec?.type === 'custom-title' && cleanTitle(rec.customTitle)) s.titles.custom = cleanTitle(rec.customTitle);
+    }
+  } catch { /* gone, or not readable: keep the name it has */
+  } finally {
+    s.titleBusy = false;
+    await fh?.close().catch(() => {});
+  }
+  const title = s.titles.custom || s.titles.ai;
+  if (title !== s.title && sessions.get(s.id) === s) {
+    s.title = title;
+    push();
+  }
+}
 
 function setStatus(s, status, at = Date.now()) {
   if (s.status !== status) s.since = at;
@@ -274,6 +338,9 @@ function onHook(ev) {
   }
   s.project = project;
   s.updatedAt = now;
+  const transcript = transcriptOf(ev);
+  if (transcript && transcript !== s.transcript) Object.assign(s, { transcript, titleAt: 0, titles: { ai: '', custom: '' } });
+  readTitle(s);
   if (ev.permission_mode) s.mode = String(ev.permission_mode);
   let done = false;
 
@@ -1172,6 +1239,12 @@ setInterval(sendHeartbeat, 10_000);
 setInterval(() => { for (const res of [...clients, ...screenClients]) res.write(': ping\n\n'); }, 15_000);
 setInterval(sendTime, 10 * 60_000);
 setInterval(sendUsage, 60_000);  // its ages and countdowns are words, so they need refreshing
+// Claude Code names a session a few seconds after its first prompt, often after the last hook of
+// that turn: look again every few seconds while a session is active (a stat when nothing changed)
+setInterval(() => {
+  const now = Date.now();
+  for (const s of sessions.values()) if (s.transcript && now - s.updatedAt < TITLE_ACTIVE_MS) readTitle(s);
+}, 5000);
 // "follow" moves on by itself when a hold runs out
 let lastFocusId = null;
 setInterval(() => {

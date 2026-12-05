@@ -41,7 +41,7 @@ struct BuddyState: Decodable, Equatable {
   struct Session: Decodable, Equatable, Identifiable {
     let id: String
     let project: String
-    let label: String?      // project, or "project #2" when two sessions share one
+    let label: String?      // Claude Code's name for the session; until it has one, the project (or "project #2")
     let status: String      // idle | busy | waiting
     let detail: String
     let updatedAt: Double

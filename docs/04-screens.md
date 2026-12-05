@@ -67,8 +67,9 @@ Claude screen. And yellow is the only place that ever flashes.
    7×10      session name, helvB10               pips       5×7
 ```
 
-- **Name** of the session in focus (its project folder; two sessions in the same folder become
-  `api` and `api #2`). Bold 10 px. A long name first drops to the 8 px bold font, then gets cut
+- **Name** of the session in focus: the name Claude Code gives it (see
+  [Session names](02-bridge.md#session-names)); until it has one, its project folder (two sessions
+  in the same folder become `api` and `api #2`). Bold 10 px. A long name first drops to the 8 px bold font, then gets cut
   with "..". When the focus moves to another session the new name slides up into place, so a
   change is never silent.
 - **Pin** (a 7 × 10 push-pin before the name) when you chose this session yourself. No pin means the

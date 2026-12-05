@@ -134,14 +134,14 @@ What the user is agreeing to, in short:
 - **What the hooks send**: Claude Code hands each hook the event as JSON: the session id and its
   folder, the prompt, a tool's name and input (a command, a file path, an edit) and, after a tool
   ran, its result. The hook passes that to the bridge's port on 127.0.0.1, and nowhere else.
-- **What the bridge keeps**: in memory, per open session, the folder name, a one-line summary of
-  what it is doing, counts, and the prompt (up to 500 characters; **Show Prompt Text** off hides
-  it everywhere). It ignores tool results. On disk it keeps its settings and today's counts
+- **What the bridge keeps**: in memory, per open session, the folder name, Claude Code's name for
+  the session, a one-line summary of what it is doing, counts, and the prompt (up to 500
+  characters; **Show Prompt Text** off hides it everywhere). It ignores tool results. On disk it keeps its settings and today's counts
   (`state.json`), and the usage page's token totals per day, model and project (`usage.json`).
-- **What else it reads, for the usage page**: the plan figures Claude Code caches in
-  `~/.claude.json` (that one value only) and the token counts in the transcripts under
-  `~/.claude/projects`. Never message text, never credentials; it writes neither. Details:
-  [docs/02-bridge.md](docs/02-bridge.md#usage).
+- **What else it reads**: the plan figures Claude Code caches in `~/.claude.json` (that one value
+  only), and from the transcripts under `~/.claude/projects` the token counts and each session's
+  name (its title records). Never message text, never credentials; it writes neither. Details:
+  [docs/02-bridge.md](docs/02-bridge.md#usage) and [Session names](docs/02-bridge.md#session-names).
 
 In the dry run's output, find the section `==> Connecting Claude Code (hooks)`.
 

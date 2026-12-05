@@ -66,7 +66,8 @@ The icon follows Claude whether or not there is a buddy: it never waits for hard
 - **The session in focus**: its name, what it is doing right now (`Edit server.js`), your prompt, the
   todo list as a progress bar, and the turn's tool calls and changed files.
 - **On the Buddy**: every open session, in the order they were opened, each with what it is doing
-  and for how long. Click one to **pin** the buddy to it; click it again, or **Follow**, to let the
+  and for how long. Past six the list scrolls (the header gives the count), and the session in
+  focus is kept in sight. Click one to **pin** the buddy to it; click it again, or **Follow**, to let the
   buddy follow the active session again. See [Session focus](#session-focus).
 - **Plan usage**: how much of the plan is left (the limit closest to running out, as a number and a
   gauge with a mark for an even pace), when it resets, the other limits, how old the figures are,
@@ -105,8 +106,8 @@ a busy screen).
 **Right-click** (or Control-click) for a plain menu with the same controls: the modes and
 **Start a Timer** (under *Show on the Buddy*, or *Show on the Screen* without one), **Send a
 Message…** when Message is picked or a buddy is plugged in, and **Screen Brightness** with a buddy;
-always **Session on the Buddy** (**Session in Focus** without one) (Follow the Active Session, or one of the sessions;
-a check mark shows the current choice). The status lines at the top include the plan
+always **Session on the Buddy** (**Session in Focus** without one) (Follow the Active Session, or one of the sessions,
+with more than nine, all but the first eight in a *More* submenu; a check mark shows the current choice). The status lines at the top include the plan
 (`Plan: 88% left this week (as of 21:56)`); hover it for every limit and today's output tokens.
 
 macOS shields `~/Documents` from background apps, so the app runs a **copy** of the bridge from
@@ -339,6 +340,19 @@ The buddy details one session at a time. The bridge decides which:
 Pick in the popover, the right-click menu or the control panel, or `POST /api/focus`. The choice is
 saved in `state.json`. When the pinned session ends the buddy follows again. After a bridge restart a
 pin waits up to three hours for its session to report again.
+
+### Session names
+
+A session is called what Claude Code calls it. Claude Code names each session soon after its first
+prompt, and may rename it later; a name you give it (`/rename`, or the desktop app) comes first, as
+it does in Claude Code. The names are kept in the session's transcript, as `ai-title` and
+`custom-title` records. The bridge reads those two kinds of record, and nothing else, from the
+transcript the hooks name (only one under `~/.claude/projects`): the part written since it last
+looked, at most the last MiB, whenever the session reports and every 5 s while it has reported in
+the last 10 minutes (a `stat` when nothing changed). Claude Code repeats the latest name every few
+turns, so a bridge started in the middle of a session finds it at the end of the file. Until a
+session has a name, it goes by its project folder, and a second session there by `project #2`.
+The popover shows the folder when you hover a name.
 
 **Show Prompt Text** (gear menu, control panel; on by default) controls whether your prompt text is
 sent to the buddy and shown in the popover and the panel. File names and commands always show.
@@ -628,7 +642,8 @@ The bridge opens a serial port only if it has the Nano ESP32's USB ID (or is nam
 `BUDDY_SERIAL`), writes one question to it, and streams to it only after the firmware's answer; see
 [With or without the buddy](#with-or-without-the-buddy). `BUDDY_DEVICE=off` rules out even that.
 
-For the Usage page the bridge reads two things of Claude Code's, read-only: one value out of
-`~/.claude.json`, and the token counts in the transcripts under `~/.claude/projects`. It does not
-read credentials, does not call Anthropic, and keeps no account details and no message content; see
+The bridge reads three things of Claude Code's, read-only: one value out of `~/.claude.json` and
+the token counts in the transcripts under `~/.claude/projects`, for the Usage page, and each
+session's name from its transcript ([Session names](#session-names)). It does not read credentials,
+does not call Anthropic, and keeps no account details and no message content; see
 [Usage](#usage).

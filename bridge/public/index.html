@@ -417,7 +417,7 @@ function render(s) {
   $('#away-text').textContent = d.enabled === false ? 'Buddy switched off' : 'Buddy unplugged';
   $('#away-hint').textContent = d.enabled === false
     ? 'The bridge is not looking for it. Its settings are kept.'
-    : 'Until you plug it in, the screen above is the virtual buddy's. Its settings are kept.';
+    : "Until you plug it in, the screen above is the virtual buddy's. Its settings are kept.";
   $('#away-on').hidden = d.off !== 'setting';
   $('#screen-box').hidden = !hasScreen(s);
   watchScreen();
@@ -485,7 +485,7 @@ function renderSessions(s) {
       : '';
     const counts = x.tools ? `<span>${x.tools} tool call${x.tools === 1 ? '' : 's'}${x.files ? ` · ${x.files} file${x.files === 1 ? '' : 's'} changed` : ''}${x.mode === 'plan' ? ' · plan mode' : ''}</span>` : '';
     return `<button class="session" data-id="${esc(x.id)}" aria-pressed="${x.focused}" title="${pinned ? `${what} on this session. Click to follow the active one again.` : `Keep ${what === 'The buddy stays' ? 'the buddy' : 'the details'} on this session`}">
-      <div class="top"><span class="name">${esc(x.label)}</span><span class="badge ${x.status}">${names[x.status]}</span>
+      <div class="top"><span class="name"${x.label !== x.project ? ` title="in ${esc(x.project)}"` : ''}>${esc(x.label)}</span><span class="badge ${x.status}">${names[x.status]}</span>
         ${x.focused ? `<span class="pin">${pinned ? '&#9679; pinned' : '&#9675; following'}</span>` : ''}<span class="when"></span></div>
       ${act}
       ${x.prompt ? `<div class="prompt">&ldquo;${esc(x.prompt)}&rdquo;</div>` : ''}

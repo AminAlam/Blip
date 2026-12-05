@@ -344,6 +344,7 @@ struct FocusCard: View {
       VStack(alignment: .leading, spacing: 4) {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
           Text(title).font(.headline).lineLimit(1)
+            .help(session.map { $0.name == $0.project ? "" : "\($0.name), in \($0.project)" } ?? "")
           if !badge.isEmpty {
             Text(badge)
               .font(.system(size: 9.5, weight: .semibold))
@@ -475,13 +476,21 @@ struct SessionPicker: View {
   let state: BuddyState
   let now: Date
 
+  // Past this many rows the list scrolls, so a long one doesn't stretch the popover down the screen
   private let maxRows = 6
+  private let rowHeight: CGFloat = 26
+  private let rowGap: CGFloat = 3
 
   var body: some View {
     let following = state.focus?.following ?? true
     VStack(alignment: .leading, spacing: 3) {
       HStack(spacing: 6) {
         Text(state.hardware == .live ? "ON THE BUDDY" : "SESSIONS").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+        if state.sessions.count > maxRows {
+          Text("\(state.sessions.count)").font(.system(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
+            .monospacedDigit()
+            .help("\(state.sessions.count) sessions: scroll the list to see them all")
+        }
         Spacer()
         Button { model.setFocus(nil) } label: {
           Label("Follow", systemImage: "scope")
@@ -498,14 +507,34 @@ struct SessionPicker: View {
         .accessibilityAddTraits(following ? .isSelected : [])
       }
       .padding(.bottom, 2)
-      ForEach(state.sessions.prefix(maxRows)) { s in
-        row(s, following: following)
-      }
-      if state.sessions.count > maxRows {
-        Text("+ \(state.sessions.count - maxRows) more in the control panel")
-          .font(.caption).foregroundStyle(.tertiary).padding(.leading, 8)
+      ScrollViewReader { proxy in
+        ScrollView(.vertical) {
+          VStack(spacing: rowGap) {
+            ForEach(state.sessions) { s in
+              row(s, following: following).id(s.id)
+            }
+          }
+        }
+        .frame(height: listHeight)
+        .scrollBounceBehavior(.basedOnSize)
+        // the session in focus stays in sight: the list runs oldest first, so a new one starts below the fold
+        .onAppear { reveal(state.focus?.id, proxy) }
+        .onChange(of: state.focus?.id) { _, id in withAnimation(.easeOut(duration: 0.2)) { reveal(id, proxy) } }
       }
     }
+  }
+
+  /// Every row while they fit; past maxRows, maxRows and half of the next, so the cut row says there is more.
+  private var listHeight: CGFloat {
+    let n = state.sessions.count
+    let rows = CGFloat(min(n, maxRows))
+    let full = rows * rowHeight + max(0, rows - 1) * rowGap
+    return n > maxRows ? full + rowGap + rowHeight / 2 : full
+  }
+
+  private func reveal(_ id: String?, _ proxy: ScrollViewProxy) {
+    guard let id, state.sessions.count > maxRows else { return }
+    proxy.scrollTo(id)
   }
 
   private func row(_ s: BuddyState.Session, following: Bool) -> some View {
@@ -520,7 +549,9 @@ struct SessionPicker: View {
           .frame(width: 11)
           .opacity(s.status == "waiting" && Int(now.timeIntervalSinceReferenceDate) % 2 == 1 ? 0.35 : 1)  // a slow blink, in step with the 1 s tick
         Text(s.name).fontWeight(focused ? .semibold : .medium).lineLimit(1).layoutPriority(1)
+        // a long name (Claude Code's titles can be) still leaves room for what the session is doing
         Text(what(s)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+          .frame(minWidth: 64, alignment: .leading)
         Spacer(minLength: 4)
         Text(time(s)).foregroundStyle(.tertiary).monospacedDigit().fixedSize()
         Image(systemName: pinned ? "pin.fill" : focused ? "scope" : "pin")
@@ -531,7 +562,7 @@ struct SessionPicker: View {
       }
       .font(.callout)
       .padding(.horizontal, 8)
-      .frame(height: 26)
+      .frame(height: rowHeight)
       .background(focused ? claudeOrange.opacity(0.16) : hovered ? Color.primary.opacity(0.06) : Color.clear,
                   in: RoundedRectangle(cornerRadius: 6))
       .contentShape(Rectangle())
@@ -540,11 +571,11 @@ struct SessionPicker: View {
     .onHover { inside in
       if inside { form.hovered = s.id } else if form.hovered == s.id { form.hovered = nil }
     }
-    .help(state.hardware != .live
+    .help((s.name == s.project ? "" : "\(s.name), in \(s.project)\n") + (state.hardware != .live
       ? (pinned ? "The details above stay on this session. Click to follow the active one again."
                 : "Keep the details above on this session")
       : (pinned ? "The buddy stays on this session. Click to follow the active one again."
-                : "Keep the buddy on this session"))
+                : "Keep the buddy on this session")))
     .accessibilityLabel("\(s.name), \(what(s))")
     .accessibilityAddTraits(focused ? .isSelected : [])
   }

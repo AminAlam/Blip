@@ -5,8 +5,9 @@
 // the session in focus, the session picker, plan usage (PopoverView.swift); right-click for a plain
 // menu. Everything else is in the web control panel (http://127.0.0.1:7337).
 //
-// The buddy hardware is optional. The app is complete without it; when a buddy is plugged in, the
-// popover also shows its live screen and the controls for it (see BuddyState.hardware).
+// The buddy hardware is optional. The app is complete without it: the popover shows the buddy's
+// screen either way (without one, the bridge runs the buddy's firmware itself: bridge/virtual.js),
+// and when a buddy is plugged in, it also shows the controls for it (see BuddyState.hardware).
 //
 // Build + install: make app   (see app/build.sh)
 // CLI: "Claude Buddy.app/Contents/MacOS/ClaudeBuddy" --login on|off|status

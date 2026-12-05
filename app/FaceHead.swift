@@ -1,5 +1,6 @@
-// The popover's head when there is no buddy to mirror: the same printed head, smaller, with a face
-// in its window instead of the OLED. The face is the menu bar icon's, drawn large: same poses, from
+// The popover's head when the bridge has no buddy's screen to show, real or virtual (an older bridge,
+// or one whose virtual buddy couldn't be loaded): the same printed head, smaller, with a face in its
+// window instead of the OLED. The face is the menu bar icon's, drawn large: same poses, from
 // the same FaceActor, so the icon and the popover always act alike. It follows Claude (model.face).
 //
 // Cheap on purpose: the glow and the antenna are Core Animation layers (MoodLayer), and the face is

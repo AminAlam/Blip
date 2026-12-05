@@ -12,6 +12,9 @@
 #   make monitor    open the serial monitor at 115200 (stop the bridge first: one port, one owner)
 #   make ports      list connected boards
 #   make screens    draw every screen with the simulator (the firmware compiled for the Mac): build/sim/screens
+#   make wasm       the virtual buddy: the firmware compiled to WebAssembly, into bridge/buddy.wasm, which
+#                   the bridge runs to show the buddy's screen without one. Run it after changing the
+#                   firmware, and commit the result. Needs the WASI SDK: make wasm-sdk fetches it.
 #
 # For the case (needs OpenSCAD):
 #   make case       render the 3D-printed case: preview PNGs, STLs + Bambu Studio projects in build/case,
@@ -31,6 +34,7 @@ ifneq ($(origin PORT),command line)
   PORT = $(shell arduino-cli board list 2>/dev/null | awk '$$1 ~ /^\/dev\/(cu\.usbmodem|ttyACM)/ && /nano_nora/ {print $$1; exit}')
 endif
 BUILD  := build/$(notdir $(SKETCH))
+WASI_SDK ?= 34
 
 COMPILE_FLAGS :=
 UPLOAD_FLAGS  :=
@@ -51,7 +55,7 @@ ifeq ($(NO_ROSETTA),yes)
   CTAGS_STUB    := $(STUB_DIR)/ctags
 endif
 
-.PHONY: compile upload monitor ports check-port bridge app case screens media
+.PHONY: compile upload monitor ports check-port bridge app case screens wasm wasm-sdk media
 
 compile: $(CTAGS_STUB)
 	arduino-cli compile -b $(FQBN) --build-path $(BUILD) $(COMPILE_FLAGS) $(SKETCH)
@@ -75,6 +79,18 @@ case:
 screens:
 	firmware/sim/build.sh
 	python3 tools/screens.py
+
+wasm:
+	firmware/sim/wasm.sh
+
+# The WASI SDK (https://github.com/WebAssembly/wasi-sdk/releases), unpacked into build/toolchain, for make wasm.
+wasm-sdk:
+	@os=$$(uname -s | sed 's/Darwin/macos/;s/Linux/linux/'); arch=$$(uname -m | sed 's/aarch64/arm64/'); \
+	name=wasi-sdk-$(WASI_SDK).0-$$arch-$$os; mkdir -p build/toolchain; \
+	if [ -d build/toolchain/$$name ]; then echo "already there: build/toolchain/$$name"; exit 0; fi; \
+	echo "==> downloading $$name"; \
+	curl -fL "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-$(WASI_SDK)/$$name.tar.gz" | tar xz -C build/toolchain && \
+	echo "build/toolchain/$$name"
 
 media:
 	tools/make_media.sh $(PART)

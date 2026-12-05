@@ -13,10 +13,10 @@ guide (`hardware.md`) and the design notes, one file per piece.
 
 | Path | What | Language |
 |---|---|---|
-| `bridge/` | The bridge: `server.js` (hooks, sessions, HTTP API, serial link to the buddy), `usage.js` (plan usage and token counts, read-only), `public/index.html` (control panel), `install-hooks.js` (the only code that edits `~/.claude/settings.json`) | Node 20+, ES modules, one optional dependency (`serialport`) |
+| `bridge/` | The bridge: `server.js` (hooks, sessions, HTTP API, serial link to the buddy), `usage.js` (plan usage and token counts, read-only), `virtual.js` + `buddy.wasm` (the virtual buddy: the firmware, compiled to WebAssembly, whose screen shows when no buddy is plugged in), `public/index.html` (control panel), `install-hooks.js` (the only code that edits `~/.claude/settings.json`) | Node 20+, ES modules, one optional dependency (`serialport`) |
 | `app/` | The menu bar app: `ClaudeBuddy.swift` (app, menu, runs the bridge), `NodeFinder.swift` (which node runs the bridge), `BuddyModel.swift` (state from the bridge), `MenuBarFace.swift`, `FaceHead.swift`, `PopoverView.swift`, `LoginItem.swift`; `build.sh` | Swift, built with `swiftc` alone (no Xcode project) |
 | `firmware/buddy/` | The buddy's firmware: the screens and the JSON line protocol | Arduino C++ (ESP32-S3, U8g2, ArduinoJson) |
-| `firmware/sim/` | The same firmware compiled for the Mac, to draw screens without hardware | C++ |
+| `firmware/sim/` | The same firmware compiled for the Mac, to draw screens without hardware (`sim.cpp`, `build.sh`), and to WebAssembly for the virtual buddy (`virtual.cpp`, `wasm.sh` → `bridge/buddy.wasm`) | C++ |
 | `firmware/hw_test/` | Wiring smoke test | Arduino C++ |
 | `case/` | The printed head: `buddy_case.scad`, `render.sh`, `check.sh` (collision checks), `bambu_project.py`, `export.sh`; `case/print/` is the committed printable set | OpenSCAD, Python |
 | `tools/` | Screenshots and media: `screens.py` (simulator), `shot.py` (the real buddy, via the bridge), `make_media.sh` (the README's animations in `docs/media`) | Python, sh |
@@ -36,6 +36,7 @@ committed.
 | Menu bar app, install | `make app`: compiles, installs `~/Applications/Claude Buddy.app`, copies `bridge/` to `~/Library/Application Support/Claude Buddy/bridge`, records the node in `node-path` there, turns on Start at Login, restarts the app | the same, plus Node |
 | Firmware | `make` (compile), `make upload` (compile and flash), `make monitor`, `make ports` | `arduino-cli`, the `esp32:esp32` core, U8g2, ArduinoJson; a Nano on USB to flash |
 | Screens, without hardware | `make screens` → `build/sim/screens/*.png` and `sheet.png` | a C++ compiler, Python 3, the U8g2 and ArduinoJson sources (`ARDUINO_LIBS` if not in `~/Documents/Arduino/libraries`) |
+| Virtual buddy | `make wasm` → `bridge/buddy.wasm` (committed) | the WASI SDK (`make wasm-sdk` puts it in `build/toolchain`), the U8g2 and ArduinoJson sources |
 | Case | `make case` (preview PNGs, STLs and Bambu Studio projects in `build/case`, then `case/export.sh`, which copies a default build to `case/print/`, the committed printable set); `case/check.sh` (collisions) | OpenSCAD (`brew install --cask openscad@snapshot`), Python 3; Bambu Studio in `/Applications` for the `.3mf` projects |
 | Installer | `./install.sh --dry-run`; tests in a throwaway home, below | bash, curl, Node |
 
@@ -112,7 +113,12 @@ HOME=$H BUDDY_PORT=7338 ./uninstall.sh --purge
 - **App**: `app/build.sh --no-install` compiles without warnings. Look at what changed in the
   running app (the popover, the menu) rather than trusting the compiler.
 - **Firmware and screens**: `make` compiles; `make screens` and look at the PNGs.
-  `tools/shot.py` screenshots the real buddy through the bridge.
+  `tools/shot.py` screenshots the buddy through the bridge (the virtual one when none is plugged in).
+- **The virtual buddy follows the firmware**: after any change to `firmware/buddy/` (or to
+  `firmware/sim/Arduino.h`, `U8g2lib.h`, `virtual.cpp`), run `make wasm` and commit the new
+  `bridge/buddy.wasm` with the change; otherwise the popover without a buddy shows the old firmware.
+  The build is reproducible: an unchanged firmware gives the same bytes. The bridge logs the
+  firmware version it runs at start (`virtual buddy running (firmware …)`).
 - **Case**: `case/check.sh`; every `fit` and `clearance` line must be empty or touching.
 - **Installer**: dry run, the throwaway home above, idempotency (run it twice: no second backup of
   `settings.json`, same result), uninstall leaves nothing but `state.json` and `usage.json`.

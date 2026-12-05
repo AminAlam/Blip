@@ -14,7 +14,7 @@ Install Claude Buddy for me: git clone https://github.com/OWNER/claude-buddy and
 ```
 
 <p align="center">
-  <img src="docs/media/popover.gif" width="396" alt="The menu bar popover: the session in focus, all sessions, and how much of the plan is left">
+  <img src="docs/media/popover.gif" width="396" alt="The menu bar popover: the buddy's screen, the session in focus, all sessions, and how much of the plan is left">
   &nbsp;&nbsp;
   <img src="docs/media/case-turntable.gif" width="300" alt="The 3D-printed head turning on its monitor clip">
 </p>
@@ -38,7 +38,7 @@ There are three pieces. Only the first is required:
 | Piece | What it is | Runs on |
 |---|---|---|
 | **Bridge** | A small Node program. Claude Code's hooks report to it. It keeps track of your sessions and serves a control panel at http://127.0.0.1:7337. | macOS, Linux, Windows (WSL) |
-| **Menu bar app** | The animated face in your menu bar, with a popover for the details. It runs the bridge for you. **No hardware needed.** | macOS 14+ |
+| **Menu bar app** | The animated face in your menu bar, with a popover that shows the buddy's screen and the details. It runs the bridge for you. **No hardware needed:** without a buddy, the bridge runs the buddy's firmware itself. | macOS 14+ |
 | **The buddy** | A desk gadget: an Arduino Nano ESP32, a 0.96" yellow/blue OLED, and a 3D-printed head that clips onto your monitor. About €50 in parts, with no soldering and no screws. | USB, on the computer that runs the bridge. Tested on macOS; Linux and WSL not tried yet |
 
 <p align="center">
@@ -74,8 +74,8 @@ installer checks for them and says how to get anything missing.
 
 | Setup | Command | What you get |
 |---|---|---|
-| **Menu bar only** (most people) | `./install.sh` | The face in the menu bar, the popover, the control panel. No hardware controls anywhere until a buddy is plugged in. |
-| **Menu bar and the buddy** | `./install.sh`, then plug the buddy in once it is built and flashed | All of the above. When the buddy is plugged in, the popover also shows its live screen and the controls for it. |
+| **Menu bar only** (most people) | `./install.sh` | The face in the menu bar, the popover with the buddy's screen and its animations, the control panel. No hardware controls anywhere until a buddy is plugged in. |
+| **Menu bar and the buddy** | `./install.sh`, then plug the buddy in once it is built and flashed | All of the above. When the buddy is plugged in, the popover mirrors it and shows the controls for it. |
 | **The buddy without the Mac app** (Linux, WSL, or a Mac without the menu bar icon) | `./install.sh --bridge-only` | The bridge runs as a background service, and you control the buddy from the web control panel. |
 
 ### What the installer changes
@@ -138,6 +138,7 @@ The design of every screen is in [docs/04-screens.md](docs/04-screens.md).
 Claude Code ──hooks──▶ bridge (127.0.0.1:7337) ──▶ menu bar app (macOS)
  (CLI, VS Code,          │  sessions, focus,    ──▶ control panel (any browser)
   desktop app)           │  usage, today        ──▶ the buddy (USB serial, JSON lines)
+                         │                         or, without one, the virtual buddy: its firmware, in WebAssembly
                          └─ reads Claude Code's local files for plan usage and the week's chart
 ```
 
@@ -147,6 +148,8 @@ Claude Code ──hooks──▶ bridge (127.0.0.1:7337) ──▶ menu bar app 
   undocumented, so a Claude Code update could change it; the buddy then just says it has no plan
   data. The **week's chart** counts output tokens in your local session transcripts: only the
   numbers, never your messages.
+- **No buddy?** The bridge runs the buddy's firmware itself, compiled to WebAssembly, and the popover
+  and the control panel show its screen: the same faces and animations as on the desk.
 - **The buddy** counts as one only after its firmware answers the bridge's hello, so other Arduino
   boards on your desk are left alone. You can switch USB scanning off entirely (`--no-hardware`,
   or Settings in the control panel).
@@ -170,6 +173,7 @@ make bridge        # run the bridge by hand (quit the menu bar app first: one po
 make app           # build and install the menu bar app
 make upload        # flash the buddy (arduino-cli)
 make screens       # draw every screen with the firmware compiled for the Mac: no buddy needed
+make wasm          # rebuild the virtual buddy (bridge/buddy.wasm) after changing the firmware
 make case          # render the case, export STLs and the Bambu Studio projects (OpenSCAD)
 make media         # rebuild the animations in this README
 ```
@@ -178,5 +182,7 @@ The layout, the requirements of each piece and the house rules are in [AGENTS.md
 
 ## License and credits
 
-[MIT](LICENSE). This is an unofficial fan project. It is not affiliated with, endorsed by or
+[MIT](LICENSE). The virtual buddy (`bridge/buddy.wasm`) also contains U8g2, its fonts, ArduinoJson
+and parts of the WASI C library, under their own licenses: see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). This is an unofficial fan project. It is not affiliated with, endorsed by or
 supported by Anthropic. Claude and Claude Code are trademarks of Anthropic.

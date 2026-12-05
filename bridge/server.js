@@ -5,6 +5,8 @@
 //   * if a Claude Buddy (Arduino Nano ESP32 on USB) is plugged in, keeps it up to date with
 //     newline-delimited JSON. The hardware is optional: without it, nothing here touches a serial port
 //     once a look at the USB ports has found none.
+//   * runs the buddy's firmware itself, compiled to WebAssembly (virtual.js), so the app and the panel
+//     show the buddy's screen whether one is plugged in or not
 //
 // Run: npm start   (from this folder)
 // Env: BUDDY_PORT (http port), BUDDY_STATE_FILE (settings file),
@@ -16,6 +18,7 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createUsage, pace } from './usage.js';
+import { createVirtualBuddy } from './virtual.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const HTTP_PORT = Number(process.env.BUDDY_PORT || 7337);
@@ -547,16 +550,38 @@ function publicDevice() {
   };
 }
 
+// The virtual buddy (virtual.js): the firmware running here. It is told everything the buddy is told,
+// so it can take over the screen the moment the buddy is unplugged. null if it couldn't be loaded.
+let vbuddy = null;
+
+// Whose screen the app and the panel show: the buddy's, or the virtual buddy's when none is plugged in.
+const screenSource = () => (device.verified ? 'buddy' : vbuddy ? 'virtual' : null);
+const listening = () => screenSource() !== null;
+
 function send(obj) {
-  if (device.verified && port?.isOpen) port.write(JSON.stringify(obj) + '\n');
+  const line = JSON.stringify(obj) + '\n';
+  if (device.verified && port?.isOpen) port.write(line);
+  toVirtual(line);
+}
+
+function toVirtual(line) {
+  if (!vbuddy) return;
+  try {
+    vbuddy.write(line);
+  } catch (e) {
+    log(`the virtual buddy stopped: ${e.message}`);
+    vbuddy = null;
+    runMirror();
+    broadcast();
+  }
 }
 
 function sendHeartbeat() {
-  if (device.verified) send(heartbeat());
+  if (listening()) send(heartbeat());
 }
 
 function sendTime() {
-  if (!device.verified) return;
+  if (!listening()) return;
   const now = new Date();
   send({ time: [Math.floor(now.getTime() / 1000), -now.getTimezoneOffset() * 60] });
 }
@@ -640,7 +665,7 @@ function usageForDevice(now = Date.now()) {
 }
 
 function sendUsage() {
-  if (device.verified) send({ usage: usageForDevice() });
+  if (listening()) send({ usage: usageForDevice() });
 }
 
 // Something changed: tell the buddy and the open control panels. A burst of hook events (parallel
@@ -774,7 +799,7 @@ function open(sp, p) {
       Object.assign(device, { connected: false, verified: false, path: null, fw: null });
       if (was) {
         lastFrame = null;
-        sendScreen({ fb: null });
+        if (!vbuddy) sendScreen({ fb: null });  // else the virtual buddy's screen takes over (runMirror)
         log('buddy disconnected');
         broadcast();
       }
@@ -882,6 +907,7 @@ function publicState() {
   return {
     settings: shownSettings,
     device: publicDevice(),
+    screen: screenSource(),  // 'buddy' | 'virtual' | null: whose screen GET /api/screen streams
     simulate,
     heartbeat: hb,
     focus,
@@ -896,8 +922,9 @@ function publicState() {
 }
 
 // ------------------------------------------------------------------ screen mirror (GET /api/screen)
-// While anyone watches, keep renewing the buddy's mirror lease; it sends a frame whenever the
-// picture changes. Frames are relayed as-is: {"fb": base64 of U8g2's 1024-byte buffer, "c": contrast}.
+// While anyone watches, keep renewing the mirror lease of whichever buddy has the screen (screenSource):
+// it sends a frame whenever the picture changes. The real one and the virtual one send the same frames,
+// relayed as-is: {"fb": base64 of U8g2's 1024-byte buffer, "c": contrast}.
 
 const screenClients = new Set();
 let lastFrame = null;
@@ -908,7 +935,9 @@ function sendScreen(frame) {
 }
 
 function renewMirror() {
-  if (screenClients.size) send({ cmd: 'mirror', fps: MIRROR_FPS, ms: 3000 });
+  if (!screenClients.size) return;
+  const line = JSON.stringify({ cmd: 'mirror', fps: MIRROR_FPS, ms: 3000 }) + '\n';
+  if (device.verified) { if (port?.isOpen) port.write(line); } else toVirtual(line);
 }
 
 // On this setup (Node 26, macOS 27, serialport 13) the serial port only hands over what the buddy
@@ -918,17 +947,42 @@ function nudgeMirror() {
   if (device.verified && port?.isOpen) port.write('\n');
 }
 
-// The mirror's two timers run only while there is a buddy and someone is watching it.
-let mirrorTimers = null;
-function runMirror() {
-  const on = device.verified && screenClients.size > 0;
-  if (on && !mirrorTimers) {
-    mirrorTimers = [setInterval(renewMirror, 1000), setInterval(nudgeMirror, 40)];
-    renewMirror();
-  } else if (!on && mirrorTimers) {
-    mirrorTimers.forEach(clearInterval);
-    mirrorTimers = null;
+// The virtual buddy runs at the device's 30 frames a second while its screen is watched.
+function runVirtual() {
+  if (!vbuddy) return;
+  try {
+    vbuddy.run();
+  } catch (e) {
+    log(`the virtual buddy stopped: ${e.message}`);
+    vbuddy = null;
+    runMirror();
+    broadcast();
   }
+}
+
+// What the virtual buddy prints. Only its screen matters; it says hello and acks like the real one.
+function onVirtualLine(line) {
+  if (line.startsWith('{"hello"')) return log(`virtual buddy running (firmware ${line.match(/"fw":"([^"]*)"/)?.[1] ?? '?'})`);
+  if (device.verified || !line.startsWith('{"fb"')) return;
+  try {
+    const msg = JSON.parse(line);
+    lastFrame = { fb: msg.fb, c: msg.c ?? 255, at: Date.now() };
+    sendScreen(lastFrame);
+  } catch { /* a cut-off line: the next frame follows */ }
+}
+
+// The mirror's timers run only while someone is watching: for the buddy, the lease and the nudge;
+// for the virtual buddy, the lease and its frames.
+let mirror = null;  // { source, timers }
+function runMirror() {
+  const source = screenClients.size ? screenSource() : null;
+  if (mirror?.source === source) return;
+  mirror?.timers.forEach(clearInterval);
+  mirror = null;
+  if (!source) return;
+  const timers = [setInterval(renewMirror, 1000), source === 'buddy' ? setInterval(nudgeMirror, 40) : setInterval(runVirtual, 33)];
+  mirror = { source, timers };
+  renewMirror();
 }
 
 function broadcast() {
@@ -983,8 +1037,9 @@ const server = http.createServer(async (req, res) => {
       }
       if (url.pathname === '/api/screen') {
         res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
-        if (lastFrame && Date.now() - lastFrame.at < 2000) res.write(`data: ${JSON.stringify(lastFrame)}\n\n`);
-        if (!device.verified) res.write(`data: ${JSON.stringify({ fb: null })}\n\n`);
+        // the latest frame, if the mirror is already running (else it may be old: a new lease sends one at once)
+        if (lastFrame && mirror?.source === screenSource() && Date.now() - lastFrame.at < 2000) res.write(`data: ${JSON.stringify(lastFrame)}\n\n`);
+        if (!screenSource()) res.write(`data: ${JSON.stringify({ fb: null })}\n\n`);
         screenClients.add(res);
         runMirror();
         req.on('close', () => {
@@ -1095,6 +1150,13 @@ server.on('error', (e) => {
   else console.error(e);
   process.exit(1);
 });
+
+try {
+  vbuddy = await createVirtualBuddy({ file: path.join(HERE, 'buddy.wasm'), onLine: onVirtualLine });
+  sendFull();
+} catch (e) {
+  log(`no virtual buddy (${e.message}): the app and the panel show the buddy's screen only while it is plugged in`);
+}
 
 server.listen(HTTP_PORT, HOST, () => {
   log(`Claude Buddy bridge: http://${HOST}:${HTTP_PORT}`);

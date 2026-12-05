@@ -29,7 +29,8 @@ struct BuddyState: Decodable, Equatable {
     let lastFw: String?
   }
   /// What there is to show about the hardware. Everything that only makes sense with a buddy on the
-  /// desk (its screen, what it shows, message, timer, brightness) appears only when `live`.
+  /// desk (what it shows, message, timer, brightness) appears only when `live`. Its screen doesn't
+  /// need one: see `screen`.
   enum Hardware: Equatable {
     case none        // no buddy has ever been connected: no hardware UI at all
     case away        // there is one, but it isn't answering: one dim line
@@ -109,12 +110,17 @@ struct BuddyState: Decodable, Equatable {
   let usage: Lossy<Usage>?
   let lastHookAt: Double?   // when Claude Code last reported anything, ms (0 = not since the bridge started)
   let doneAt: Double?
+  /// Whose screen GET /api/screen streams: "buddy", or "virtual" (the firmware running in the bridge,
+  /// when no buddy is plugged in), or nil (a bridge without the virtual buddy, and no buddy).
+  let screen: String?
 
   var hardware: Hardware {
     if device.verified ?? device.connected { return .live }
     guard let seen = device.seen else { return .away }  // an older bridge: it always expected a buddy
     return seen ? .away : .none
   }
+  /// There is a buddy's screen to show, real or virtual: the popover shows it in the printed head.
+  var hasScreen: Bool { hardware == .live || screen != nil }
   /// Why the buddy is away, for the one line that says so.
   var awayText: String { device.enabled == false ? "Buddy switched off" : "Buddy unplugged" }
 
@@ -244,15 +250,15 @@ final class BuddyModel: ObservableObject {
     })
   }
 
-  /// The live screen streams only while someone looks at it (the bridge then asks the buddy for
-  /// frames), and only when there is a buddy to look at.
+  /// The live screen streams only while someone looks at it (the bridge then asks the buddy, or the
+  /// virtual buddy, for frames), and only when there is a screen to look at.
   func watchScreen(_ on: Bool) {
     wantScreen = on
     syncScreen()
   }
 
   private func syncScreen() {
-    let on = wantScreen && state?.hardware == .live
+    let on = wantScreen && state?.hasScreen == true
     guard on != screenRunning else { return }
     screenRunning = on
     guard on else {

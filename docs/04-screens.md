@@ -1,7 +1,9 @@
 # The screens — design notes (firmware 0.4.1)
 
 What the buddy shows, why, and where every pixel goes. The wire format and the Mac side are in
-[02-bridge.md](02-bridge.md); this page is about the 128 × 64 pixels.
+[02-bridge.md](02-bridge.md); this page is about the 128 × 64 pixels. The menu bar popover and the
+control panel show the same screens without a buddy: the bridge runs this firmware itself (the
+[virtual buddy](02-bridge.md#the-virtual-buddy)).
 
 ![Twelve screens, photographed through the screen mirror](img/screens.png)
 
@@ -434,7 +436,7 @@ you can step. So a screen can be designed without flashing.
 ```bash
 make screens                 # every scene in tools/screens.py -> build/sim/screens/*.png + sheet.png
 tools/screens.py out now ask # into out/, only the scenes whose names start with "now" or "ask"
-tools/shot.py out.png        # a screenshot of the real buddy, through the bridge's mirror
+tools/shot.py out.png        # a screenshot of the buddy through the bridge's mirror (the virtual one if none is plugged in)
 tools/shot.py f-%d.png --at 0.5 1.0 1.5    # several moments
 tools/sheet.py all.png a.png b.png --cols 3  # join pictures into a contact sheet
 ```

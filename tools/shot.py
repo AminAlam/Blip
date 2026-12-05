@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Screenshot the real buddy through the bridge's screen mirror (GET /api/screen).
+"""Screenshot the buddy through the bridge's screen mirror (GET /api/screen). With no buddy plugged
+in, that is the virtual buddy's screen (the firmware running in the bridge): it says so.
 
   tools/shot.py out.png            the frame on screen about a second from now
   tools/shot.py out.png --at 2.5   the frame 2.5 s from now
@@ -12,6 +13,7 @@ import os
 import socket
 import sys
 import time
+import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from oledpng import write_png  # noqa: E402
@@ -40,6 +42,15 @@ def frames(until, port):
     s.close()
 
 
+def source(port):
+    """Whose screen the bridge streams: 'buddy', 'virtual', or None."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/state", timeout=3) as r:
+            return json.load(r).get("screen")
+    except OSError:
+        return None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
@@ -47,6 +58,8 @@ def main():
     ap.add_argument("--scale", type=int, default=4)
     ap.add_argument("--port", type=int, default=7337)
     a = ap.parse_args()
+    if source(a.port) == "virtual":
+        print("no buddy plugged in: this is the virtual buddy (the firmware running in the bridge)", file=sys.stderr)
     times, last, done = sorted(a.at), None, 0
     for t, fb in frames(times[-1] + 1.2, a.port):
         while done < len(times) and t >= times[done] and last is not None:
@@ -59,7 +72,7 @@ def main():
         write_png(name, last, a.scale)
         done += 1
     if last is None:
-        sys.exit("no frame: is the buddy plugged in and the bridge running?")
+        sys.exit("no frame: is the bridge running?")
 
 
 if __name__ == "__main__":

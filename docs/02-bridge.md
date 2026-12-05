@@ -6,7 +6,9 @@ whatever is there to show it: the **menu bar app**, the **control panel** in a b
 What its screens look like, and why, is in [04-screens.md](04-screens.md).
 
 Only the bridge is required. The menu bar app is complete without a buddy, and the buddy works
-without the menu bar app: see [With or without the buddy](#with-or-without-the-buddy).
+without the menu bar app: see [With or without the buddy](#with-or-without-the-buddy). Without a
+buddy, the bridge runs the buddy's firmware itself, and the app and the panel show its screen:
+see [The virtual buddy](#the-virtual-buddy).
 
 ```
  Claude Code sessions ──hooks──▶ ┌────────────────────┐ ──USB serial──▶ ┌───────────┐
@@ -55,12 +57,12 @@ every 2 s. Each switch is logged ("menu bar icon paused" / "live again").
 
 The icon follows Claude whether or not there is a buddy: it never waits for hardware.
 
-**Click the icon** for the popover. What is in it depends on the hardware
+**Click the icon** for the popover. Its controls depend on the hardware
 ([three states](#what-the-app-and-the-panel-show)); with a buddy plugged in:
-- **The buddy's real screen**, mirrored live from the device, inside a drawing of the printed head.
-  The Nano's LED is hidden in the case, so its mood shows here instead, as a glow around the head and
-  in the antenna ball. Without a buddy the same head is drawn smaller, with a face in its window
-  that acts out what Claude is doing: the menu bar icon's face, large.
+- **The buddy's screen**, inside a drawing of the printed head: mirrored live from the buddy, or,
+  without one, from the [virtual buddy](#the-virtual-buddy), the same firmware running in the
+  bridge. The faces and animations are the same either way. The Nano's LED is hidden in the case,
+  so its mood shows here instead, as a glow around the head and in the antenna ball.
 - **The session in focus**: its name, what it is doing right now (`Edit server.js`), your prompt, the
   todo list as a progress bar, and the turn's tool calls and changed files.
 - **On the Buddy**: every open session, in the order they were opened, each with what it is doing
@@ -96,6 +98,8 @@ An open popover is kept cheap:
 Measured with the real views in an on-screen window, fed by the real bridge and a real buddy, 11
 samples of 5 s per state: 2.5–5.4% of a core while Claude works, 3.0–4.7% while it needs you,
 2.4–4.5% asleep. What is left is mostly the mirror: decoding and drawing up to 14 frames a second.
+The virtual buddy's frames are drawn by the same view at about the same rate (up to 12 a second for
+a busy screen).
 
 **Right-click** (or Control-click) for a plain menu with the same controls: with a buddy plugged in
 the modes, **Send a Message…**, **Start a Timer** and **Screen Brightness**; always **Session on
@@ -151,29 +155,33 @@ Nothing that the port says before the hello is logged or acted on.
 | **Look for a Claude Buddy on USB** unticked (control panel, Settings), or `POST /api/device {"enabled":false}` | the same, saved in `state.json`; closes the port if a buddy is connected, so `make monitor` or another program can have it |
 | `serialport` not installed | the bridge logs one line (`no serial port support …: running without the buddy hardware`) and carries on |
 
-Without a verified buddy the bridge does nothing for one: no heartbeats are built for the wire, no
-clock or usage lines, and the screen mirror's timers (a renewal a second, a nudge every 40 ms) only
-run while a buddy is connected *and* someone is watching its screen.
+Without a verified buddy nothing is written to a serial port. The bridge still tells the
+[virtual buddy](#the-virtual-buddy) what it would tell a buddy, which costs next to nothing: it
+runs only when it is written to. The screen mirror's timers (for a buddy, a renewal a second and a
+nudge every 40 ms; for the virtual buddy, a renewal a second and its 30 frames a second) run only
+while someone is watching the screen.
 
 ### What the app and the panel show
 
 One rule: **hardware controls exist only while there is hardware to control.** The state comes
-from `device` in `/api/state`.
+from `device` in `/api/state`. The buddy's screen is not one of them: without a buddy it comes from
+the virtual buddy (`screen` in `/api/state` says whose it is).
 
-![The popover without a buddy (working, needs you), with a buddy that is unplugged, and with one connected](img/standalone.png)
+![The popover without a buddy, with a buddy that is unplugged, and with one connected: the buddy's screen in all three](img/standalone.png)
 
-*Left to right: no buddy, Claude working; no buddy, Claude needs you; a buddy that is unplugged;
-a buddy connected. Made-up sessions and figures.*
+*Left to right: no buddy, Claude working; a buddy that is unplugged, Claude needs you; a buddy
+connected. Without a buddy the screen is the virtual buddy's. Made-up sessions and figures.*
 
 | State | When | Menu bar app | Control panel |
 |---|---|---|---|
-| **No buddy** | none has ever been verified on this machine (`seen` false) | The face in the menu bar and in the popover's head follow Claude. Session in focus, the session list (titled *Sessions*: a click keeps the details on one), plan usage, Try the faces, the gear menu. Nothing mentions a buddy; if the app was built with a project address, the right-click menu has one item, *Build a Claude Buddy…* | Sessions, Try the faces, Usage, Today, Settings. No screen preview, no modes, timer, message or brightness |
+| **No buddy** | none has ever been verified on this machine (`seen` false) | The face in the menu bar follows Claude; the popover's head shows the virtual buddy's screen. Session in focus, the session list (titled *Sessions*: a click keeps the details on one), plan usage, Try the faces, the gear menu. Nothing mentions a buddy; if the app was built with a project address, the right-click menu has one item, *Build a Claude Buddy…* | The screen (the virtual buddy's), Sessions, Try the faces, Usage, Today, Settings. No modes, timer, message or brightness |
 | **Buddy away** | one has been seen, but none is verified now (unplugged, or switched off) | The same, plus one dim line where its controls were: *Buddy unplugged* (or *Buddy switched off*). The tooltip adds "(buddy unplugged)". Its settings (mode, message, brightness, timer) are kept. The gear and right-click menus offer **Forget This Buddy**, which goes back to the first row; plugging it in brings it straight back | The same line, with **Forget this buddy** |
-| **Buddy connected** | verified | The head holds the buddy's live screen; the list is titled *On the Buddy*; the modes, timer, message and brightness appear | Everything |
+| **Buddy connected** | verified | The head mirrors the buddy itself; the list is titled *On the Buddy*; the modes, timer, message and brightness appear | Everything |
 
-Hardware-only: the live screen, what the buddy shows (the eight modes), Message, Timer, screen and
-LED brightness. Everything else works on its own, including the session pick: it decides which
-session the popover and the panel detail, and the buddy too when there is one.
+Hardware-only: what the buddy shows (the eight modes), Message, Timer, screen and LED brightness.
+Everything else works on its own, including the session pick: it decides which session the popover
+and the panel detail, and the buddy too when there is one. The virtual buddy shows whatever mode
+the buddy is set to: Auto, unless it was changed while a buddy was plugged in.
 
 **Try the faces** stays in all three states. Without a buddy it is how you find out what the menu
 bar face and the popover do when Claude needs you, without waiting for it to happen.
@@ -181,12 +189,39 @@ bar face and the popover do when Claude needs you, without waiting for it to hap
 Without a buddy the popover's status line (bottom left) reports the other connection that matters:
 *Listening to Claude Code* once a hook event has arrived, *Waiting for Claude Code* until then.
 
-The header face is cheap: its glow and antenna are Core Animation layers, and the face is redrawn
-only when its pose changes, a few times a second at most. Measured the same way as the mirror (the
-real views in an on-screen window, eleven 2 s samples per state), an open popover without a buddy
-uses 0.6–1.7% of a core whether Claude is asleep, working or waiting for you; with the live mirror
-it is 2.5–5.4%. An idle bridge used 20–30 ms of CPU in 90 s (0.03%), the same with the hardware
-switched off and with it on and nothing plugged in.
+Without a buddy, an open popover costs what the mirror costs (above), plus about 1% of a core in
+the bridge for the virtual buddy (measured over 10 s: 0.9% while Claude works, 0.4% for the idle
+face, nothing while the popover is closed). An idle bridge used 20–30 ms of CPU in 90 s (0.03%),
+the same with the hardware switched off and with it on and nothing plugged in.
+
+### The virtual buddy
+
+The buddy's firmware, `firmware/buddy/buddy.ino`, compiled to WebAssembly together with the real
+U8g2 and ArduinoJson, runs inside the bridge (`bridge/virtual.js`). The same code draws the same
+screens, so the popover and the control panel show the buddy's faces and animations without a
+buddy on the desk.
+
+- **The same conversation.** The bridge writes it the same JSON lines it writes the buddy, through a
+  pretend serial port, and it answers like the buddy: its hello, acks and the screen mirror's frames.
+  Its `millis()` is the time since the bridge started; the time of day comes from the `time` line,
+  as on the device.
+- **Always told, rarely run.** It is loaded when the bridge starts (about 10 ms, 2.6 MB of memory)
+  and told everything from then on, so it is up to date the moment it is needed. It runs only when
+  a line arrives, and at 30 frames a second only while someone watches `GET /api/screen` and no
+  buddy is plugged in.
+- **Taking over.** When the buddy is unplugged, the virtual buddy's first frame follows within one
+  frame (34 ms, measured with a stand-in buddy); when a buddy is verified, its own frames take over.
+  `screen` in `/api/state` says whose screen it is.
+- **If it can't run.** If `bridge/buddy.wasm` is missing or the firmware stops with an error, the
+  bridge logs one line and carries on without it, and the popover goes back to a drawn face
+  (`app/FaceHead.swift`).
+- **Keeping it in step.** `bridge/buddy.wasm` is built from the firmware by `make wasm`
+  (`firmware/sim/wasm.sh`, with the [WASI SDK](https://github.com/WebAssembly/wasi-sdk), which
+  `make wasm-sdk` fetches into `build/toolchain`) and committed, so installing Claude Buddy needs no
+  compiler. After changing the firmware, run `make wasm` and commit the new file with the change;
+  the build is reproducible. The bridge logs the version it runs: `virtual buddy running (firmware
+  0.4.1)`. What the file contains besides our code, and under which licenses, is in
+  [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
 ### Running the bridge as a service
 
@@ -512,7 +547,8 @@ and send one, since the previous `status`.
 contrast. It sends a frame only when the picture changes, plus one a second as a keepalive. `mirror`
 is a lease: the bridge renews it every second while someone watches `GET /api/screen` (the menu bar
 popover, or the control panel while its tab is visible). If nobody is watching, or the bridge goes
-away, the buddy stops sending by itself.
+away, the buddy stops sending by itself. The virtual buddy gets the same lease when there is no
+buddy, and sends the same frames.
 
 One oddity, measured on macOS 27 with Node 26 and serialport 13: the serial port only hands
 over what the buddy sent at the moment the bridge writes to it, so frames arrived in one lump a
@@ -524,9 +560,9 @@ The bridge's HTTP side, for anything else you want to build on it:
 
 | Endpoint | What |
 |---|---|
-| `GET /api/state` | settings, `device` (below), heartbeat, `focus` (`id`, `following`, `pinned`), `sessions` (in the order they were opened: `id`, `label`, `status`, `verb`, `obj`, `icon`, `prompt`, `since`, `tools`, `files`, `todos`, `result`, `lastDuration`, `focused`), `today` (`prompts`, `tools`, `workMs`, `hours`), `usage` (below), recent activity, `doneAt` (last celebration) |
+| `GET /api/state` | settings, `device` (below), `screen` (whose screen `/api/screen` streams: `"buddy"`, `"virtual"`, or `null`), heartbeat, `focus` (`id`, `following`, `pinned`), `sessions` (in the order they were opened: `id`, `label`, `status`, `verb`, `obj`, `icon`, `prompt`, `since`, `tools`, `files`, `todos`, `result`, `lastDuration`, `focused`), `today` (`prompts`, `tools`, `workMs`, `hours`), `usage` (below), recent activity, `doneAt` (last celebration) |
 | `GET /api/events` | the same, as server-sent events on every change |
-| `GET /api/screen` | screen frames as server-sent events: `{"fb":…,"c":…}`, or `{"fb":null}` when unplugged |
+| `GET /api/screen` | screen frames as server-sent events: `{"fb":…,"c":…}`, from the buddy or, without one, the virtual buddy; `{"fb":null}` when there is neither |
 | `GET /api/device` | `device` as below, plus the buddy's answer to `status` (firmware, frame timing; `null` without a buddy) |
 | `POST /api/device` | `{"enabled":false}` stops looking for the hardware and lets go of the port, `{"enabled":true}` looks again (409 under `BUDDY_DEVICE=off`); `{"forget":true}` forgets that there was a buddy (409 while one is connected); `{"retry":true}` gives ports that were turned down another chance |
 | `POST /api/mode` | `{"mode":"auto"}`: one of the modes above |

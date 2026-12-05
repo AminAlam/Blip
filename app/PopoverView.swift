@@ -1,11 +1,13 @@
 // The popover that opens from the menu bar icon: the buddy's head, the session in focus, a picker
 // for which session that is, plan usage, and quick controls.
 //
-// The hardware is optional (BuddyState.hardware):
-//   live   a buddy is plugged in: its real screen in the head, mirrored live, and the controls for
-//          it (what it shows, timer, message, brightness)
-//   away   there is a buddy but it is unplugged: the drawn face, and one dim line where the controls were
-//   none   no buddy has ever been connected: the drawn face, and nothing about hardware at all
+// The head always shows the buddy's screen, with the firmware's own faces and animations: mirrored
+// from the buddy when one is plugged in, otherwise from the virtual buddy, the same firmware running
+// in the bridge (BuddyState.screen). The controls depend on the hardware (BuddyState.hardware):
+//   live   a buddy is plugged in: the controls for it (what it shows, timer, message, brightness)
+//   away   there is a buddy but it is unplugged: one dim line where the controls were
+//   none   no buddy has ever been connected: nothing about hardware at all
+// FaceHead, a drawn face, stands in only when the bridge has no screen to show (an older bridge).
 
 import ServiceManagement
 import SwiftUI
@@ -98,7 +100,7 @@ struct PopoverView: View {
 
   var body: some View {
     VStack(spacing: 12) {
-      if model.state?.hardware == .live {
+      if model.state?.hasScreen ?? true {
         BuddyHead(model: model, feed: model.screenFeed)
           .padding(.top, 8)
       } else {
@@ -855,8 +857,7 @@ struct ScreenWindow: View {
     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.white.opacity(0.06)))
   }
 
-  /// Shown for the moment between the buddy connecting and its first frame (this view is only used
-  /// while a buddy is plugged in; without one the popover shows FaceHead instead).
+  /// Shown until the first frame arrives: while the bridge starts, and for a moment after the popover opens.
   @ViewBuilder private var placeholder: some View {
     let s = model.state
     VStack(spacing: 8) {

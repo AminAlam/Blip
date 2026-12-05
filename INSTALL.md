@@ -269,7 +269,7 @@ it:
 curl -s http://127.0.0.1:${BUDDY_PORT:-7337}/api/state | grep -o '"verified":[a-z]*'    # "verified":true
 ```
 
-On the Mac, the popover grows the buddy's live screen and its controls.
+On the Mac, the popover now mirrors the buddy itself, and shows its controls.
 
 ## Troubleshooting
 

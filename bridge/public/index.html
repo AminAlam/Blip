@@ -155,9 +155,11 @@
     </div>
   </header>
 
-  <!-- Sections marked data-hw only make sense with a buddy on the desk: they show while one is
-       plugged in and verified (body.hw-live). Without hardware the page is sessions, usage, today. -->
-  <section data-hw>
+  <!-- The buddy's screen shows whenever the bridge has one: the buddy's own, or the virtual buddy's
+       (its firmware running in the bridge) when none is plugged in.
+       Sections marked data-hw only make sense with a buddy on the desk: they show while one is
+       plugged in and verified (body.hw-live). Without hardware the page is the screen, sessions, usage, today. -->
+  <section id="screen-box" hidden>
     <div class="screen" id="pv-screen" aria-label="the buddy's screen">
       <div class="band" id="pv-band">…</div>
       <div class="body" id="pv-body">…</div>
@@ -354,7 +356,9 @@ function setLive(on) {
   live = on;
   $('#pv-screen').classList.toggle('live', on);
   $('#pv-canvas').hidden = !on;
-  if (on) $('#pv-caption').textContent = 'Live: exactly what the buddy shows right now';
+  if (on) $('#pv-caption').textContent = state?.screen === 'virtual'
+    ? 'Live: the buddy\'s own firmware, running in the bridge'
+    : 'Live: exactly what the buddy shows right now';
   else if (state) preview(state);
 }
 
@@ -377,9 +381,12 @@ function drawFrame({ fb, c }) {
   liveTimer = setTimeout(() => setLive(false), 3000);  // frames stopped (old firmware, unplugged)
 }
 
+// There is a screen to show: a buddy is plugged in, or the bridge runs the virtual one.
+const hasScreen = (s) => hardware(s) === 'live' || Boolean(s.screen);
+
 function watchScreen() {
-  // only while the page is visible, and only when there is a buddy to look at
-  if (document.hidden || !state || hardware(state) !== 'live') { screenES?.close(); screenES = null; if (live) setLive(false); return; }
+  // only while the page is visible, and only when there is a screen to look at
+  if (document.hidden || !state || !hasScreen(state)) { screenES?.close(); screenES = null; if (live) setLive(false); return; }
   if (screenES) return;
   screenES = new EventSource('/api/screen');
   screenES.onmessage = (e) => {
@@ -403,6 +410,7 @@ function render(s) {
     ? 'The bridge is not looking for it. Its settings are kept.'
     : 'Its screen and controls come back when you plug it in. Its settings are kept.';
   $('#away-on').hidden = d.off !== 'setting';
+  $('#screen-box').hidden = !hasScreen(s);
   watchScreen();
 
   $('#sessions-title').textContent = hw === 'live' ? 'Session on the buddy' : 'Sessions';

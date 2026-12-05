@@ -1,4 +1,4 @@
-# Phase 4 — The case ("peeker", draft 2)
+# The case: design notes ("peeker", draft 2)
 
 **Building one?** Printing, the fit test and assembly are in [hardware.md](hardware.md)
 ([step 3](hardware.md#step-3-print-the-case), [step 4](hardware.md#step-4-assemble)). This page is the

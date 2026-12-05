@@ -1,4 +1,4 @@
-# Phase 2 — The bridge, the menu bar app and the display firmware
+# The bridge, the menu bar app and the wire protocol
 
 A small **bridge** program collects what Claude Code is doing (through hooks) and hands it to
 whatever is there to show it: the **menu bar app**, the **control panel** in a browser, and the

@@ -1,4 +1,4 @@
-# Phase 1 — Wiring and the hardware test
+# The hardware test: check the wiring before anything else
 
 **Building one? Start with [hardware.md](hardware.md).** It has the parts list, the wiring, flashing,
 printing and assembly. This page covers the hardware test: a separate firmware that checks the

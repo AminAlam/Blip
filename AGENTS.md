@@ -15,7 +15,7 @@ guide (`hardware.md`) and the design notes, one file per piece.
 
 | Path | What | Language |
 |---|---|---|
-| `bridge/` | The bridge: `server.js` (hooks, sessions, HTTP API, serial link to the buddy), `usage.js` (plan usage and token counts, read-only), `plan-refresh.js` (asks Claude Code for fresh plan figures: `claude -p` with one `get_usage` request), `virtual.js` + `buddy.wasm` (the virtual buddy: the firmware, compiled to WebAssembly, whose screen shows when no buddy is plugged in), `public/index.html` (control panel), `install-hooks.js` (the only code that edits `~/.claude/settings.json`), `remote.js` (phone access: the relay link, pairing, held permission requests, the session inboxes), `e2e.js` (its crypto, matched by the app's `E2E.swift`) | Node 20+ (phone access needs 22+, for the built-in WebSocket), ES modules, one optional dependency (`serialport`) |
+| `bridge/` | The bridge: `server.js` (hooks, sessions, HTTP API, serial link to the buddy), `usage.js` (plan usage and token counts, read-only), `plan-refresh.js` (asks Claude Code for fresh plan figures: `claude -p` with one `get_usage` request), `virtual.js` + `buddy.wasm` (the virtual buddy: the firmware, compiled to WebAssembly, whose screen shows when no buddy is plugged in), `public/index.html` (control panel), `install-hooks.js` (the only code that edits `~/.claude/settings.json`), `claude-sessions.js` (Claude Code's own list of open sessions, read-only), `remote.js` (phone access: the relay link, pairing, held permission requests, the session inboxes), `e2e.js` (its crypto, matched by the app's `E2E.swift`) | Node 20+ (phone access needs 22+, for the built-in WebSocket), ES modules, one optional dependency (`serialport`) |
 | `app/` | The menu bar app: `ClaudeBuddy.swift` (app, menu, runs the bridge), `NodeFinder.swift` (which node runs the bridge), `BuddyModel.swift` (state from the bridge), `MenuBarFace.swift`, `FaceHead.swift`, `PopoverView.swift`, `LoginItem.swift`, `PhoneAccess.swift` (the Phone Access menu and the pairing window), `Notifier.swift` (notifications when a session needs you); `build.sh` | Swift, built with `swiftc` alone (no Xcode project) |
 | `relay/` | The relay: `src/index.js` (a Worker, one Durable Object per Mac, push notifications), `wrangler.toml`; `test/e2e.test.mjs` (bridge, relay and a scripted phone, end to end) | JavaScript (Cloudflare Workers), wrangler |
 | `ios/` | Agent Buddy: `AgentBuddy/Core` (crypto, pairing, the link to each Mac), `AgentBuddy/UI` (SwiftUI), `AgentBuddy/App` (iOS only), `NotificationService/`, `Config/`; `Tools/check.sh` (compiles Core and UI for macOS, renders the screens, builds the interop test) | Swift, SwiftUI, iOS 17; Xcode 16 for the app itself |
@@ -164,8 +164,9 @@ HOME=$H BUDDY_PORT=7338 ./uninstall.sh --purge
   - Don't add plaintext fields to relay frames. Don't add a default relay that someone else runs.
   - The bridge reads one value out of `~/.claude.json`, and token counts and session names
     (`ai-title`, `custom-title` records) from the transcripts: never message content, never
-    credentials, never written. For phone access it also reads `~/.claude/sessions/*.json` (never
-    the `.key` files), to find each session's inbox. See [Security](docs/02-bridge.md#security).
+    credentials, never written. It also reads `~/.claude/sessions/*.json` (never the `.key` files),
+    Claude Code's list of open sessions, to show the quiet ones and, for phone access, to find each
+    session's inbox. See [Security](docs/02-bridge.md#security).
 - **Serial ports**: nothing is written to a port that hasn't answered the hello, apart from the
   hello itself. One port, one owner: don't open the buddy's port while a bridge has it.
 - **The user's running setup**: their app and bridge on 7337 and their buddy are in use. Don't stop,

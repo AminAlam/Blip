@@ -365,7 +365,7 @@ The buddy details one session at a time. The bridge decides which:
 
 Pick in the popover, the right-click menu or the control panel, or `POST /api/focus`. The choice is
 saved in `state.json`. When the pinned session ends the buddy follows again. After a bridge restart a
-pin waits up to three hours for its session to report again.
+pin waits up to three hours for its session to come back (at once if Claude Code lists it as open).
 
 ### Session names
 
@@ -373,8 +373,9 @@ A session is called what Claude Code calls it. Claude Code names each session so
 prompt, and may rename it later; a name you give it (`/rename`, or the desktop app) comes first, as
 it does in Claude Code. The names are kept in the session's transcript, as `ai-title` and
 `custom-title` records. The bridge reads those two kinds of record, and nothing else, from the
-transcript the hooks name (only one under `~/.claude/projects`): the part written since it last
-looked, at most the last MiB, whenever the session reports and every 5 s while it has reported in
+session's transcript (the one the hooks name or, for a session found on Claude Code's list,
+`~/.claude/projects/<folder>/<session id>.jsonl`; only one under `~/.claude/projects`): the part
+written since it last looked, at most the last MiB, whenever the session reports and every 5 s while it has reported in
 the last 10 minutes (a `stat` when nothing changed). Claude Code repeats the latest name every few
 turns, so a bridge started in the middle of a session finds it at the end of the file. Until a
 session has a name, it goes by its project folder, and a second session there by `project #2`.
@@ -572,7 +573,32 @@ Everything above comes from these 10 events, which carry `tool_name`, `tool_inpu
 
 `Stop` does **not** fire when you interrupt Claude with Esc. The `idle_prompt` notification (about 60 s
 later) or your next prompt clears the "working" face. As a last resort the bridge gives up on a silent
-"working" session after 10 minutes.
+"working" session after 10 minutes, unless Claude Code's list (below) says it is still busy: a long
+command, say.
+
+### Sessions that are open but quiet
+
+Hooks only say what a session does. A session that sits waiting for your next prompt sends nothing,
+so after the bridge restarts (`make app`, an update, a login) it would be missing until you typed in
+it. Claude Code keeps its own list of open sessions, one file per running Claude Code in
+`~/.claude/sessions/<pid>.json`, removed when it exits. Every 15 s the bridge reads it
+(`claude-sessions.js`):
+
+- **A session on the list that the bridge doesn't know** shows up at once: idle, or working if the
+  list says it is busy. Its name comes from its transcript, as above, and until the transcript has
+  one, from the list if you named the session yourself.
+- **A session stays for as long as it is on the list**, however long it is quiet. Sessions that
+  aren't on it (an older Claude Code) are forgotten after 3 hours without an event, as before.
+- **A session that leaves the list** without a `SessionEnd` (a window closed, Claude Code killed) goes
+  away after two looks in a row, about 30 s.
+- **Programs that drive Claude Code** (the SDK, `claude -p`, the bridge's own usage refresh) are on the
+  list too, as `sdk-…`. They are left out: they come and go, and show up through their hooks if they
+  have any.
+
+From each file the bridge takes the session id, folder, process id, status (`busy`, `idle`), when it
+started and last changed, its name and where the name came from, the kind of program, and, for
+phone access, the inbox socket. It checks that the process is alive and never opens the `.key` files
+next to them.
 
 ## Wire protocol (bridge → buddy)
 
@@ -727,9 +753,11 @@ The bridge opens a serial port only if it has the Nano ESP32's USB ID (or is nam
 `BUDDY_SERIAL`), writes one question to it, and streams to it only after the firmware's answer; see
 [With or without the buddy](#with-or-without-the-buddy). `BUDDY_DEVICE=off` rules out even that.
 
-The bridge reads three things of Claude Code's, read-only: one value out of `~/.claude.json` and
-the token counts in the transcripts under `~/.claude/projects`, for the Usage page, and each
-session's name from its transcript ([Session names](#session-names)). It does not read credentials,
+The bridge reads four things of Claude Code's, read-only: one value out of `~/.claude.json` and
+the token counts in the transcripts under `~/.claude/projects`, for the Usage page, each
+session's name from its transcript ([Session names](#session-names)), and Claude Code's list of open
+sessions, `~/.claude/sessions/*.json`, never the `.key` files there
+([Sessions that are open but quiet](#sessions-that-are-open-but-quiet)). It does not read credentials,
 does not call Anthropic itself, and keeps no account details and no message content. To keep the
 plan figures fresh it runs `claude` in the background, which fetches them with its own login as
 `/usage` does; see [How fresh the figures are](#how-fresh-the-figures-are).
@@ -739,8 +767,7 @@ off until you turn it on.
 
 - With it on, the bridge connects to the relay you deployed and gave it.
 - Everything it sends there is end-to-end encrypted to phones you paired with a QR code.
-- To find each session's inbox, it also reads Claude Code's session list, `~/.claude/sessions/*.json`.
-  It never reads the `.key` files there.
+- To find each session's inbox, it uses Claude Code's list of open sessions, above.
 - Its keys and paired phones are in `remote.json`, next to `state.json`, mode 0600.
 - Everything a phone did is recorded in `remote-log.jsonl`.
 

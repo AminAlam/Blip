@@ -17,8 +17,9 @@ import crypto from 'node:crypto';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { readFile, writeFile, appendFile, readdir, stat, chmod, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, appendFile, stat, chmod, mkdir } from 'node:fs/promises';
 import * as e2e from './e2e.js';
+import { claudeSessions } from './claude-sessions.js';
 
 const PAIRING_MS = 10 * 60_000;     // a QR code works this long, once
 const HOLD_MS = 590_000;            // the hook's own timeout is 600 s: answer "no decision" before that
@@ -26,8 +27,6 @@ const STATE_EVERY_MS = 250;         // state updates to phones, at most this oft
 const PING_MS = 25_000;             // the relay answers "ping" without waking up (auto-response)
 const PROMPTS_PER_10MIN = 20;
 const MAX_PROMPT = 8000;
-const CLAUDE_DIR = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
-const SESSIONS_DIR = path.join(CLAUDE_DIR, 'sessions');
 
 const clip = (s, n) => {
   const t = String(s ?? '');
@@ -185,28 +184,9 @@ function describeSuggestion(s) {
   return shown(r, text.trim(), 500);
 }
 
-// Claude Code's own list of running sessions: which ones have an inbox, and where they run.
-// Only these fields are read; the .key files next to them are never opened.
-let registryCache = { at: 0, map: new Map() };
+// Which sessions have an inbox, and where they run: Claude Code's own list (claude-sessions.js).
 async function registry() {
-  if (Date.now() - registryCache.at < 3000) return registryCache.map;
-  const map = new Map();
-  let names = [];
-  try { names = await readdir(SESSIONS_DIR); } catch { /* no Claude Code here */ }
-  await Promise.all(names.filter((n) => /^\d+\.json$/.test(n)).map(async (n) => {
-    try {
-      const j = JSON.parse(await readFile(path.join(SESSIONS_DIR, n), 'utf8'));
-      if (!j.sessionId) return;
-      try { process.kill(Number(j.pid), 0); } catch (e) { if (e.code === 'ESRCH') return; }
-      map.set(String(j.sessionId), {
-        socket: typeof j.messagingSocketPath === 'string' ? j.messagingSocketPath : null,
-        entrypoint: String(j.entrypoint || ''),
-        kind: String(j.kind || ''),
-      });
-    } catch { /* being written: next time */ }
-  }));
-  registryCache = { at: Date.now(), map };
-  return map;
+  return (await claudeSessions()).sessions;
 }
 
 const surfaceOf = (entrypoint) => (/vscode/.test(entrypoint) ? 'vscode' : /desktop/.test(entrypoint) ? 'desktop'

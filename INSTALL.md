@@ -231,7 +231,7 @@ called install-check.)
 ## 7. Tell the user what to expect
 
 - **Start a new Claude Code session.** Hooks load when a session starts, so sessions that are
-  already open, this one included if you are Claude Code, won't report.
+  already open, this one included if you are Claude Code, show up but won't report what they do.
 - **Menu bar**: a tiny head with an antenna near the right end of the menu bar: the buddy's head.
   With no Claude Code session open its eyes are shut, with a "z". In a new session it wakes up:
   scanning eyes and typing dots while Claude works, orange and wide-eyed when Claude needs them,

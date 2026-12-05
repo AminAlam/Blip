@@ -17,7 +17,7 @@
 
 import http from 'node:http';
 import { existsSync } from 'node:fs';
-import { readFile, writeFile, mkdir, open as openFile, stat } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, open as openFile, stat, readdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,6 +25,7 @@ import { createUsage, pace } from './usage.js';
 import { createPlanRefresh } from './plan-refresh.js';
 import { createVirtualBuddy } from './virtual.js';
 import { createRemote } from './remote.js';
+import { claudeSessions, isOpenSession } from './claude-sessions.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const HTTP_PORT = Number(process.env.BUDDY_PORT || 7337);
@@ -210,6 +211,76 @@ function newSession(map, id, project) {
     titleAt: 0,              // how far into the transcript readTitle has looked, bytes
     titleBusy: false,
   };
+}
+
+// ------------------------------------------------------------------ sessions Claude Code says are open
+// Hooks say what a session does, but a session only appears with its first hook: after the bridge
+// restarts, one that sits quietly (waiting for your next prompt) would stay missing. Claude Code's
+// own list of open sessions (claude-sessions.js) fills that in, keeps a quiet session for as long as
+// it is open, and says when one has gone without a SessionEnd (a window closed, a crash).
+const OPEN_SYNC_MS = 15_000;
+let openIds = null;              // ids on Claude Code's list at the last look (null: there is no list)
+let openList = new Map();        // ... and what it said about them
+const missing = new Map();       // id -> looks in a row it was missing from the list
+const openStatus = (id) => openList.get(id)?.status;
+
+async function syncOpenSessions() {
+  const { ok, sessions: open } = await claudeSessions();
+  if (!ok) { openIds = null; openList = new Map(); return; }
+  openList = open;
+  let changed = false;
+  const now = Date.now();
+  for (const [id, r] of open) {
+    missing.delete(id);
+    if (!isOpenSession(r) || sessions.has(id)) continue;
+    const s = newSession(sessions, id, path.basename(r.cwd) || 'claude');
+    s.startedAt = r.startedAt || now;
+    s.since = r.since || now;
+    if (r.status === 'busy') {
+      s.status = 'busy'; s.turnStart = s.since; s.detail = 'thinking...'; setAction(s, THINKING);
+    } else if (r.status === 'waiting') {
+      s.status = 'waiting'; s.detail = 'waiting for you';
+    } else {
+      s.detail = 'idle';
+    }
+    s.transcript = await findTranscript(id, r.cwd);
+    if (!s.transcript && r.nameSource === 'user') s.title = cleanTitle(r.name);
+    if (sessions.has(id)) continue;            // a hook got there while we looked
+    sessions.set(id, s);
+    readTitle(s);
+    changed = true;
+  }
+  // gone from the list twice in a row (once could be a file being rewritten): Claude Code has exited
+  if (openIds) {
+    for (const id of openIds) {
+      if (open.has(id)) continue;
+      if (!sessions.has(id)) { missing.delete(id); continue; }   // it ended the usual way
+      const n = (missing.get(id) || 0) + 1;
+      missing.set(id, n);
+      if (n < 2) continue;
+      missing.delete(id);
+      sessions.delete(id);
+      if (settings.focus?.id === id) { settings.focus = null; saveSettings(); }
+      changed = true;
+    }
+  }
+  openIds = new Set([...open.keys(), ...missing.keys()]);
+  if (changed) push();
+}
+
+// A session's transcript: ~/.claude/projects/<its folder, with every other character a dash>/<id>.jsonl,
+// or wherever that id turns up under ~/.claude/projects.
+async function findTranscript(id, cwd) {
+  const name = `${id}.jsonl`;
+  const exists = async (p) => { try { return (await stat(p)).isFile(); } catch { return false; } };
+  if (cwd) {
+    const guess = path.join(PROJECTS_DIR, cwd.replace(/[^A-Za-z0-9]/g, '-'), name);
+    if (await exists(guess)) return guess;
+  }
+  let dirs = [];
+  try { dirs = await readdir(PROJECTS_DIR); } catch { return null; }
+  for (const d of dirs) if (await exists(path.join(PROJECTS_DIR, d, name))) return path.join(PROJECTS_DIR, d, name);
+  return null;
 }
 
 // What a session is called: Claude Code's name for it, as soon as it has one; until then its
@@ -1303,6 +1374,8 @@ server.listen(HTTP_PORT, HOST, () => {
   scan();
   usage.start();
   planRefresh.start();
+  syncOpenSessions().catch(() => {});
+  setInterval(() => syncOpenSessions().catch(() => {}), OPEN_SYNC_MS);
   if (REFRESH_OFF) log('BUDDY_USAGE_REFRESH=off: the plan figures come only from Claude Code\'s own fetches');
 });
 
@@ -1328,10 +1401,13 @@ setInterval(() => {
   const now = Date.now();
   let changed = false;
   for (const s of sessions.values()) {
-    if (s.status !== 'idle' && now - s.updatedAt > STALE_BUSY_MS) {
+    // Claude Code's list says when a quiet session is still working (a long command), and that an
+    // open session is still open, however long it has been quiet
+    const stillOpen = openIds?.has(s.id);
+    if (s.status !== 'idle' && now - s.updatedAt > STALE_BUSY_MS && !(stillOpen && openStatus(s.id) === 'busy')) {
       endTurn(s, null, s.updatedAt); s.since = now; s.detail = 'idle'; changed = true;
     }
-    if (now - s.updatedAt > FORGET_SESSION_MS) { sessions.delete(s.id); changed = true; }
+    if (now - s.updatedAt > FORGET_SESSION_MS && !stillOpen) { sessions.delete(s.id); changed = true; }
   }
   // a session you picked that never came back after a restart
   const pin = settings.focus;

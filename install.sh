@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs Claude Buddy for your user, on macOS or Linux. Run it again at any time: it updates
+# Installs Blip for your user, on macOS or Linux. Run it again at any time: it updates
 # what is there and keeps your settings. It never uses sudo. Options: ./install.sh --help.
 # The walk-through (also for coding agents) is INSTALL.md.
 [ -n "${BASH_VERSION:-}" ] || exec bash "$0" "$@"   # also when started as `sh install.sh`
@@ -10,7 +10,7 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 usage() {
   cat <<'EOF'
-Installs Claude Buddy, which shows what your Claude Code sessions are doing.
+Installs Blip, which shows what your Claude Code sessions are doing.
 
 Usage: ./install.sh [setup] [options]
 
@@ -57,7 +57,7 @@ for arg in "$@"; do
   esac
 done
 
-[ "$(id -u)" != 0 ] || die "Run this as yourself, not as root or with sudo: Claude Buddy installs into your home folder."
+[ "$(id -u)" != 0 ] || die "Run this as yourself, not as root or with sudo: Blip installs into your home folder."
 case "$OS" in
   Darwin) MODE=${MODE:-menubar} ;;
   Linux)
@@ -78,7 +78,7 @@ if [ "$MODE" = menubar ]; then what="the menu bar app (with the bridge inside)"
 elif [ "$OS" = Darwin ]; then what="the bridge, as a launchd agent"
 else what="the bridge, as a systemd user service"
 fi
-echo "Claude Buddy: installing $what on port $PORT."
+echo "Blip: installing $what on port $PORT."
 [ "$DRY" = 0 ] || echo "Dry run: nothing will be changed."
 
 # ------------------------------------------------------------------ what's needed
@@ -131,13 +131,17 @@ export PATH="$(dirname "$NODE"):$PATH"
 # ------------------------------------------------------------------ what is there already
 
 say "Looking for an earlier install"
-if [ "$OS" = Darwin ] && [ "$MODE" = bridge ] && [ -d "$APP" ]; then
-  die "The menu bar app is installed ($(tilde "$APP")) and runs its own bridge; a second one would fight it for the port.
+installed_app=""   # the menu bar app, under its name or the one before the rename
+if [ -n "$APP" ]; then
+  if [ -d "$APP" ]; then installed_app=$APP; elif [ -d "$OLD_APP" ]; then installed_app=$OLD_APP; fi
+fi
+if [ "$OS" = Darwin ] && [ "$MODE" = bridge ] && [ -n "$installed_app" ]; then
+  die "The menu bar app is installed ($(tilde "$installed_app")) and runs its own bridge; a second one would fight it for the port.
   Keep the app:          ./install.sh --menubar
   Or remove it first:    ./uninstall.sh --keep-hooks   and then ./install.sh --bridge-only"
 fi
 if [ "$OS" = Darwin ] && [ "$MODE" = bridge ] && launchd_loaded && [ "$(launchd_path)" != "$PLIST" ]; then
-  die "A Claude Buddy bridge service ($LABEL) is already loaded, but from $(launchd_path), not $(tilde "$PLIST"):
+  die "A Blip bridge service ($LABEL) is already loaded, but from $(launchd_path), not $(tilde "$PLIST"):
   another home folder's install. Remove that one with its own ./uninstall.sh first."
 fi
 service=""   # an installed bridge service, which this run updates
@@ -165,13 +169,14 @@ if [ "$MODE" = menubar ] && [ -n "$service" ]; then switching=1; fi
 case "$(probe_port)" in
   free) ok "nothing is running on 127.0.0.1:$PORT yet" ;;
   ours)
-    if [ "$MODE" = menubar ] && [ -d "$APP" ]; then ok "the menu bar app is installed: updating it"
+    if [ "$MODE" = menubar ] && [ "$installed_app" = "$APP" ] && [ -n "$APP" ]; then ok "the menu bar app is installed: updating it"
+    elif [ "$MODE" = menubar ] && [ -n "$installed_app" ]; then ok "the menu bar app is installed as $(tilde "$OLD_APP"): replacing it with $(tilde "$APP")"
     elif [ -n "$service" ]; then ok "the bridge is running ($service): updating it"
     elif [ "$MODE" = menubar ]; then
-      warn "a Claude Buddy bridge that this installer didn't set up answers on port $PORT"
+      warn "a Blip bridge that this installer didn't set up answers on port $PORT"
       note "(started by hand with make bridge or npm start?). The app will use it until it stops; then it starts its own."
     else
-      die "A Claude Buddy bridge that this installer didn't set up answers on port $PORT.$(listener)
+      die "A Blip bridge that this installer didn't set up answers on port $PORT.$(listener)
   If you started it by hand (make bridge, npm start), stop it there and run this again.
   If it belongs to someone or something else, or you're not sure, leave it alone and use another port,
   with the hardware off (that bridge has the buddy, if one is plugged in):
@@ -179,7 +184,7 @@ case "$(probe_port)" in
     fi
     ;;
   other)
-    die "Something other than Claude Buddy is using 127.0.0.1:$PORT.$(listener)
+    die "Something other than Blip is using 127.0.0.1:$PORT.$(listener)
   Stop it, or give the bridge another port:
   $(on_another_port "$([ "$NO_HARDWARE" = 0 ] || echo --no-hardware)")"
     ;;
@@ -252,6 +257,7 @@ if [ "$MODE" = menubar ]; then
   if [ "$DRY" = 1 ]; then
     would "compile the app, install it as $(tilde "$APP"), copy the bridge to $(tilde "$DATA/bridge"),"
     note "record the node it runs in $(tilde "$DATA/node-path"), turn on Start at Login and open the app"
+    [ ! -d "$OLD_APP" ] || note "and delete $(tilde "$OLD_APP"), the same app under its old name, with its login item"
     [ "$NO_HARDWARE" = 0 ] || note "and save \"hardware\": false in $(tilde "$STATE") before the app starts the bridge"
   else
     hardware=on; [ "$NO_HARDWARE" = 0 ] || hardware=off
@@ -266,7 +272,7 @@ elif [ "$OS" = Darwin ]; then
   write_file "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Claude Buddy bridge, written by install.sh; ./uninstall.sh removes it. -->
+<!-- Blip bridge, written by install.sh; ./uninstall.sh removes it. -->
 <plist version="1.0">
 <dict>
   <key>Label</key>             <string>$LABEL</string>
@@ -306,9 +312,9 @@ else
     save_hardware_off
     unit() { printf '%s' "$1" | sed -e 's/%/%%/g'; }   # systemd expands % specifiers
     write_file "$UNIT" <<EOF
-# Claude Buddy bridge, written by install.sh; ./uninstall.sh removes it.
+# Blip bridge, written by install.sh; ./uninstall.sh removes it.
 [Unit]
-Description=Claude Buddy bridge (http://127.0.0.1:$PORT)
+Description=Blip bridge (http://127.0.0.1:$PORT)
 
 [Service]
 ExecStart="$(unit "$NODE")" "$(unit "$DATA/bridge/server.js")"
@@ -494,7 +500,7 @@ fi
 
 cat <<EOF
 
-Claude Buddy is installed.
+Blip is installed.
 
   Running:        $running
   Control panel:  http://127.0.0.1:$PORT

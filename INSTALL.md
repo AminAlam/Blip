@@ -1,16 +1,16 @@
-# Installing Claude Buddy
+# Installing Blip
 
 Paste this into Claude Code, or any coding agent that can run commands on your machine:
 
 ```text
-Install Claude Buddy for me: git clone https://github.com/AminAlam/claude-buddy and follow its INSTALL.md step by step, asking me where it says to.
+Install Blip for me: git clone https://github.com/AminAlam/Blip and follow its INSTALL.md step by step, asking me where it says to.
 ```
 
 To do it yourself instead:
 
 ```bash
-git clone https://github.com/AminAlam/claude-buddy ~/claude-buddy
-cd ~/claude-buddy
+git clone https://github.com/AminAlam/Blip ~/blip
+cd ~/blip
 ./install.sh                  # macOS: the menu bar app. Linux: the bridge as a service.
 ```
 
@@ -72,7 +72,7 @@ Two optional settings:
   The control panel (Settings) can switch the hardware back on.
 - Another port (bridge only; the menu bar app always uses 7337). Only when 7337 is taken: the dry
   run in step 3 stops with an error that says what is listening there and prints the command to
-  use instead (port 7338, and `--no-hardware` when it is another Claude Buddy bridge, which then
+  use instead (port 7338, and `--no-hardware` when it is another Blip bridge, which then
   has any buddy that is plugged in). Tell the user. From then on, start every command on this page
   with `export BUDDY_PORT=7338;` (once is enough if your shell keeps variables between commands):
   the installer, the checks below, the hooks and `uninstall.sh` all follow it.
@@ -83,8 +83,8 @@ If the current directory is already a clone (it has `install.sh` and `INSTALL.md
 Otherwise:
 
 ```bash
-git clone https://github.com/AminAlam/claude-buddy ~/claude-buddy
-cd ~/claude-buddy
+git clone https://github.com/AminAlam/Blip ~/blip
+cd ~/blip
 ```
 
 Any folder will do: the installer copies what runs out of the clone. Keep the clone, because
@@ -178,7 +178,7 @@ The command from the dry run's last line, with the user's answer from step 4 (`-
 ```
 
 The menu bar app is compiled on the spot: about a minute. The bridge alone takes seconds. The
-output is a series of `==> …` steps, then `Claude Buddy is installed.`, a summary (what runs, the
+output is a series of `==> …` steps, then `Blip is installed.`, a summary (what runs, the
 control panel's address, the hardware, the hooks, where the log is, how to uninstall) and a line
 about starting a new Claude Code session. Exit code 0. Anything else: stop, show the user, see
 [Troubleshooting](#troubleshooting).
@@ -201,9 +201,9 @@ Expected: JSON that starts with `{"settings":{"mode":`.
 ```
 
 Expected, if the hooks were added:
-`Claude Buddy hooks: installed for all 10 events, reporting to http://127.0.0.1:7337/hook` (exit 0;
+`Blip hooks: installed for all 10 events, reporting to http://127.0.0.1:7337/hook` (exit 0;
 with another port, that port).
-Without them: `Claude Buddy hooks: not installed in …` (exit 1). If it says
+Without them: `Blip hooks: not installed in …` (exit 1). If it says
 `installed, reporting to port 7338, not 7337`, `BUDDY_PORT` isn't set in this shell.
 
 Then, for the setup:
@@ -271,7 +271,7 @@ make upload        # compiles firmware/buddy and flashes it
 - If the upload fails or no port shows up: double-tap the Nano's RESET button (the LED pulses
   green), then `make upload` again.
 
-After flashing, the buddy shows "Claude Buddy 0.4.1", then "waiting for bridge...". The bridge can
+After flashing, the buddy shows "Blip 0.4.2", then "waiting for bridge...". The bridge can
 keep running while you flash; within a few seconds it asks the buddy who it is and starts driving
 it:
 
@@ -288,13 +288,13 @@ On the Mac, the popover now mirrors the buddy itself, and shows its controls.
 | `NO   Node.js 20 or newer` | No node, or only an old one, or one the installer can't see | Follow the lines printed under it, open a new shell, run again. Installed but not found: `BUDDY_NODE=/path/to/node ./install.sh …` |
 | `NO   swiftc, from Apple's Command Line Tools` | The Command Line Tools aren't installed | `xcode-select --install`; the user clicks Install; run again when it has finished |
 | `The menu bar app is installed … runs its own bridge` | `--bridge-only` on a Mac that has the app | Keep the app (`./install.sh --menubar`), or remove it first: `./uninstall.sh --keep-hooks`, then `./install.sh --bridge-only` |
-| `A Claude Buddy bridge that this installer didn't set up answers on port 7337` | A bridge run by hand (`make bridge`, `npm start`), or someone else's: another account, another home folder's install | `Listening there:` under it shows the program (also `lsof -nP -iTCP:7337 -sTCP:LISTEN`). Only if the user says they started it: they stop it (Ctrl-C in its terminal), then run again. Otherwise leave it alone and use the command the error prints (another port, `--no-hardware`) |
-| `A Claude Buddy bridge service (local.claude-buddy.bridge) is already loaded, but from …` | Another home folder on this account has a bridge-only install | Uninstall that one with its own `uninstall.sh`, or keep using it |
-| `Something other than Claude Buddy is using 127.0.0.1:7337` | Another program has the port | `Listening there:` under it shows which (also `lsof -nP -iTCP:7337 -sTCP:LISTEN`). The user stops it, or use the bridge alone on another port: the command the error prints (the hooks follow the port) |
+| `A Blip bridge that this installer didn't set up answers on port 7337` | A bridge run by hand (`make bridge`, `npm start`), or someone else's: another account, another home folder's install | `Listening there:` under it shows the program (also `lsof -nP -iTCP:7337 -sTCP:LISTEN`). Only if the user says they started it: they stop it (Ctrl-C in its terminal), then run again. Otherwise leave it alone and use the command the error prints (another port, `--no-hardware`) |
+| `A Blip bridge service (local.claude-buddy.bridge) is already loaded, but from …` | Another home folder on this account has a bridge-only install | Uninstall that one with its own `uninstall.sh`, or keep using it |
+| `Something other than Blip is using 127.0.0.1:7337` | Another program has the port | `Listening there:` under it shows which (also `lsof -nP -iTCP:7337 -sTCP:LISTEN`). The user stops it, or use the bridge alone on another port: the command the error prints (the hooks follow the port) |
 | `The bridge isn't answering` | It failed to start | Its log: macOS `tail -n 50 ~/Library/Logs/Claude\ Buddy.log`; Linux `journalctl --user -u claude-buddy-bridge -n 50` (without systemd: `tail -n 50 ~/.local/share/claude-buddy/bridge.log`). Then run `./install.sh` again |
 | `npm ci failed` | No network, or the registry refused | Not fatal: the bridge runs without hardware support (`serialport` is optional). Run `./install.sh` again when online |
 | No face in the menu bar | The app isn't running, or the menu bar is full | `pgrep -x ClaudeBuddy`; start it with `open ~/Applications/Claude\ Buddy.app`. On a notched Mac, quit some menu bar apps |
-| Start at Login "needs approval" | macOS asks the user about login items | System Settings > General > Login Items: allow Claude Buddy |
+| Start at Login "needs approval" | macOS asks the user about login items | System Settings > General > Login Items: allow Blip |
 | The face sleeps while Claude works | The session started before the hooks, or there are no hooks | Start a new session. Check the hooks ([step 6](#6-verify)) |
 | The bridge stopped starting after a Node upgrade | The node it was set up with is gone (for example `nvm uninstall`) | Run `./install.sh` again. The menu bar app also looks for another node by itself |
 | `no systemd user session` (Linux, WSL) | WSL without systemd, or a minimal system | The bridge then runs until logout. To keep it running: enable systemd (WSL: `[boot]` `systemd=true` in `/etc/wsl.conf`, then `wsl --shutdown` in Windows), run `./install.sh` again |
@@ -310,17 +310,17 @@ everything the plain one does, and more.
 ```bash
 ./uninstall.sh --dry-run    # what it would remove
 ./uninstall.sh              # removes the app and its login item, the service, the bridge's copy and our hooks
-./uninstall.sh --purge      # the same, and deletes Claude Buddy's own settings (state.json), usage history and log
+./uninstall.sh --purge      # the same, and deletes Blip's own settings (state.json), usage history and log
 ```
 
 Expected: a section per part, each `ok`, then `ok   nothing answers on 127.0.0.1:7337 any more`
-(or the port from step 1) and `Claude Buddy is uninstalled.`, exit 0. To check:
+(or the port from step 1) and `Blip is uninstalled.`, exit 0. To check:
 `curl -s -m 2 http://127.0.0.1:${BUDDY_PORT:-7337}/ >/dev/null; echo $?` prints `7` (nothing
 listens). It finds the port of an installed service by itself. It removes only our hooks (after a backup)
 and leaves the rest of `~/.claude/settings.json` alone; if the installer created that file, an
 empty `{}` stays, which Claude Code reads as no settings. The backups
 (`~/.claude/settings.json.claude-buddy-backup-<time>`) are kept: delete them when you no longer
-need them. Without `--purge` Claude Buddy's settings and usage history stay, so a reinstall picks
+need them. Without `--purge` Blip's settings and usage history stay, so a reinstall picks
 up where it left off. The clone itself (with `bridge/node_modules`) is yours to delete. To switch setups: `./uninstall.sh --keep-hooks`, then `./install.sh` with the other one.
 (From the bridge alone to the menu bar app, `./install.sh --menubar` switches by itself.)
 
@@ -340,10 +340,14 @@ Hooks that are in place stay as they are. With a buddy, flash it again too (`mak
 |---|---|---|
 | The bridge (a copy of `bridge/`), its settings (`state.json`) and usage history (`usage.json`) | `~/Library/Application Support/Claude Buddy/` | `~/.local/share/claude-buddy/` |
 | Which node runs it | `node-path` in the folder above (menu bar app), or the service file (bridge only) | in the service file |
-| The menu bar app | `~/Applications/Claude Buddy.app`, and a login item | |
+| The menu bar app | `~/Applications/Blip.app`, and a login item | |
 | The bridge as a service | `~/Library/LaunchAgents/local.claude-buddy.bridge.plist` | `~/.config/systemd/user/claude-buddy-bridge.service` |
 | Log | `~/Library/Logs/Claude Buddy.log` | `journalctl --user -u claude-buddy-bridge`; without systemd, `~/.local/share/claude-buddy/bridge.log` |
 | Hooks | `~/.claude/settings.json`, backed up first to `settings.json.claude-buddy-backup-<time>` | the same |
 | The bridge's npm package | `bridge/node_modules` in the clone (and npm's own cache, `~/.npm`) | the same |
 
 Nothing outside your home folder, and nothing that needs `sudo`.
+
+Blip used to be called Claude Buddy. The folders, the log and the services above keep that name,
+so an earlier install carries on where it is. The app itself is now `Blip.app`: installing it
+removes `~/Applications/Claude Buddy.app` and its login item.

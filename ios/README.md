@@ -1,6 +1,6 @@
 # Agent Buddy for iPhone
 
-The phone app for Claude Buddy. With it you can:
+The phone app for Blip. With it you can:
 
 - see every Claude Code session on your paired Macs;
 - answer permission prompts, Claude's questions and plans;
@@ -18,7 +18,7 @@ You need:
 - **Xcode 16 or later.** The project uses Xcode 16's folder-synced groups.
 - **An Apple Developer Program membership**, for push notifications. A free account can run the
   app on your own phone for 7 days at a time, without push.
-- **A relay** ([relay/README.md](../relay/README.md)), and phone access turned on in Claude Buddy on
+- **A relay** ([relay/README.md](../relay/README.md)), and phone access turned on in Blip on
   your Mac.
 
 Then:
@@ -30,7 +30,7 @@ Then:
      both targets. The extension's ID must start with the app's.
    - Use the same ID as `APNS_TOPIC` on the relay.
 3. Choose your iPhone and press Run.
-4. In the app, tap **Scan the code**. On the Mac, choose **Claude Buddy → Phone Access → Pair a
+4. In the app, tap **Scan the code**. On the Mac, choose **Blip → Phone Access → Pair a
    Phone…** and point the camera at the code.
 
 **Look around first, with a demo** fills the app with made-up sessions. You can try it without a

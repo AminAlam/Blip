@@ -1,4 +1,4 @@
-// Claude Buddy screen simulator: runs the real firmware (buddy.ino) on the Mac and saves what it
+// Blip screen simulator: runs the real firmware (buddy.ino) on the Mac and saves what it
 // would draw. Built and driven by tools/screens.py; see docs/04-screens.md.
 //
 // It reads a script on stdin, one step per line:

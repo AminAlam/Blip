@@ -2,10 +2,10 @@
 """Packs the case STLs into two Bambu Studio projects in build/case, then runs case/export.sh, which copies
 the projects and the STLs into case/print (the committed folder) when the build has no overrides.
 
-claude_buddy.3mf: two plates, one per color, so an A1 without an AMS prints plate 1, swaps the spool, prints plate 2:
+blip.3mf: two plates, one per color, so an A1 without an AMS prints plate 1, swaps the spool, prints plate 2:
   plate 1  dark    front shell + back cover + display frame
   plate 2  orange  clip + ears + antenna
-claude_buddy_fit_test.3mf: four small plates of fit-test coupons (Nano mount, display mount, shell latches, clip slot).
+blip_fit_test.3mf: four small plates of fit-test coupons (Nano mount, display mount, shell latches, clip slot).
 Printer, process and filament settings are Bambu's own A1 0.4 mm presets, plus a few overrides (OVERRIDES).
 
 Bambu Studio's command line doesn't follow a preset's "inherits"/"include" chain, so this script resolves
@@ -36,7 +36,7 @@ OVERRIDES = {"wall_loops": "3", "sparse_infill_density": "15%"}
 
 # project file -> plates; each object is (STL in build/case, object name in Bambu Studio, filament slot, per-object settings)
 PROJECTS = {
-    "claude_buddy.3mf": [
+    "blip.3mf": [
         ("Head - dark", [
             ("buddy_front.stl", "front shell", 1, {}),
             ("buddy_back.stl", "back cover", 1, {}),
@@ -47,7 +47,7 @@ PROJECTS = {
             ("buddy_accents.stl", "ears + antenna", 2, {}),
         ]),
     ],
-    "claude_buddy_fit_test.3mf": [   # one plate per fit, so each can be printed (and reprinted) on its own
+    "blip_fit_test.3mf": [   # one plate per fit, so each can be printed (and reprinted) on its own
         ("Fit 1 - Nano mount", [
             ("fit_nano.stl", "fit test - Nano mount", 1, {}),
         ]),

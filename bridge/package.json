@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "license": "PolyForm-Noncommercial-1.0.0",
-  "description": "Bridge for Claude Buddy: Claude Code hook receiver, web control panel, state for the menu bar app; talks to the optional buddy hardware over USB serial",
+  "description": "Bridge for Blip: Claude Code hook receiver, web control panel, state for the menu bar app; talks to the optional buddy hardware over USB serial",
   "type": "module",
   "scripts": {
     "start": "node server.js",

@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "license": "PolyForm-Noncommercial-1.0.0",
-  "description": "Relay between Claude Buddy's bridge and the Agent Buddy phone app: a Cloudflare Worker with one Durable Object per Mac; end-to-end encrypted",
+  "description": "Relay between Blip's bridge and the Agent Buddy phone app: a Cloudflare Worker with one Durable Object per Mac; end-to-end encrypted",
   "type": "module",
   "scripts": {
     "dev": "wrangler dev --port 8787",

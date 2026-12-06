@@ -1,4 +1,4 @@
-# Build your own Claude Buddy
+# Build your own Blip
 
 This page takes you from a shopping list to a working buddy on your monitor. You need no soldering
 and no screws, and glue only if the printed ears turn out loose.
@@ -119,7 +119,7 @@ To use a generic module:
    ```
 
    This needs OpenSCAD (see [tuning](#tuning-the-fit)). The results go to `build/case/`.
-3. Print only plate "Fit 2 - display mount" of `build/case/claude_buddy_fit_test.3mf`, and try your
+3. Print only plate "Fit 2 - display mount" of `build/case/blip_fit_test.3mf`, and try your
    display in it (see [fit test](#print-the-fit-test-first)).
 4. When it fits, put the three values into `case/buddy_case.scad` and print the head.
 
@@ -303,7 +303,7 @@ tested this on Windows.
 At every power-up:
 
 1. The RGB LED glows orange for about a second.
-2. The screen shows **"Claude Buddy 0.4.1"** (the firmware version) in the yellow strip, with a happy
+2. The screen shows **"Blip 0.4.2"** (the firmware version) in the yellow strip, with a happy
    face below.
 3. Then it shows **"waiting for bridge..."** and a sleeping face, and the screen dims. That's
    correct: nothing is talking to it yet.
@@ -316,7 +316,7 @@ To check the serial link, open the serial monitor:
 Type `{"cmd":"hello"}` and press Enter. The buddy answers:
 
 ```
-{"hello":"claude-buddy","fw":"0.4.1","mode":"auto"}
+{"hello":"claude-buddy","fw":"0.4.2","mode":"auto"}
 ```
 
 The buddy also sends this line by itself at boot, but usually before the monitor is open. Quit the
@@ -329,8 +329,8 @@ The printable files are in [`case/print/`](../case/print/):
 
 | File | What it is |
 |---|---|
-| `claude_buddy_fit_test.3mf` | Bambu Studio project: the fit test, four small plates. **Print this first.** |
-| `claude_buddy.3mf` | Bambu Studio project: the head, two plates, one per colour |
+| `blip_fit_test.3mf` | Bambu Studio project: the fit test, four small plates. **Print this first.** |
+| `blip.3mf` | Bambu Studio project: the head, two plates, one per colour |
 | `buddy_front.stl`, `buddy_back.stl`, `buddy_frame.stl`, `buddy_clip.stl`, `buddy_accents.stl` | the head's parts, for other slicers: front shell, back cover, display frame, clip, ears + antenna |
 | `fit_nano.stl`, `fit_display.stl`, `fit_seam_front.stl`, `fit_seam_back.stl`, `fit_clip_slot.stl` | the fit-test coupons, for other slicers |
 
@@ -351,9 +351,9 @@ filament, so you don't need an AMS: print a plate, swap the spool, print the nex
 
 | Project | Plate | Parts | Colour | Time | Filament |
 |---|---|---|---|---|---|
-| `claude_buddy.3mf` | 1 "Head - dark" | front shell, back cover, display frame | dark | about 68 min | 31 g |
+| `blip.3mf` | 1 "Head - dark" | front shell, back cover, display frame | dark | about 68 min | 31 g |
 | | 2 "Clip + accents - orange" | clip, ears, antenna | orange | about 36 min | 10 g |
-| `claude_buddy_fit_test.3mf` | 1 to 4 | the coupons ([below](#print-the-fit-test-first)) | dark | 18 to 23 min each, 77 min in all | 16 g |
+| `blip_fit_test.3mf` | 1 to 4 | the coupons ([below](#print-the-fit-test-first)) | dark | 18 to 23 min each, 77 min in all | 16 g |
 
 The times and weights are Bambu Studio's estimates. With another filament, pick its preset for each
 slot. With another Bambu printer, switch the printer in Bambu Studio after you open the project, and
@@ -402,7 +402,7 @@ try it, and only change a parameter if something is off.
 | 4 | Clip slot | 18 min | 1.6 g | Needs the real clip (plate 2 of the head project). The end of the coupon that was on top in the print, with the thin band across it, is the way in. Lay the clip's plate against the side with the slot, fingers pointing away from the band, and slide the tongue in. It should slide with a light drag, then click and stop, with no wobble. Pull it back out: a firm tug, then it slides free. Do it ten times. | Too tight to slide: first scrape off the squashed rim on the tongue's edge that lay on the print bed; if it's still tight, `tongue_c` 0.3. It rattles: `tongue_c` 0.2. Click too weak: `clip_e` 0.55 (up to 0.65). Too hard: `clip_e` 0.35, or `clip_band_t` 1.2. All of these change the front shell only; the clip stays as printed |
 
 The display frame on plate 2 is the real part. Keep it for the head, and delete it from plate 1 of
-`claude_buddy.3mf` before you print that.
+`blip.3mf` before you print that.
 
 ### Tuning the fit
 

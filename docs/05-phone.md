@@ -1,6 +1,6 @@
 # Phone access: Agent Buddy on your iPhone
 
-Agent Buddy is the phone app for Claude Buddy. It shows every Claude Code session on your Macs:
+Agent Buddy is the phone app for Blip. It shows every Claude Code session on your Macs:
 the ones in the terminal, in VS Code and in the desktop app. From the phone you can:
 
 - allow or deny a command, with the real command on screen;
@@ -49,7 +49,7 @@ Limits:
    like `wss://agent-buddy-relay.<you>.workers.dev`.
 2. **Update the hooks**: `./install.sh --hooks`, or `node bridge/install-hooks.js`. This adds the
    approval hook. `node bridge/install-hooks.js --check` says whether you have it.
-3. **Turn it on.** In the menu bar, choose Claude Buddy → **Phone Access** → **Turn On Phone
+3. **Turn it on.** In the menu bar, choose Blip → **Phone Access** → **Turn On Phone
    Access**, and give it the relay's address. Without the app:
    `curl -X POST -d '{"enabled":true,"relay":"wss://…"}' http://127.0.0.1:7337/api/remote`.
 4. **Install the app** on your iPhone: [ios/README.md](../ios/README.md). It needs Xcode, and the

@@ -128,7 +128,7 @@ final class AppModel {
     if !active { link.close() }
   }
 
-  /// Forgets a Mac on this phone. (On the Mac, remove the phone too: Claude Buddy → Phones.)
+  /// Forgets a Mac on this phone. (On the Mac, remove the phone too: Blip → Phones.)
   func forget(_ link: MacLink) {
     link.close()
     links.removeAll { $0 === link }

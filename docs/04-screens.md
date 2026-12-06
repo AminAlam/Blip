@@ -1,4 +1,4 @@
-# The screens — design notes (firmware 0.4.1)
+# The screens — design notes (firmware 0.4.2)
 
 What the buddy shows, why, and where every pixel goes. The wire format and the Mac side are in
 [02-bridge.md](02-bridge.md); this page is about the 128 × 64 pixels. The menu bar popover and the

@@ -33,8 +33,8 @@ in `build/case/`, so `case/print/` always matches the `.scad` file as it is.
 
 | File | What |
 |---|---|
-| **`claude_buddy.3mf`** | **Bambu Studio project: the head** (two plates, settings ready) |
-| **`claude_buddy_fit_test.3mf`** | **Bambu Studio project: the fit test** (four small plates) |
+| **`blip.3mf`** | **Bambu Studio project: the head** (two plates, settings ready) |
+| **`blip_fit_test.3mf`** | **Bambu Studio project: the fit test** (four small plates) |
 | `buddy_front.stl` | front shell: face, display seats, clip slot |
 | `buddy_back.stl` | back cover: Nano mount, USB slot, latches |
 | `buddy_frame.stl` | display frame |

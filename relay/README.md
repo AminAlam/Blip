@@ -1,6 +1,6 @@
 # Agent Buddy relay
 
-A Cloudflare Worker that carries messages between Claude Buddy's bridge on your Mac and the Agent
+A Cloudflare Worker that carries messages between Blip's bridge on your Mac and the Agent
 Buddy app on your phone, and sends the phone's push notifications. Each Mac gets one Durable
 Object (a "room").
 

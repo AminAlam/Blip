@@ -1,4 +1,4 @@
-// Pairing: scan the code your Mac shows (Claude Buddy → Pair a Phone…), or paste its link.
+// Pairing: scan the code your Mac shows (Blip → Pair a Phone…), or paste its link.
 
 import SwiftUI
 
@@ -37,7 +37,7 @@ struct PairView: View {
         } else {
           Card {
             VStack(alignment: .leading, spacing: 14) {
-              step(1, "On your Mac, click Claude Buddy in the menu bar.")
+              step(1, "On your Mac, click Blip in the menu bar.")
               step(2, "Turn on **Phone access**, then choose **Pair a Phone…**")
               step(3, "Scan the code it shows.")
             }

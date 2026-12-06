@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds "Claude Buddy.app" (menu bar app), installs it in ~/Applications, copies the bridge to
+# Builds "Blip.app" (menu bar app), installs it in ~/Applications, copies the bridge to
 # ~/Library/Application Support/Claude Buddy/bridge, records which node runs it, turns on Start at
 # Login and launches it. (./install.sh runs this for the menu bar setup.)
 #
@@ -10,10 +10,11 @@
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-APP_NAME="Claude Buddy.app"
+APP_NAME="Blip.app"
 OUT="$ROOT/build/app/$APP_NAME"
 DEST="$HOME/Applications/$APP_NAME"
-SUPPORT="$HOME/Library/Application Support/Claude Buddy"
+OLD_DEST="$HOME/Applications/Claude Buddy.app"   # the app before the rename to Blip: replaced below
+SUPPORT="$HOME/Library/Application Support/Claude Buddy"   # the old name, kept: existing installs live there
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
 echo "==> compiling"
@@ -23,7 +24,7 @@ mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources"
 swiftc -O -parse-as-library -target "$(uname -m)-apple-macos14.0" \
   -o "$OUT/Contents/MacOS/ClaudeBuddy" "$ROOT"/app/*.swift
 cp "$ROOT/app/Info.plist" "$OUT/Contents/Info.plist"
-# where the "Build a Claude Buddy…" menu item leads: BUDDY_PROJECT_URL here, or BuddyProjectURL in app/Info.plist
+# where the "Build a Blip…" menu item leads: BUDDY_PROJECT_URL here, or BuddyProjectURL in app/Info.plist
 if [ -n "${BUDDY_PROJECT_URL:-}" ]; then
   /usr/libexec/PlistBuddy -c "Set :BuddyProjectURL $BUDDY_PROJECT_URL" "$OUT/Contents/Info.plist"
 fi
@@ -54,10 +55,20 @@ echo "==> installing $DEST"
 # quit the copy installed here (not another account's or home folder's), and the bridge it ran;
 # pgrep and pkill read the paths as regular expressions, hence rx
 rx() { printf '%s' "$1" | sed 's/[][\.*^$+?(){}|]/\\&/g'; }
-if pgrep -f "$(rx "$DEST/Contents/MacOS/ClaudeBuddy")" >/dev/null 2>&1; then
-  osascript -e 'quit app id "local.claude-buddy.menubar"' >/dev/null 2>&1 || true
-  sleep 1
-  pkill -f "$(rx "$DEST/Contents/MacOS/ClaudeBuddy")" 2>/dev/null || true
+for app in "$DEST" "$OLD_DEST"; do
+  if pgrep -f "$(rx "$app/Contents/MacOS/ClaudeBuddy")" >/dev/null 2>&1; then
+    osascript -e 'quit app id "local.claude-buddy.menubar"' >/dev/null 2>&1 || true
+    sleep 1
+    pkill -f "$(rx "$app/Contents/MacOS/ClaudeBuddy")" 2>/dev/null || true
+  fi
+done
+# the same app under its old name: its login item goes, then the app (same bundle id, so the
+# notification permission carries over to Blip.app)
+if [ -d "$OLD_DEST" ]; then
+  echo "==> replacing $OLD_DEST (the old name)"
+  "$OLD_DEST/Contents/MacOS/ClaudeBuddy" --login off >/dev/null 2>&1 || true
+  "$LSREGISTER" -u "$OLD_DEST" >/dev/null 2>&1 || true
+  rm -rf "$OLD_DEST"
 fi
 pkill -f "$(rx "$SUPPORT/bridge/server.js")" 2>/dev/null || true
 sleep 1
@@ -81,4 +92,4 @@ echo "==> start at login"
 
 # without BUDDY_NODE, so it finds node as it will at login: from node-path
 env -u BUDDY_NODE open "$DEST"
-echo "==> Claude Buddy is running: look for its icon in the menu bar"
+echo "==> Blip is running: look for its icon in the menu bar"

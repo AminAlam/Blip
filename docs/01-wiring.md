@@ -52,7 +52,7 @@ the bridge (see [02-bridge.md](02-bridge.md)). With nothing on D2, the menu is i
    either address; the buddy firmware only uses 0x3C (see
    [hardware.md](hardware.md#the-displays-address-0x3c-or-0x3d)).
 3. The screen cycles through these pages every 4 seconds, with the LED changing colour for each:
-   - **Splash**: "Claude Buddy" plus the address in the yellow band, "hardware test" in the blue area
+   - **Splash**: "Blip" plus the address in the yellow band, "hardware test" in the blue area
      (LED white)
    - **All pixels on**: the whole panel lit, yellow strip on top and blue below (LED red)
    - **Checkerboard**: to check for stuck rows or columns (LED green)

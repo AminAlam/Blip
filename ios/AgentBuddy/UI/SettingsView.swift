@@ -33,7 +33,7 @@ struct SettingsView: View {
         } header: {
           Text("Macs")
         } footer: {
-          Text("Forgetting a Mac here doesn't remove this phone from it. On the Mac: Claude Buddy → Phone access → Phones.")
+          Text("Forgetting a Mac here doesn't remove this phone from it. On the Mac: Blip → Phone access → Phones.")
         }
 
         Section {
@@ -56,8 +56,8 @@ struct SettingsView: View {
 
         Section {
           LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–")
-          Link("How it works", destination: URL(string: "https://github.com/AminAlam/claude-buddy/blob/main/docs/05-phone.md")!)
-          Link("Source code", destination: URL(string: "https://github.com/AminAlam/claude-buddy")!)
+          Link("How it works", destination: URL(string: "https://github.com/AminAlam/Blip/blob/main/docs/05-phone.md")!)
+          Link("Source code", destination: URL(string: "https://github.com/AminAlam/Blip")!)
         } header: {
           Text("About")
         } footer: {

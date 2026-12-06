@@ -3,8 +3,8 @@
 <plist version="1.0">
 <dict>
   <key>CFBundleIdentifier</key>        <string>local.claude-buddy.menubar</string>
-  <key>CFBundleName</key>              <string>Claude Buddy</string>
-  <key>CFBundleDisplayName</key>       <string>Claude Buddy</string>
+  <key>CFBundleName</key>              <string>Blip</string>
+  <key>CFBundleDisplayName</key>       <string>Blip</string>
   <key>CFBundleExecutable</key>        <string>ClaudeBuddy</string>
   <key>CFBundlePackageType</key>       <string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.1.0</string>
@@ -12,8 +12,8 @@
   <key>LSMinimumSystemVersion</key>    <string>14.0</string>
   <key>LSUIElement</key>               <true/>
   <key>NSHighResolutionCapable</key>   <true/>
-  <!-- Where "Build a Claude Buddy…" leads (the project's page). Empty: the menu item is left out. -->
-  <key>BuddyProjectURL</key>           <string>https://github.com/AminAlam/claude-buddy/blob/main/docs/hardware.md</string>
+  <!-- Where "Build a Blip…" leads (the project's page). Empty: the menu item is left out. -->
+  <key>BuddyProjectURL</key>           <string>https://github.com/AminAlam/Blip/blob/main/docs/hardware.md</string>
   <key>NSAppTransportSecurity</key>
   <dict>
     <key>NSAllowsLocalNetworking</key> <true/>

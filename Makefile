@@ -1,4 +1,4 @@
-# Claude Buddy — build helpers
+# Blip — build helpers
 #
 # Installing: ./install.sh (see INSTALL.md) wraps these with checks, the hooks and a service.
 #

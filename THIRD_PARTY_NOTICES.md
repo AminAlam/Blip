@@ -1,7 +1,7 @@
 # Third-party notices
 
 `bridge/buddy.wasm`, the virtual buddy, is the buddy's firmware compiled to WebAssembly (see
-`firmware/sim/wasm.sh`). Besides Claude Buddy's own code it contains parts of the libraries and fonts
+`firmware/sim/wasm.sh`). Besides Blip's own code it contains parts of the libraries and fonts
 below, under their own licenses. The firmware you flash onto a buddy contains the same libraries
 and fonts; you build that one yourself from their sources.
 

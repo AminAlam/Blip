@@ -1,8 +1,8 @@
-// Claude Buddy bridge
+// Blip bridge
 //
 //   * receives Claude Code hook events at POST /hook, and keeps track of the sessions
 //   * serves the control panel at http://127.0.0.1:7337 and the state the menu bar app shows
-//   * if a Claude Buddy (Arduino Nano ESP32 on USB) is plugged in, keeps it up to date with
+//   * if a Blip (Arduino Nano ESP32 on USB) is plugged in, keeps it up to date with
 //     newline-delimited JSON. The hardware is optional: without it, nothing here touches a serial port
 //     once a look at the USB ports has found none.
 //   * runs the buddy's firmware itself, compiled to WebAssembly (virtual.js), so the app and the panel
@@ -50,7 +50,7 @@ const bootAt = Date.now();
 
 const settings = {
   mode: 'auto',
-  message: { title: 'hello', text: 'Hi from Claude Buddy!' },
+  message: { title: 'hello', text: 'Hi from Blip!' },
   brightness: 255,
   led: 128,
   focus: null,          // null = follow the active session, or { id, project, at } = the session you picked
@@ -944,7 +944,7 @@ function open(sp, p) {
     const giveUp = setTimeout(() => {
       if (port !== link || device.verified) return;
       rejected.add(p);
-      log(`${p} did not answer as a Claude Buddy: leaving it alone until it is plugged in again`);
+      log(`${p} did not answer as a Blip: leaving it alone until it is plugged in again`);
       link.close();
     }, HANDSHAKE_MS);
 
@@ -1368,7 +1368,7 @@ try {
 remote = await createRemote({ stateFile: STATE_FILE, log, snapshot: phoneSnapshot, onChange: () => push() });
 
 server.listen(HTTP_PORT, HOST, () => {
-  log(`Claude Buddy bridge: http://${HOST}:${HTTP_PORT}`);
+  log(`Blip bridge: http://${HOST}:${HTTP_PORT}`);
   if (HARDWARE_OFF) log('BUDDY_DEVICE=off: not looking for the buddy hardware');
   else if (settings.hardware === false) log('buddy hardware is switched off in the settings: not looking at serial ports');
   scan();

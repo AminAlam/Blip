@@ -1,4 +1,4 @@
-// Adds (or removes) the Claude Buddy hooks in ~/.claude/settings.json.
+// Adds (or removes) the Blip hooks in ~/.claude/settings.json.
 //
 //   node install-hooks.js              add hooks (idempotent; backs the file up first)
 //   node install-hooks.js --uninstall  remove only our hooks
@@ -74,20 +74,20 @@ if (check) {
   const approval = groups('PermissionRequest').some((g) => (g.hooks || []).some((h) => h.type === 'http' && h.url === APPROVAL.url));
   const other = events.filter((e) => !have.includes(e) && groups(e).some((g) => (g.hooks || []).some(isOurs)));
   if (have.length === events.length && approval) {
-    console.log(`Claude Buddy hooks: installed for all ${events.length} events, reporting to http://${MARK}`);
+    console.log(`Blip hooks: installed for all ${events.length} events, reporting to http://${MARK}`);
     process.exit(0);
   }
   if (have.length === events.length) {
-    console.log('Claude Buddy hooks: installed, but without the phone\'s approval hook (added in this version); run the installer again');
+    console.log('Blip hooks: installed, but without the phone\'s approval hook (added in this version); run the installer again');
     process.exit(1);
   }
   const ports = [...new Set(other.flatMap((e) => groups(e).flatMap((g) => (g.hooks || []).filter(isOurs)))
     .map((h) => /127\.0\.0\.1:(\d+)\/hook/.exec(h.command)?.[1]).filter(Boolean))];
-  if (have.length) console.log(`Claude Buddy hooks: only ${have.length} of ${events.length} events report to http://${MARK}; run the installer again`);
+  if (have.length) console.log(`Blip hooks: only ${have.length} of ${events.length} events report to http://${MARK}; run the installer again`);
   else if (ports.length) {
-    console.log(`Claude Buddy hooks: installed, reporting to port ${ports.join(', ')}, not ${PORT}. `
+    console.log(`Blip hooks: installed, reporting to port ${ports.join(', ')}, not ${PORT}. `
       + `To check those: BUDDY_PORT=${ports[0]} node ${path.relative(process.cwd(), process.argv[1]) || 'install-hooks.js'} --check`);
-  } else console.log(`Claude Buddy hooks: not installed in ${shown(SETTINGS)}`);
+  } else console.log(`Blip hooks: not installed in ${shown(SETTINGS)}`);
   process.exit(1);
 }
 
@@ -123,8 +123,8 @@ if (dryRun) {
 const unchanged = text === null ? uninstall : JSON.stringify(JSON.parse(text), null, 2) + '\n' === out;
 if (unchanged) {
   console.log(uninstall
-    ? `No Claude Buddy hooks in ${shown(SETTINGS)}: nothing to remove.`
-    : `The Claude Buddy hooks in ${shown(SETTINGS)} are already up to date: nothing changed.`);
+    ? `No Blip hooks in ${shown(SETTINGS)}: nothing to remove.`
+    : `The Blip hooks in ${shown(SETTINGS)} are already up to date: nothing changed.`);
   process.exit(0);
 }
 
@@ -136,6 +136,6 @@ if (text !== null) {
 }
 await writeFile(SETTINGS, out);
 console.log(uninstall
-  ? `Removed the Claude Buddy hooks from ${shown(SETTINGS)}.`
-  : `Added Claude Buddy hooks for ${Object.keys(EVENTS).length} events to ${shown(SETTINGS)}.\n`
+  ? `Removed the Blip hooks from ${shown(SETTINGS)}.`
+  : `Added Blip hooks for ${Object.keys(EVENTS).length} events to ${shown(SETTINGS)}.\n`
     + 'New Claude Code sessions (terminal, VS Code, desktop app) will report to the bridge.');

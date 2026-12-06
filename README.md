@@ -1,4 +1,4 @@
-# Claude Buddy
+# Blip
 
 **A little face that shows what Claude Code is doing.** Use it in your Mac's menu bar or, if you
 build one, on a tiny robot head on top of your monitor.
@@ -11,7 +11,7 @@ build one, on a tiny robot head on top of your monitor.
 <p align="center"><b>Give this to your coding agent</b> (Claude Code, or any agent that can run commands):</p>
 
 ```text
-Install Claude Buddy for me: git clone https://github.com/AminAlam/claude-buddy and follow its INSTALL.md step by step, asking me where it says to.
+Install Blip for me: git clone https://github.com/AminAlam/Blip and follow its INSTALL.md step by step, asking me where it says to.
 ```
 
 <p align="center">
@@ -22,7 +22,7 @@ Install Claude Buddy for me: git clone https://github.com/AminAlam/claude-buddy 
 
 ## What it does
 
-Claude Buddy watches your Claude Code sessions in the terminal, VS Code or the desktop app, and
+Blip watches your Claude Code sessions in the terminal, VS Code or the desktop app, and
 shows you at a glance:
 
 - **What Claude is doing:** asleep, thinking, working, *needs you*, or done. The face acts it out.
@@ -61,8 +61,8 @@ settings.
 To do it yourself:
 
 ```bash
-git clone https://github.com/AminAlam/claude-buddy ~/claude-buddy
-cd ~/claude-buddy
+git clone https://github.com/AminAlam/Blip ~/blip
+cd ~/blip
 ./install.sh            # macOS: the menu bar app. Linux: the bridge as a service.
 ```
 
@@ -93,7 +93,7 @@ installer checks for them and says how to get anything missing.
   - One more hook lets the phone answer permission prompts. Claude Code shows its own dialog at the
     same time, and the first answer wins.
   - While phone access is off, the bridge answers that hook at once, with "no opinion".
-- On macOS it installs **Claude Buddy.app** in `~/Applications` with a login item. With
+- On macOS it installs **Blip.app** in `~/Applications` with a login item. With
   `--bridge-only` it sets up a **launchd agent** (macOS) or a **systemd user service** (Linux).
   Without systemd, it starts the bridge in the background instead.
 - It never uses `sudo`.
@@ -198,10 +198,10 @@ The layout, the requirements of each piece and the house rules are in [AGENTS.md
 
 ## License and credits
 
-[PolyForm Noncommercial 1.0.0](LICENSE). Claude Buddy is free for personal use, hobby projects,
+[PolyForm Noncommercial 1.0.0](LICENSE). Blip is free for personal use, hobby projects,
 research and study, and for nonprofits, schools and universities, public research organizations and
 government. **Commercial use**, including use at work in a company, needs a separate license: ask by
-opening an issue at https://github.com/AminAlam/claude-buddy. Because it rules out commercial use, the
+opening an issue at https://github.com/AminAlam/Blip. Because it rules out commercial use, the
 license is source-available rather than open source.
 
 The virtual buddy (`bridge/buddy.wasm`) also contains U8g2, its fonts, ArduinoJson and parts of the

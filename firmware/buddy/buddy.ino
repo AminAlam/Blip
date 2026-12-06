@@ -1,4 +1,4 @@
-// Claude Buddy — display firmware
+// Blip — display firmware
 //
 // Board:   Arduino Nano ESP32 (FQBN esp32:esp32:nano_nora, Pin Numbering "By Arduino pin (default)")
 // Display: Midas MDOB128064WV-YBI — 0.96" SSD1306 128x64 I2C (SCL -> A5, SDA -> A4, VCC -> 3V3)
@@ -19,7 +19,7 @@
 #include <ArduinoJson.h>
 #include <time.h>
 
-#define FW_VERSION "0.4.1"
+#define FW_VERSION "0.4.2"
 
 U8G2_SSD1306_128X64_NONAME_F_HW_I2C oled(U8G2_R0, U8X8_PIN_NONE);
 
@@ -347,7 +347,7 @@ void handleCommand(const char *cmd, JsonDocument &doc) {
     sendHello();
   } else if (!strcmp(cmd, "status")) {
     // frames, the longest wait between two, and the average time to draw and send one, since the last "status"
-    Serial.printf("{\"ack\":\"status\",\"ok\":true,\"data\":{\"name\":\"Claude Buddy\",\"fw\":\"%s\","
+    Serial.printf("{\"ack\":\"status\",\"ok\":true,\"data\":{\"name\":\"Blip\",\"fw\":\"%s\","
                   "\"mode\":\"%s\",\"sys\":{\"up\":%lu,\"heap\":%lu,\"frames\":%lu,\"ms\":%lu,\"worst\":%lu,\"draw\":%lu}}}\n",
                   FW_VERSION, MODE_NAMES[mode], (unsigned long)(millis() / 1000),
                   (unsigned long)ESP.getFreeHeap(), (unsigned long)perfFrames, (unsigned long)(millis() - perfSince),
@@ -1612,7 +1612,7 @@ void setup() {
   randomSeed(esp_random());
 
   oled.clearBuffer();
-  drawBand("Claude Buddy " FW_VERSION);
+  drawBand("Blip " FW_VERSION);
   drawFace(F_DONE, faceGeo(0));
   oled.sendBuffer();
   rgbScaled(217, 119, 87, 1.0f);

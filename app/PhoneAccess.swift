@@ -128,7 +128,7 @@ final class PhoneAccess: NSObject {
   }
 
   @objc private func openDocs() {
-    NSWorkspace.shared.open(URL(string: "https://github.com/AminAlam/claude-buddy/blob/main/docs/05-phone.md")!)
+    NSWorkspace.shared.open(URL(string: "https://github.com/AminAlam/Blip/blob/main/docs/05-phone.md")!)
   }
 
   @objc private func pairPhone() {

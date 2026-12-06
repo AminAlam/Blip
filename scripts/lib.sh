@@ -1,4 +1,4 @@
-# Shared by install.sh and uninstall.sh (sourced, bash): where Claude Buddy puts things, and a few
+# Shared by install.sh and uninstall.sh (sourced, bash): where Blip puts things, and a few
 # helpers. Everything lives under your home folder; nothing here needs sudo.
 
 PORT=${BUDDY_PORT:-7337}
@@ -9,9 +9,11 @@ UNIT_NAME=claude-buddy-bridge.service       # the systemd user unit (Linux)
 
 case "$OS" in
   Darwin)
+    # DATA and LOG keep the project's old name, Claude Buddy, so existing installs carry on
     DATA="$HOME/Library/Application Support/Claude Buddy"   # bridge/ (a copy), node-path, state.json, usage.json
     LOG="$HOME/Library/Logs/Claude Buddy.log"               # the app's and the bridge's log
-    APP="$HOME/Applications/Claude Buddy.app"
+    APP="$HOME/Applications/Blip.app"
+    OLD_APP="$HOME/Applications/Claude Buddy.app"           # the app before the rename: replaced, or removed
     PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
     UNIT=""
     ;;
@@ -19,6 +21,7 @@ case "$OS" in
     DATA="${XDG_DATA_HOME:-$HOME/.local/share}/claude-buddy"  # bridge/ (a copy), state.json, usage.json
     LOG="$DATA/bridge.log"                                   # only without systemd; with it: journalctl --user -u claude-buddy-bridge
     APP=""
+    OLD_APP=""
     PLIST=""
     UNIT="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$UNIT_NAME"
     ;;
@@ -56,7 +59,7 @@ port_owner() {
   [ -z "$pid" ] || ps -p "$pid" -o command= 2>/dev/null | cut -c1-200 || true
 }
 
-# What answers on 127.0.0.1:$PORT: "free", "ours" (a Claude Buddy bridge) or "other".
+# What answers on 127.0.0.1:$PORT: "free", "ours" (a Blip bridge) or "other".
 probe_port() {
   local out rc=0
   out=$(curl -s -m 3 "http://127.0.0.1:$PORT/api/state" 2>/dev/null) || rc=$?

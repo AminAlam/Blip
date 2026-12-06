@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds the virtual buddy: the real buddy.ino + the real U8g2, compiled to WebAssembly, into
-# bridge/buddy.wasm (committed, so nobody who installs Claude Buddy needs this toolchain).
+# bridge/buddy.wasm (committed, so nobody who installs Blip needs this toolchain).
 # Run it after changing the firmware, and commit the new bridge/buddy.wasm with the change.
 #
 # Needs the WASI SDK (https://github.com/WebAssembly/wasi-sdk/releases): set WASI_SDK_PATH to it, or

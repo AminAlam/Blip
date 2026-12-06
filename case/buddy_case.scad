@@ -1,4 +1,4 @@
-// Claude Buddy — monitor-top case
+// Blip — monitor-top case
 //
 // A little robot head that sits on the top edge of the monitor, with two fingers gripping the
 // front bezel. Everything prints without supports on a Bambu A1 (0.4 mm nozzle) and goes together

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Removes Claude Buddy: the menu bar app and its login item, the bridge service (launchd or
+# Removes Blip: the menu bar app and its login item, the bridge service (launchd or
 # systemd), the bridge's copy, and the Claude Code hooks. Your settings and usage history stay
 # unless you add --purge. Safe to run again. Never uses sudo.
 [ -n "${BASH_VERSION:-}" ] || exec bash "$0" "$@"   # also when started as `sh uninstall.sh`
@@ -10,11 +10,11 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 usage() {
   cat <<'EOF'
-Removes Claude Buddy.
+Removes Blip.
 
 Usage: ./uninstall.sh [options]
 
-  --purge        also delete Claude Buddy's own settings (state.json), phone pairings
+  --purge        also delete Blip's own settings (state.json), phone pairings
                  (remote.json, remote-log.jsonl), usage history and log
   --keep-hooks   leave the hooks in ~/.claude/settings.json (to switch setups:
                  ./uninstall.sh --keep-hooks, then ./install.sh with the other one)
@@ -22,8 +22,8 @@ Usage: ./uninstall.sh [options]
   -h, --help     this help
 
 Removes: the hooks (only ours, via bridge/install-hooks.js --uninstall, after a backup),
-~/Applications/Claude Buddy.app and its login item, the launchd agent or systemd user
-service, and the bridge's copy. Keeps, unless --purge: Claude Buddy's state.json,
+~/Applications/Blip.app and its login item, the launchd agent or systemd user
+service, and the bridge's copy. Keeps, unless --purge: Blip's state.json,
 usage.json, and remote.json with its log (phone pairings). The rest of ~/.claude/settings.json
 is never touched.
 EOF
@@ -55,7 +55,7 @@ if [ -z "${BUDDY_PORT:-}" ]; then
   fi
 fi
 
-echo "Claude Buddy: uninstalling."
+echo "Blip: uninstalling."
 [ "$DRY" = 0 ] || echo "Dry run: nothing will be changed."
 
 hooks_left=0
@@ -88,24 +88,25 @@ else
   note "whose command contains 127.0.0.1:$PORT/hook (or restore a backup: $(tilde "$SETTINGS").claude-buddy-backup-*)."
 fi
 
-# --- the menu bar app (macOS)
+# --- the menu bar app (macOS), under its name or the one before the rename (Claude Buddy.app)
 if [ -n "$APP" ]; then
   say "Menu bar app ($(tilde "$APP"))"
-  if [ ! -d "$APP" ]; then ok "not installed"
-  elif [ "$DRY" = 1 ]; then would "turn off its login item, quit it and delete it"
-  else
-    "$APP/Contents/MacOS/ClaudeBuddy" --login off 2>/dev/null | sed 's/^/       /' || true
-    if pgrep -f "$(rx "$APP/Contents/MacOS/ClaudeBuddy")" >/dev/null 2>&1; then   # this one, not another account's
+  if [ ! -d "$APP" ] && [ ! -d "$OLD_APP" ]; then ok "not installed"; fi
+  for app in "$APP" "$OLD_APP"; do
+    [ -d "$app" ] || continue
+    if [ "$DRY" = 1 ]; then would "turn off the login item of $(tilde "$app"), quit it and delete it"; continue; fi
+    "$app/Contents/MacOS/ClaudeBuddy" --login off 2>/dev/null | sed 's/^/       /' || true
+    if pgrep -f "$(rx "$app/Contents/MacOS/ClaudeBuddy")" >/dev/null 2>&1; then   # this one, not another account's
       osascript -e 'quit app id "local.claude-buddy.menubar"' >/dev/null 2>&1 || true
       sleep 1
-      pkill -f "$(rx "$APP/Contents/MacOS/ClaudeBuddy")" 2>/dev/null || true
+      pkill -f "$(rx "$app/Contents/MacOS/ClaudeBuddy")" 2>/dev/null || true
     fi
     pkill -f "$BRIDGE_RX" 2>/dev/null || true   # its bridge, if it outlived it
     /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
-      -u "$APP" >/dev/null 2>&1 || true
-    rm -rf "$APP"
-    ok "removed (and its login item)"
-  fi
+      -u "$app" >/dev/null 2>&1 || true
+    rm -rf "$app"
+    ok "removed $(tilde "$app") (and its login item)"
+  done
 fi
 
 # --- the bridge service
@@ -149,7 +150,7 @@ elif [ "$PURGE" = 1 ]; then
   else
     rm -rf "$DATA"
     [ -z "$APP" ] || rm -f "$LOG"
-    ok "deleted, with Claude Buddy's settings and usage history (--purge)"
+    ok "deleted, with Blip's settings and usage history (--purge)"
   fi
 else
   if [ ! -e "$DATA/bridge" ] && [ ! -e "$DATA/node-path" ]; then ok "the bridge's copy is gone already"
@@ -157,7 +158,7 @@ else
   else rm -rf "$DATA/bridge" "$DATA/bridge.new" "$DATA/node-path"; ok "deleted the bridge's copy"
   fi
   kept=$(cd "$DATA" 2>/dev/null && ls -A | grep -v -x -e bridge -e bridge.new -e node-path | tr '\n' ' ' || true)
-  [ -z "$kept" ] || note "kept Claude Buddy's settings and history: $kept(./uninstall.sh --purge deletes them)"
+  [ -z "$kept" ] || note "kept Blip's settings and history: $kept(./uninstall.sh --purge deletes them)"
 fi
 
 # --- done?
@@ -168,7 +169,7 @@ if [ "$DRY" = 1 ]; then
 fi
 say "Checking"
 case "$(probe_port)" in
-  ours) warn "a Claude Buddy bridge still answers on 127.0.0.1:$PORT. This uninstaller didn't start it: one run by hand"
+  ours) warn "a Blip bridge still answers on 127.0.0.1:$PORT. This uninstaller didn't start it: one run by hand"
         note "(make bridge, npm start), or another user's. If it is yours, stop it where it was started." ;;
   *) ok "nothing answers on 127.0.0.1:$PORT any more" ;;
 esac
@@ -179,9 +180,9 @@ if [ "$backups" != 0 ]; then
 fi
 echo
 if [ "$hooks_left" = 1 ]; then
-  echo "Claude Buddy is uninstalled, except for its hooks in $(tilde "$SETTINGS") (see above)."
+  echo "Blip is uninstalled, except for its hooks in $(tilde "$SETTINGS") (see above)."
   exit 1
 fi
-if [ "$KEEP_HOOKS" = 1 ]; then echo "Claude Buddy is uninstalled; its hooks stay in $(tilde "$SETTINGS") (--keep-hooks)."
-else echo "Claude Buddy is uninstalled. Claude Code sessions that are already open keep their hooks until they end."
+if [ "$KEEP_HOOKS" = 1 ]; then echo "Blip is uninstalled; its hooks stay in $(tilde "$SETTINGS") (--keep-hooks)."
+else echo "Blip is uninstalled. Claude Code sessions that are already open keep their hooks until they end."
 fi

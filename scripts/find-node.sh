@@ -115,9 +115,9 @@ EOF
 # none: say how to get one, with the tools this machine already has
 {
   if [ -n "$too_old" ]; then
-    echo "Claude Buddy needs Node.js $MIN_MAJOR or newer. Found only:$too_old"
+    echo "Blip needs Node.js $MIN_MAJOR or newer. Found only:$too_old"
   else
-    echo "Claude Buddy needs Node.js $MIN_MAJOR or newer, and found none."
+    echo "Blip needs Node.js $MIN_MAJOR or newer, and found none."
   fi
   echo "Install a current one, open a new terminal, then run this again. With what you have here:"
   any=""

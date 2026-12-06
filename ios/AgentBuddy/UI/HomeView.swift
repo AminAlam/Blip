@@ -55,7 +55,7 @@ struct HomeView: View {
               Text(model.anyConnected ? "All quiet" : "Not connected").font(.headline).fontDesign(.rounded)
               Text(model.anyConnected
                    ? "Sessions you start in the terminal, VS Code or the desktop app show up here."
-                   : "Your Mac shows up when it's awake and Claude Buddy is running.")
+                   : "Your Mac shows up when it's awake and Blip is running.")
                 .font(.subheadline).foregroundStyle(.secondary)
             }
           }

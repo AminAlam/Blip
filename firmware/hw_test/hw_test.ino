@@ -1,4 +1,4 @@
-// Claude Buddy — hardware test: checks the display and the RGB LED before the real firmware
+// Blip — hardware test: checks the display and the RGB LED before the real firmware
 //
 // Board:   Arduino Nano ESP32 (FQBN esp32:esp32:nano_nora, Pin Numbering "By Arduino pin (default)")
 // Display: Midas MDOB128064WV-YBI — 0.96" SSD1306, 128x64, I2C, 3.3 V
@@ -142,7 +142,7 @@ void i2cScan() {
 // ---------- pages ----------
 void drawSplash() {
   oled.setFont(u8g2_font_6x10_tr);
-  oled.drawStr(2, 11, "Claude Buddy");         // yellow band
+  oled.drawStr(2, 11, "Blip");         // yellow band
   char buf[24];
   snprintf(buf, sizeof(buf), "0x%02X", oledAddr);
   oled.drawStr(100, 11, buf);
@@ -278,7 +278,7 @@ void showPage(uint8_t p) {
 // ---------- serial commands ----------
 void printHelp() {
   Serial.println(F(
-    "\nClaude Buddy hw test — commands:\n"
+    "\nBlip hw test — commands:\n"
     "  n  next page            p  pause/resume auto-advance\n"
     "  o  rotate 180           c  toggle I2C clock 100/400 kHz\n"
     "  +  contrast up          -  contrast down\n"

@@ -1,4 +1,4 @@
-// Claude Buddy — menu bar app
+// Blip — menu bar app
 //
 // Lives in the menu bar (no Dock icon). It runs the Node bridge as a child process and shows what
 // Claude is up to as an animated face in the menu bar (MenuBarFace.swift). Click it for the popover:
@@ -10,7 +10,7 @@
 // and when a buddy is plugged in, it also shows the controls for it (see BuddyState.hardware).
 //
 // Build + install: make app   (see app/build.sh)
-// CLI: "Claude Buddy.app/Contents/MacOS/ClaudeBuddy" --login on|off|status
+// CLI: "Blip.app/Contents/MacOS/ClaudeBuddy" --login on|off|status
 
 import AppKit
 import Combine
@@ -18,13 +18,15 @@ import ServiceManagement
 import SwiftUI
 
 let home = FileManager.default.homeDirectoryForCurrentUser
+// The folder and the log keep the project's old name, Claude Buddy, as do the bundle id and the
+// executable: existing installs carry on without a move.
 let supportDir = home.appendingPathComponent("Library/Application Support/Claude Buddy")
 let bridgeDir = supportDir.appendingPathComponent("bridge")
 let stateFile = supportDir.appendingPathComponent("state.json")
 /// The node to run the bridge with, as install.sh or `make app` found it (see NodeFinder.swift).
 let nodePathFile = supportDir.appendingPathComponent("node-path")
 let logURL = home.appendingPathComponent("Library/Logs/Claude Buddy.log")
-/// Where "Build a Claude Buddy…" leads: the project's page, from Info.plist. No address, no menu item.
+/// Where "Build a Blip…" leads: the project's page, from Info.plist. No address, no menu item.
 let projectURL = (Bundle.main.object(forInfoDictionaryKey: "BuddyProjectURL") as? String).flatMap { $0.isEmpty ? nil : URL(string: $0) }
 
 // MARK: - The bridge child process
@@ -272,15 +274,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
 
   /// The icon's tooltip: what Claude is up to. The buddy is mentioned only if there is one to miss.
   func tipText() -> String {
-    guard let s = state else { return "Claude Buddy: starting the bridge…" }
+    guard let s = state else { return "Blip: starting the bridge…" }
     let hb = s.heartbeat
     let buddy = s.hardware == .away ? " (\(s.awayText.lowercased()))" : ""
     switch model.claudeFace {
     case .attention: return "Claude needs you: \(hb.msg)" + buddy
     case .busy: return "Claude is working: \(hb.msg)" + buddy
     case .done: return "Claude is done" + buddy
-    case .idle: return "Claude Buddy: idle" + buddy
-    case .sleep, .offline: return "Claude Buddy: no Claude sessions" + buddy
+    case .idle: return "Blip: idle" + buddy
+    case .sleep, .offline: return "Blip: no Claude sessions" + buddy
     }
   }
 
@@ -430,7 +432,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
     // the hardware, quietly: one line, and only what applies
     switch hardware {
     case .none:
-      if state != nil, projectURL != nil { menu.addItem(action("Build a Claude Buddy…", #selector(openProject))) }
+      if state != nil, projectURL != nil { menu.addItem(action("Build a Blip…", #selector(openProject))) }
     case .away:
       if state?.device.off == "setting" { menu.addItem(action("Look for the Buddy Again", #selector(lookForBuddy))) }
       menu.addItem(action("Forget This Buddy", #selector(forgetBuddy)))
@@ -438,7 +440,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
       break
     }
     menu.addItem(.separator())
-    menu.addItem(action("Quit Claude Buddy", #selector(quit), key: "q"))
+    menu.addItem(action("Quit Blip", #selector(quit), key: "q"))
   }
 
   private func info(_ title: String) -> NSMenuItem {

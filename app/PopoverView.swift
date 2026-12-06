@@ -277,7 +277,7 @@ struct PopoverView: View {
           Button("Forget This Buddy") { model.forgetBuddy() }
         }
         Divider()
-        Button("Quit Claude Buddy", action: quit)
+        Button("Quit Blip", action: quit)
       } label: {
         Image(systemName: "gearshape")
       }

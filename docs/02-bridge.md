@@ -28,7 +28,7 @@ make upload    # if you have a buddy: flash firmware/buddy (once)
 (The three setups, with what each needs installed, are in the [README](../README.md#pick-your-setup) and [INSTALL.md](../INSTALL.md).
 `make app` builds and installs the menu bar app alone, without the checks and the hooks.)
 
-**Claude Buddy** (the menu bar app) lives in `~/Applications`. It starts the bridge in the background,
+**Blip** (the menu bar app) lives in `~/Applications`. It starts the bridge in the background,
 restarts it if it dies, and turns on Start at Login.
 
 **The menu bar icon** is a tiny buddy head that acts out what Claude is doing:
@@ -127,7 +127,7 @@ http://127.0.0.1:7337.
 
 The bridge finds the buddy by itself and reconnects after replugging or reflashing; you can flash
 while it's running. Only one program can use the serial port at a time, so before `make monitor`
-quit Claude Buddy, or untick **Look for a Claude Buddy on USB** in the control panel.
+quit Blip, or untick **Look for a Blip on USB** in the control panel.
 
 ### Notifications
 
@@ -145,7 +145,7 @@ opens the popover.
 - **Never while the popover is open** or while you try the faces. A session that is already waiting
   when the app starts, or when the bridge comes back, doesn't count.
 - **The switches** are under Notifications, in the right-click menu and in the popover's gear menu.
-  **When Claude Needs You** is on by default. macOS asks once whether Claude Buddy may send
+  **When Claude Needs You** is on by default. macOS asks once whether Blip may send
   notifications; if they are off in System Settings, the menu has a way there.
 
 The app posts them itself (`app/Notifier.swift`), from the state the bridge already streams to it;
@@ -163,12 +163,12 @@ to ask:
    and picks one with the Nano ESP32's USB ID (`2341:0070`), or the one named by `BUDDY_SERIAL`.
 2. It opens the port and asks `{"cmd":"hello"}`, three times within three seconds. **That question
    is the only thing ever written to a port that hasn't answered.**
-3. The buddy's firmware answers `{"hello":"claude-buddy","fw":"0.4.1",…}`. Only then is the port a
-   buddy (**verified**): the log says `buddy verified on /dev/cu.usbmodem… (firmware 0.4.1)`, the
+3. The buddy's firmware answers `{"hello":"claude-buddy","fw":"0.4.2",…}`. Only then is the port a
+   buddy (**verified**): the log says `buddy verified on /dev/cu.usbmodem… (firmware 0.4.2)`, the
    bridge remembers that this machine has one, and the stream starts (time, settings, heartbeat,
    usage).
 4. No such answer within 3 s: the port is closed, the log says once
-   `… did not answer as a Claude Buddy: leaving it alone until it is plugged in again`, and the
+   `… did not answer as a Blip: leaving it alone until it is plugged in again`, and the
    bridge does not open it again until it has disappeared from the list and come back (unplugged,
    reset, reflashed), or you tick the hardware setting off and on.
 
@@ -179,7 +179,7 @@ Nothing that the port says before the hello is logged or acted on.
 | How | Effect |
 |---|---|
 | `BUDDY_DEVICE=off` in the bridge's environment | never lists or opens a serial port; the `serialport` module isn't even loaded. Can't be overridden from the UI |
-| **Look for a Claude Buddy on USB** unticked (control panel, Settings), or `POST /api/device {"enabled":false}` | the same, saved in `state.json`; closes the port if a buddy is connected, so `make monitor` or another program can have it |
+| **Look for a Blip on USB** unticked (control panel, Settings), or `POST /api/device {"enabled":false}` | the same, saved in `state.json`; closes the port if a buddy is connected, so `make monitor` or another program can have it |
 | `serialport` not installed | the bridge logs one line (`no serial port support …: running without the buddy hardware`) and carries on |
 
 Without a verified buddy nothing is written to a serial port. The bridge still tells the
@@ -202,7 +202,7 @@ connected. Without a buddy the screen is the virtual buddy's. Made-up sessions a
 
 | State | When | Menu bar app | Control panel |
 |---|---|---|---|
-| **No buddy** | none has ever been verified on this machine (`seen` false) | The face in the menu bar follows Claude; the popover's head shows the virtual buddy's screen. Session in focus, the session list (titled *Sessions*: a click keeps the details on one), plan usage, Try the faces, the gear menu. Nothing mentions a buddy; the right-click menu has one item, *Build a Claude Buddy…*, which opens the build guide ([hardware.md](hardware.md) on GitHub; none if the app was built with an empty project address) | The screen (the virtual buddy's), what it shows, the timer, Sessions, Try the faces, Usage, Today, Settings; the message box while Message is picked. No brightness |
+| **No buddy** | none has ever been verified on this machine (`seen` false) | The face in the menu bar follows Claude; the popover's head shows the virtual buddy's screen. Session in focus, the session list (titled *Sessions*: a click keeps the details on one), plan usage, Try the faces, the gear menu. Nothing mentions a buddy; the right-click menu has one item, *Build a Blip…*, which opens the build guide ([hardware.md](hardware.md) on GitHub; none if the app was built with an empty project address) | The screen (the virtual buddy's), what it shows, the timer, Sessions, Try the faces, Usage, Today, Settings; the message box while Message is picked. No brightness |
 | **Buddy away** | one has been seen, but none is verified now (unplugged, or switched off) | The same, plus one dim line about it: *Buddy unplugged* (or *Buddy switched off*). The tooltip adds "(buddy unplugged)". Its settings (mode, message, brightness, timer) are kept. The gear and right-click menus offer **Forget This Buddy**, which goes back to the first row; plugging it in brings it straight back | The same line, with **Forget this buddy** |
 | **Buddy connected** | verified | The head mirrors the buddy itself; the list is titled *On the Buddy*; the message box is always there, and brightness appears | Everything |
 
@@ -245,10 +245,10 @@ buddy on the desk.
   (`app/FaceHead.swift`).
 - **Keeping it in step.** `bridge/buddy.wasm` is built from the firmware by `make wasm`
   (`firmware/sim/wasm.sh`, with the [WASI SDK](https://github.com/WebAssembly/wasi-sdk), which
-  `make wasm-sdk` fetches into `build/toolchain`) and committed, so installing Claude Buddy needs no
+  `make wasm-sdk` fetches into `build/toolchain`) and committed, so installing Blip needs no
   compiler. After changing the firmware, run `make wasm` and commit the new file with the change;
   the build is reproducible. The bridge logs the version it runs: `virtual buddy running (firmware
-  0.4.1)`. What the file contains besides our code, and under which licenses, is in
+  0.4.2)`. What the file contains besides our code, and under which licenses, is in
   [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
 ### Running the bridge as a service
@@ -270,7 +270,7 @@ process with no arguments; `BUDDY_STATE_FILE` says where it keeps its settings (
 <plist version="1.0">
 <dict>
   <key>Label</key>             <string>local.claude-buddy.bridge</string>
-  <key>ProgramArguments</key>  <array><string>/opt/homebrew/bin/node</string><string>/path/to/claude-buddy/bridge/server.js</string></array>
+  <key>ProgramArguments</key>  <array><string>/opt/homebrew/bin/node</string><string>/path/to/blip/bridge/server.js</string></array>
   <key>EnvironmentVariables</key>
   <dict><key>BUDDY_STATE_FILE</key><string>/Users/you/Library/Application Support/Claude Buddy/state.json</string></dict>
   <key>RunAtLoad</key>         <true/>
@@ -291,10 +291,10 @@ elsewhere, or copy `bridge/` out as `make app` does.
 
 ```ini
 [Unit]
-Description=Claude Buddy bridge
+Description=Blip bridge
 
 [Service]
-ExecStart=/usr/bin/node /path/to/claude-buddy/bridge/server.js
+ExecStart=/usr/bin/node /path/to/blip/bridge/server.js
 Environment=BUDDY_STATE_FILE=%h/.local/share/claude-buddy/state.json
 Restart=on-failure
 
@@ -651,7 +651,7 @@ Anthropic-shaped. Anything that needs a calendar (`as`, the reset text, the capt
 ready-made words, so the firmware holds no date logic for it. An older buddy ignores the line, and
 answers `mode: usage` with `ok: false`.
 
-Buddy → bridge: `{"hello":"claude-buddy","fw":"0.4.1","mode":"auto"}` at boot and on `hello`, and
+Buddy → bridge: `{"hello":"claude-buddy","fw":"0.4.2","mode":"auto"}` at boot and on `hello`, and
 `{"ack":"<cmd>","ok":true,"n":0}` for every command. `status` answers with
 `{"ack":"status","ok":true,"data":{"name":…,"fw":…,"mode":…,"sys":{"up":s,"heap":bytes,"frames":n,"ms":t,"worst":ms,"draw":ms}}}`:
 frames drawn in the last `t` ms, the longest gap between two frames, and the average time to draw
@@ -703,8 +703,8 @@ The bridge's HTTP side, for anything else you want to build on it:
  "connected":true,      // the same (kept for older clients)
  "checking":false,      // a port is open and being asked who it is
  "seen":true,           // a buddy has been verified on this machine before (saved; "forget" clears it)
- "fw":"0.4.1",          // of the connected buddy
- "lastFw":"0.4.1",      // of the last one seen
+ "fw":"0.4.2",          // of the connected buddy
+ "lastFw":"0.4.2",      // of the last one seen
  "path":"/dev/cu.usbmodem…"}
 ```
 

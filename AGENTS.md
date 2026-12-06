@@ -1,9 +1,9 @@
-# Working on Claude Buddy
+# Working on Blip
 
-For agents (and people) changing this repository. To install Claude Buddy for a user, follow
+For agents (and people) changing this repository. To install Blip for a user, follow
 [INSTALL.md](INSTALL.md) instead.
 
-Claude Buddy shows what Claude Code sessions are doing. Claude Code hooks post every event to a
+Blip shows what Claude Code sessions are doing. Claude Code hooks post every event to a
 small Node **bridge** on 127.0.0.1:7337. The bridge keeps track of the sessions and serves a web
 control panel. It feeds the optional **macOS menu bar app** and the optional **buddy**, an Arduino
 Nano ESP32 with an OLED in a printed head. When the user turns on phone access, it also serves
@@ -36,8 +36,8 @@ committed.
 | Piece | Command | Needs |
 |---|---|---|
 | Bridge, by hand | `make bridge` (installs `node_modules` the first time), or `cd bridge && npm start` | Node 20+. Quit the menu bar app first, or use another port (below) |
-| Menu bar app, compile only | `app/build.sh --no-install` → `build/app/Claude Buddy.app` | Command Line Tools (`swiftc`) |
-| Menu bar app, install | `make app`: compiles, installs `~/Applications/Claude Buddy.app`, copies `bridge/` to `~/Library/Application Support/Claude Buddy/bridge`, records the node in `node-path` there, turns on Start at Login, restarts the app | the same, plus Node |
+| Menu bar app, compile only | `app/build.sh --no-install` → `build/app/Blip.app` | Command Line Tools (`swiftc`) |
+| Menu bar app, install | `make app`: compiles, installs `~/Applications/Blip.app`, copies `bridge/` to `~/Library/Application Support/Claude Buddy/bridge`, records the node in `node-path` there, turns on Start at Login, restarts the app | the same, plus Node |
 | Firmware | `make` (compile), `make upload` (compile and flash), `make monitor`, `make ports` | `arduino-cli`, the `esp32:esp32` core, U8g2, ArduinoJson; a Nano on USB to flash |
 | Screens, without hardware | `make screens` → `build/sim/screens/*.png` and `sheet.png` | a C++ compiler, Python 3, the U8g2 and ArduinoJson sources (`ARDUINO_LIBS` if not in `~/Documents/Arduino/libraries`) |
 | Virtual buddy | `make wasm` → `bridge/buddy.wasm` (committed) | the WASI SDK (`make wasm-sdk` puts it in `build/toolchain`), the U8g2 and ArduinoJson sources |
@@ -69,7 +69,7 @@ BUDDY_PORT=7338 BUDDY_DEVICE=off BUDDY_STATE_FILE=/tmp/buddy-test/state.json nod
 | `BUDDY_USAGE_REFRESH=off` | never run `claude` to refresh the plan figures (the relay test sets it) |
 | `BUDDY_CLAUDE` | the `claude` that `plan-refresh.js` runs, instead of looking for it |
 | `BUDDY_NODE` | the node for `install.sh`, `app/build.sh` and the app (default: `scripts/find-node.sh`) |
-| `BUDDY_PROJECT_URL` | `app/build.sh` only: where the app's *Build a Claude Buddy…* menu item leads (default: `BuddyProjectURL` in `app/Info.plist`, the build guide on GitHub; empty, no menu item) |
+| `BUDDY_PROJECT_URL` | `app/build.sh` only: where the app's *Build a Blip…* menu item leads (default: `BuddyProjectURL` in `app/Info.plist`, the build guide on GitHub; empty, no menu item) |
 
 Feed it events the way the hooks do, and read the result:
 
@@ -84,7 +84,7 @@ curl -s -X POST -d '{"state":"waiting"}' http://127.0.0.1:7338/api/simulate   # 
 The whole API is in [docs/02-bridge.md](docs/02-bridge.md#wire-protocol-bridge--buddy). The bridge
 checks `Host` and `Origin`: use `127.0.0.1:<port>` or `localhost:<port>`.
 
-To see the app against your test bridge: `BUDDY_PORT=7338 "build/app/Claude Buddy.app/Contents/MacOS/ClaudeBuddy"`.
+To see the app against your test bridge: `BUDDY_PORT=7338 "build/app/Blip.app/Contents/MacOS/ClaudeBuddy"`.
 It quits at once if the installed app is running (one copy per bundle id), so only do this when the
 user agrees to quit theirs.
 
@@ -146,6 +146,13 @@ HOME=$H BUDDY_PORT=7338 ./uninstall.sh --purge
 
 ## Boundaries
 
+- **The old name stays in hidden identifiers.** Blip was called Claude Buddy. Existing installs and
+  flashed buddies depend on these, so they keep the old name: the bundle id
+  `local.claude-buddy.menubar` and the executable `ClaudeBuddy`, `~/Library/Application Support/Claude Buddy`,
+  `~/Library/Logs/Claude Buddy.log`, `local.claude-buddy.bridge`, `claude-buddy-bridge.service`,
+  `~/.local/share/claude-buddy`, the `settings.json.claude-buddy-backup-*` files and the firmware's
+  `{"hello":"claude-buddy"}`. Renaming any of them needs a migration. Everything people read says Blip.
+
 - **Never edit the user's `~/.claude/settings.json`** except through `bridge/install-hooks.js` (which
   `install.sh` and `uninstall.sh` call), and only with the user's yes. For tests, use
   `HOME=$(mktemp -d)`. `install-hooks.js` backs the file up, touches only our hooks and writes
@@ -174,4 +181,4 @@ HOME=$H BUDDY_PORT=7338 ./uninstall.sh --purge
 - **No sudo**, in scripts or in instructions you run.
 - **Protocol compatibility**: the first seven heartbeat fields are Anthropic's Hardware Buddy
   format; new fields are optional, so older firmware and older bridges keep working.
-- The repository is `https://github.com/AminAlam/claude-buddy`.
+- The repository is `https://github.com/AminAlam/Blip`.

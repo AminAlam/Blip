@@ -21,7 +21,7 @@ struct PairingLink {
 
     var errorDescription: String? {
       switch self {
-      case .notALink: "That isn't a pairing code from Claude Buddy."
+      case .notALink: "That isn't a pairing code from Blip."
       case .expired: "This pairing code has expired. Make a new one on your Mac."
       case .badRelay: "The relay address in this code isn't secure (it must start with wss://)."
       }

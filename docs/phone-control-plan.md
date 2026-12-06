@@ -78,7 +78,7 @@ A security review found six problems, all fixed:
   - Glanceable status, and one-tap answers to permission requests and questions.
   - End-to-end encryption, free to run.
   - The menu bar face and the desk buddy alongside.
-- **Claude Buddy is already halfway there.** Its hooks see every session in every surface, which is
+- **Blip is already halfway there.** Its hooks see every session in every surface, which is
   exactly what the third-party tools lack (see below).
 
 ## What exists

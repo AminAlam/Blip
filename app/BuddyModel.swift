@@ -57,8 +57,10 @@ struct BuddyState: Decodable, Equatable {
     let lastDuration: Double?
     let mode: String?       // permission mode
     let focused: Bool?
+    let archived: Bool?     // quiet for 12 hours: under "Archived", out of the way (nil from an older bridge)
 
     var name: String { label ?? project }
+    var isArchived: Bool { archived == true }
   }
   /// Which session the buddy shows in detail.
   struct Focus: Decodable, Equatable {
@@ -148,7 +150,7 @@ struct BuddyState: Decodable, Equatable {
   var awayText: String { device.enabled == false ? "Buddy switched off" : "Buddy unplugged" }
 
   var focusSession: Session? {
-    guard let id = focus?.id else { return sessions.first }
+    guard let id = focus?.id else { return sessions.first { !$0.isArchived } }
     return sessions.first { $0.id == id }
   }
 }

@@ -387,17 +387,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
       follow.target = self
       follow.state = following ? .on : .off
       menu.addItem(follow)
-      // a long list keeps the menu short: past nine sessions, the rest go in a submenu
-      let shown = s.sessions.count > 9 ? 8 : 9
-      for session in s.sessions.prefix(shown) {
+      // a long list keeps the menu short: past nine sessions, the rest go in a submenu, and the ones
+      // quiet for 12 hours in another
+      let active = s.sessions.filter { !$0.isArchived }, archived = s.sessions.filter(\.isArchived)
+      let shown = active.count > 9 ? 8 : 9
+      for session in active.prefix(shown) {
         menu.addItem(sessionItem(session, s, following))
       }
-      if s.sessions.count > shown {
+      if active.count > shown {
         let more = NSMenu()
-        for session in s.sessions.dropFirst(shown) { more.addItem(sessionItem(session, s, following)) }
-        let moreItem = NSMenuItem(title: "\(s.sessions.count - shown) More", action: nil, keyEquivalent: "")
+        for session in active.dropFirst(shown) { more.addItem(sessionItem(session, s, following)) }
+        let moreItem = NSMenuItem(title: "\(active.count - shown) More", action: nil, keyEquivalent: "")
         moreItem.submenu = more
         menu.addItem(moreItem)
+      }
+      if !archived.isEmpty {
+        let box = NSMenu()
+        for session in archived { box.addItem(sessionItem(session, s, following)) }
+        let boxItem = NSMenuItem(title: "\(archived.count) Archived", action: nil, keyEquivalent: "")
+        boxItem.toolTip = "Quiet for 12 hours. Pick one to keep the buddy on it, which brings it back."
+        boxItem.submenu = box
+        menu.addItem(boxItem)
       }
     }
 

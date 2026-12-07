@@ -38,6 +38,7 @@ const MODES = ['auto', 'claude', 'sessions', 'clock', 'message', 'stats', 'usage
 const SIMULATIONS = ['sleep', 'idle', 'busy', 'waiting'];
 const STALE_BUSY_MS = 10 * 60_000;        // Stop doesn't fire on Esc: stop showing "working" after 10 min of silence
 const FORGET_SESSION_MS = 3 * 60 * 60_000; // drop sessions we haven't heard from in 3 h
+const ARCHIVE_AFTER_MS = 12 * 60 * 60_000; // an open session quiet this long goes to the archive (see isArchived)
 const FOLLOW_HOLD_MS = 20_000;             // "follow" stays on a session this long after its turn ends, for the summary
 const TIMER_AFTERGLOW_MS = 8000;           // the buddy celebrates the end of a timer this long
 const MIRROR_FPS = 20;                     // screen mirror frame rate while someone watches /api/screen
@@ -242,6 +243,7 @@ async function syncOpenSessions() {
       s.status = 'waiting'; s.detail = 'waiting for you';
     } else {
       s.detail = 'idle';
+      s.updatedAt = Math.min(now, s.since);   // quiet since then, not since we looked: the archive goes by it
     }
     s.transcript = await findTranscript(id, r.cwd);
     if (!s.transcript && r.nameSource === 'user') s.title = cleanTitle(r.name);
@@ -488,12 +490,26 @@ function onHook(ev) {
   push({ done: done ? label(s) : null });
 }
 
+// ------------------------------------------------------------------ the archive
+// A session left open but quiet for 12 hours (a VS Code window from last week) goes to the archive:
+// the buddy, "follow", the menu bar and the phone leave it out of their lists and counts, and the app
+// and the panel keep it under "Archived". Nothing is deleted: its next hook brings it straight back,
+// and so does picking it, for as long as it's the one you picked.
+const isArchived = (s, now = Date.now()) =>
+  s.status === 'idle' && now - s.updatedAt > ARCHIVE_AFTER_MS && s.id !== pinnedId();
+
+// world() without the archive
+function activeWorld() {
+  const now = Date.now();
+  return new Map([...world()].filter(([, s]) => !isArchived(s, now)));
+}
+
 // ------------------------------------------------------------------ focus: which session the buddy shows
 
 // "Follow" goes where you'd look yourself: a session that needs you, else the one you last talked
 // to while it works (and for a moment after, so you can read how it went), else whoever is busy.
 function chooseFollow() {
-  const map = world();
+  const map = activeWorld();
   const list = [...map.values()];
   if (!list.length) return null;
   const waiting = list.filter((s) => s.status === 'waiting').sort((a, b) => b.since - a.since);
@@ -538,7 +554,7 @@ function setFocus(id) {
 
 // Step through: follow -> first session -> ... -> last session -> follow.
 function cycleFocus(step) {
-  const ids = [null, ...byStart(world()).map((s) => s.id)];
+  const ids = [null, ...byStart(activeWorld()).map((s) => s.id)];
   const i = Math.max(0, ids.indexOf(pinnedId()));
   setFocus(ids[(i + (step < 0 ? ids.length - 1 : 1)) % ids.length]);
 }
@@ -551,7 +567,7 @@ const byStart = (map) => [...map.values()].sort((a, b) => a.startedAt - b.starte
 // Buddy heartbeat; the rest (daily counters, "focus", "sess", "hours") is ours. See docs/02-bridge.md.
 function heartbeat() {
   const now = Date.now();
-  const map = world();
+  const map = activeWorld();
   const list = [...map.values()].sort((a, b) => b.updatedAt - a.updatedAt);
   const waiting = list.filter((s) => s.status === 'waiting');
   const busy = list.filter((s) => s.status === 'busy');
@@ -1053,6 +1069,7 @@ function publicSession(s, focusId) {
     lastDuration: s.lastDuration,
     mode: s.mode,
     focused: s.id === focusId,
+    archived: isArchived(s),   // quiet for 12 h: kept out of the way (see isArchived)
   };
 }
 
@@ -1393,6 +1410,7 @@ setInterval(() => {
 }, 5000);
 // "follow" moves on by itself when a hold runs out
 let lastFocusId = null;
+let lastArchived = '';   // ids in the archive at the last sweep
 setInterval(() => {
   const id = focusState().id;
   if (id !== lastFocusId) { lastFocusId = id; push(); }
@@ -1409,6 +1427,9 @@ setInterval(() => {
     }
     if (now - s.updatedAt > FORGET_SESSION_MS && !stillOpen) { sessions.delete(s.id); changed = true; }
   }
+  // a session crossing into the archive changes nothing else: say so
+  const archived = [...sessions.values()].filter((s) => isArchived(s, now)).map((s) => s.id).sort().join(' ');
+  if (archived !== lastArchived) { lastArchived = archived; changed = true; }
   // a session you picked that never came back after a restart
   const pin = settings.focus;
   if (pin && !sessions.has(pin.id) && now - Math.max(pin.at || 0, bootAt) > FORGET_SESSION_MS) { settings.focus = null; changed = true; saveSettings(); }

@@ -190,6 +190,9 @@ final class AppModel {
     links.flatMap { l in (l.state?.sessions ?? []).map { Item(link: l, value: $0) } }
   }
 
+  /// Without the ones quiet for 12 hours, which the bridge puts in the archive.
+  var activeSessions: [Item<Session>] { sessions.filter { !$0.value.isArchived } }
+
   /// Waiting first, then working, then idle (most recent first).
   var sortedSessions: [Item<Session>] {
     func rank(_ s: Session) -> Int { s.isWaiting ? 0 : s.isBusy ? 1 : 2 }

@@ -68,7 +68,9 @@ The icon follows Claude whether or not there is a buddy: it never waits for hard
 - **On the Buddy**: every open session, in the order they were opened, each with what it is doing
   and for how long. Past six the list scrolls (the header gives the count), and the session in
   focus is kept in sight. Click one to **pin** the buddy to it; click it again, or **Follow**, to let the
-  buddy follow the active session again. See [Session focus](#session-focus).
+  buddy follow the active session again. See [Session focus](#session-focus). Sessions quiet for
+  12 hours sit under one **Archived** row at the end, closed until you click it; see
+  [The archive](#the-archive).
 - **Plan usage**: how much of the plan is left (the limit closest to running out, as a number and a
   gauge with a mark for an even pace), when it resets, the other limits, how old the figures are,
   and output tokens for each of the last seven days. Hover a bar for that day's numbers. See
@@ -587,8 +589,12 @@ it. Claude Code keeps its own list of open sessions, one file per running Claude
 - **A session on the list that the bridge doesn't know** shows up at once: idle, or working if the
   list says it is busy. Its name comes from its transcript, as above, and until the transcript has
   one, from the list if you named the session yourself.
-- **A session stays for as long as it is on the list**, however long it is quiet. Sessions that
-  aren't on it (an older Claude Code) are forgotten after 3 hours without an event, as before.
+- **A session stays for as long as it is on the list**, however long it is quiet. After 12 quiet
+  hours it goes to [the archive](#the-archive). Sessions that aren't on the list (an older Claude
+  Code) are forgotten after 3 hours without an event, as before.
+- **A quiet session found on the list** counts as quiet since its status last changed (the list
+  says when), not since the bridge found it: a restart doesn't bring old sessions back out of the
+  archive.
 - **A session that leaves the list** without a `SessionEnd` (a window closed, Claude Code killed) goes
   away after two looks in a row, about 30 s.
 - **Programs that drive Claude Code** (the SDK, `claude -p`, the bridge's own usage refresh) are on the
@@ -599,6 +605,24 @@ From each file the bridge takes the session id, folder, process id, status (`bus
 started and last changed, its name and where the name came from, the kind of program, and, for
 phone access, the inbox socket. It checks that the process is alive and never opens the `.key` files
 next to them.
+
+### The archive
+
+An open session can sit quiet for days: a VS Code window you never closed, a desktop app session
+from last week. After **12 hours** with no hook event and nothing going on (idle, not working, not
+waiting for you), the bridge puts it in the archive (`isArchived` in `server.js`):
+
+- **Left out:** the buddy's session strip and counts (`total` in the heartbeat), the menu bar's
+  "N sessions", **Follow**, and stepping through sessions on the buddy.
+- **Still listed, out of the way:** in the popover, the panel and the phone, under one
+  **Archived** row at the end of the list, closed until you open it, dimmed. In the right-click
+  menu, an **N Archived** submenu.
+- **Nothing is deleted.** The session's next hook brings it straight back (a prompt from the phone
+  too). Picking it keeps it out of the archive for as long as it's the one picked; with **Follow**
+  again it goes back.
+- `/api/state` and the phone get every session, each with `archived` (`true` or `false`); an older
+  app ignores the field and lists them all, as before. The sweep that runs every 30 s pushes the
+  state when a session crosses into the archive, so the lists move without waiting for an event.
 
 ## Wire protocol (bridge → buddy)
 
@@ -676,7 +700,7 @@ The bridge's HTTP side, for anything else you want to build on it:
 
 | Endpoint | What |
 |---|---|
-| `GET /api/state` | settings, `device` (below), `screen` (whose screen `/api/screen` streams: `"buddy"`, `"virtual"`, or `null`), heartbeat, `focus` (`id`, `following`, `pinned`), `sessions` (in the order they were opened: `id`, `label`, `status`, `verb`, `obj`, `icon`, `prompt`, `since`, `tools`, `files`, `todos`, `result`, `lastDuration`, `focused`), `today` (`prompts`, `tools`, `workMs`, `hours`), `usage` (below), recent activity, `doneAt` (last celebration) |
+| `GET /api/state` | settings, `device` (below), `screen` (whose screen `/api/screen` streams: `"buddy"`, `"virtual"`, or `null`), heartbeat, `focus` (`id`, `following`, `pinned`), `sessions` (in the order they were opened: `id`, `label`, `status`, `verb`, `obj`, `icon`, `prompt`, `since`, `tools`, `files`, `todos`, `result`, `lastDuration`, `focused`, `archived`), `today` (`prompts`, `tools`, `workMs`, `hours`), `usage` (below), recent activity, `doneAt` (last celebration) |
 | `GET /api/events` | the same, as server-sent events on every change |
 | `GET /api/screen` | screen frames as server-sent events: `{"fb":…,"c":…}`, from the buddy or, without one, the virtual buddy; `{"fb":null}` when there is neither |
 | `GET /api/device` | `device` as below, plus the buddy's answer to `status` (firmware, frame timing; `null` without a buddy) |

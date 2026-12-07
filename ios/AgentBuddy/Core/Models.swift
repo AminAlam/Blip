@@ -34,8 +34,10 @@ struct Session: Decodable, Identifiable, Hashable {
   var mode: String?
   var inbox: Bool?
   var surface: String?          // terminal | vscode | desktop | jetbrains
+  var archived: Bool? = nil     // quiet for 12 hours: under "Archived" (nil from an older bridge)
 
   var isWaiting: Bool { status == "waiting" }
+  var isArchived: Bool { archived == true }
   var isBusy: Bool { status == "busy" }
   var action: String {
     let v = verb ?? "", o = obj ?? ""

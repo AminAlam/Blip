@@ -377,6 +377,7 @@ final class MacLink: Identifiable {
     case "prompt":
       if let i = s.sessions.firstIndex(where: { $0.id == body["session"] as? String }) {
         s.sessions[i].status = "busy"
+        s.sessions[i].archived = nil   // a prompt brings it back from the archive
         s.sessions[i].prompt = body["text"] as? String
         s.sessions[i].since = s.now
         s.sessions[i].verb = "Thinking"

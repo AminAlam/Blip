@@ -9,10 +9,12 @@ enum Demo {
     let min = 60_000.0
     func session(_ id: String, _ label: String, _ project: String, _ status: String, since: Double, surface: String,
                  verb: String? = nil, obj: String? = nil, icon: String? = nil, prompt: String? = nil,
-                 todos: Todos? = nil, result: String? = nil, last: Double? = nil, tools: Int = 0, files: Int = 0) -> Session {
+                 todos: Todos? = nil, result: String? = nil, last: Double? = nil, tools: Int = 0, files: Int = 0,
+                 archived: Bool = false) -> Session {
       Session(id: id, project: project, label: label, status: status, detail: nil, verb: verb, obj: obj, icon: icon,
               prompt: prompt, startedAt: t - 90 * min, updatedAt: t - since / 2, since: t - since, tools: tools, files: files,
-              todos: todos, result: result, lastDuration: last, mode: "default", inbox: true, surface: surface)
+              todos: todos, result: result, lastDuration: last, mode: "default", inbox: true, surface: surface,
+              archived: archived ? true : nil)
     }
     return MacState(
       mac: "Demo Mac",
@@ -28,6 +30,10 @@ enum Demo {
                 verb: "Answer", obj: "Which cache should the sessions use?", icon: "think", prompt: "sessions are slow, add a cache"),
         session("notes", "Release notes for 0.4", "docs", "idle", since: 14 * min, surface: "terminal",
                 prompt: "write the release notes for 0.4", result: "done", last: 9 * min),
+        session("redirect", "Fix the login redirect", "website", "idle", since: 26 * 60 * min, surface: "vscode",
+                prompt: "the login page sends you back to /home", result: "done", last: 4 * min, archived: true),
+        session("deps", "Update the dependencies", "buddy-firmware", "idle", since: 50 * 60 * min, surface: "terminal",
+                prompt: "update everything that's out of date", result: "done", last: 11 * min, archived: true),
       ],
       requests: [
         Request(id: "r1", session: "api", label: "Rate limits for the public API", at: t - 1 * min, expiresAt: t + 9 * min,

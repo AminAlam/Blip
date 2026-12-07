@@ -205,7 +205,9 @@ The Mac sends `{"t":"state","now":ms,"mac":"<name>","sessions":[…],"requests":
 - It sends it after hello, then at most every 250 ms while something changes, and only when the
   content changed.
 - Sessions are `publicSession` from `server.js`, plus `inbox` (it can take messages) and `surface`
-  (`terminal`, `vscode`, `desktop` or `jetbrains`, from Claude Code's session registry).
+  (`terminal`, `vscode`, `desktop` or `jetbrains`, from Claude Code's session registry). Sessions
+  quiet for 12 hours come with `archived: true`; the app keeps them under **Archived**
+  ([the archive](02-bridge.md#the-archive)).
 - Requests have these fields:
   - `id`, `session`, `label`, `at` and `expiresAt`;
   - `kind`: `permission`, `question` or `plan`;

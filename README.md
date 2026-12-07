@@ -32,6 +32,8 @@ shows you at a glance:
   you're following another session. Without a buddy on the desk, the menu bar app also sends a
   notification, unless you answer within a few seconds.
 - **Every session at once:** follow the active one automatically, or pin the one you care about.
+  Sessions left open but quiet for 12 hours move to an archive, out of the way, and come back as
+  soon as you use them again.
 - **How much of your plan is left:** the limit closest to running out, when it resets, and a chart
   of the last seven days.
 - **From your phone (early, optional):** with the Agent Buddy app you can approve commands, answer

@@ -128,6 +128,8 @@ func elapsed(_ ms: Double) -> String {
   if s < 60 { return "\(s) s" }
   let m = s / 60
   if m < 60 { return "\(m) min" }
+  if m >= 48 * 60 { return "\(m / 1440) days" }
+  if m >= 24 * 60 { return "\(m / 60) h" }
   return m % 60 == 0 ? "\(m / 60) h" : "\(m / 60) h \(m % 60) min"
 }
 

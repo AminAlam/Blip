@@ -6,6 +6,7 @@ struct HomeView: View {
   @Environment(AppModel.self) private var model
   @Environment(\.colorScheme) private var scheme
   @State private var showSettings = false
+  @State private var showArchived = false
   @State private var path = NavigationPath()
 
   var body: some View {
@@ -44,7 +45,10 @@ struct HomeView: View {
   }
 
   @ViewBuilder private var sessions: some View {
-    let list = model.sortedSessions
+    // sessions quiet for 12 hours are in the archive (the bridge decides), closed until you open it
+    let all = model.sortedSessions
+    let list = all.filter { !$0.value.isArchived }
+    let archived = all.filter { $0.value.isArchived }
     VStack(spacing: 10) {
       SectionTitle(text: "Sessions", count: list.count)
       if list.isEmpty {
@@ -53,25 +57,53 @@ struct HomeView: View {
             BuddyFace(mood: model.anyConnected ? .sleep : .offline, size: 44)
             VStack(alignment: .leading, spacing: 4) {
               Text(model.anyConnected ? "All quiet" : "Not connected").font(.headline).fontDesign(.rounded)
-              Text(model.anyConnected
-                   ? "Sessions you start in the terminal, VS Code or the desktop app show up here."
-                   : "Your Mac shows up when it's awake and Blip is running.")
+              Text(!model.anyConnected ? "Your Mac shows up when it's awake and Blip is running."
+                   : archived.isEmpty ? "Sessions you start in the terminal, VS Code or the desktop app show up here."
+                   : "Nothing is going on. The quiet sessions are in the archive.")
                 .font(.subheadline).foregroundStyle(.secondary)
             }
           }
         }
       } else {
-        VStack(spacing: 0) {
-          ForEach(Array(list.enumerated()), id: \.element.id) { i, item in
-            NavigationLink(value: SessionRef(item)) { SessionRow(item: item) }
-              .buttonStyle(.plain)
-            if i < list.count - 1 { Divider().padding(.leading, 66) }
+        card(list)
+      }
+      if !archived.isEmpty {
+        Button { withAnimation(.snappy) { showArchived.toggle() } } label: {
+          HStack(spacing: 8) {
+            Image(systemName: "archivebox")
+            Text("Archived")
+            Text("\(archived.count)").monospacedDigit().foregroundStyle(.tertiary)
+            Spacer()
+            Image(systemName: "chevron.down").font(.caption.weight(.semibold))
+              .rotationEffect(.degrees(showArchived ? 180 : 0))
           }
+          .font(.subheadline.weight(.medium))
+          .foregroundStyle(.secondary)
+          .padding(.horizontal, 4)
+          .padding(.vertical, 6)
+          .contentShape(Rectangle())
         }
-        .background(Surface.card(scheme), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Surface.line(scheme)) }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Archived, \(archived.count) session\(archived.count == 1 ? "" : "s"), quiet for 12 hours")
+        .accessibilityValue(showArchived ? "Shown" : "Hidden")
+        if showArchived {
+          card(archived).opacity(0.75)
+            .transition(.opacity.combined(with: .move(edge: .top)))
+        }
       }
     }
+  }
+
+  private func card(_ list: [Item<Session>]) -> some View {
+    VStack(spacing: 0) {
+      ForEach(Array(list.enumerated()), id: \.element.id) { i, item in
+        NavigationLink(value: SessionRef(item)) { SessionRow(item: item) }
+          .buttonStyle(.plain)
+        if i < list.count - 1 { Divider().padding(.leading, 66) }
+      }
+    }
+    .background(Surface.card(scheme), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    .overlay { RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Surface.line(scheme)) }
   }
 }
 
@@ -91,7 +123,7 @@ struct FleetHeader: View {
     if !model.requests.isEmpty { return .waiting }
     if !model.anyConnected { return .offline }
     if model.sessions.contains(where: { $0.value.isBusy }) { return .busy }
-    if model.sessions.isEmpty { return .sleep }
+    if model.activeSessions.isEmpty { return .sleep }
     return .idle
   }
 
@@ -102,7 +134,7 @@ struct FleetHeader: View {
     var parts: [String] = []
     if waiting > 0 { parts.append("\(waiting) need\(waiting == 1 ? "s" : "") you") }
     if busy > 0 { parts.append("\(busy) working") }
-    if parts.isEmpty { return model.sessions.isEmpty ? "No sessions" : "All done" }
+    if parts.isEmpty { return model.activeSessions.isEmpty ? "No sessions" : "All done" }
     return parts.joined(separator: " · ")
   }
 

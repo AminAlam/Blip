@@ -28,6 +28,7 @@ final class PopoverForm: ObservableObject {
   @Published var animateIcon = MenuBarFace.animate
   @Published var notify: [Notifier.Kind: Bool] = [:]   // switched while the popover is open
   @Published var hovered: String?  // the session row under the pointer
+  @Published var showArchived = false
 }
 
 /// "2:34", or "1h02" from an hour on: the same as on the buddy.
@@ -36,11 +37,11 @@ func clockText(_ seconds: Double) -> String {
   return s >= 3600 ? String(format: "%dh%02d", s / 3600, s / 60 % 60) : String(format: "%d:%02d", s / 60, s % 60)
 }
 
-/// "now", "12m", "3h"
+/// "now", "12m", "3h", "2d"
 func agoText(_ seconds: Double) -> String {
   let s = max(0, Int(seconds))
   if s < 60 { return "now" }
-  return s < 3600 ? "\(s / 60)m" : "\(s / 3600)h"
+  return s < 3600 ? "\(s / 60)m" : s < 86400 ? "\(s / 3600)h" : "\(s / 86400)d"
 }
 
 /// Tokens the way the buddy writes them: "855k", "4.0M", "12M".
@@ -461,15 +462,20 @@ struct SessionPicker: View {
   private let rowHeight: CGFloat = 26
   private let rowGap: CGFloat = 3
 
+  /// Sessions quiet for 12 hours go in the archive (the bridge decides): one row, closed until you open it
+  private var active: [BuddyState.Session] { state.sessions.filter { !$0.isArchived } }
+  private var archived: [BuddyState.Session] { state.sessions.filter(\.isArchived) }
+  private var rowCount: Int { active.count + (archived.isEmpty ? 0 : 1 + (form.showArchived ? archived.count : 0)) }
+
   var body: some View {
     let following = state.focus?.following ?? true
     VStack(alignment: .leading, spacing: 3) {
       HStack(spacing: 6) {
         Text(state.hardware == .live ? "ON THE BUDDY" : "SESSIONS").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-        if state.sessions.count > maxRows {
-          Text("\(state.sessions.count)").font(.system(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
+        if rowCount > maxRows {
+          Text("\(active.count)").font(.system(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
             .monospacedDigit()
-            .help("\(state.sessions.count) sessions: scroll the list to see them all")
+            .help("\(active.count) session\(active.count == 1 ? "" : "s"): scroll the list to see them all")
         }
         Spacer()
         Button { model.setFocus(nil) } label: {
@@ -490,8 +496,16 @@ struct SessionPicker: View {
       ScrollViewReader { proxy in
         ScrollView(.vertical) {
           VStack(spacing: rowGap) {
-            ForEach(state.sessions) { s in
+            ForEach(active) { s in
               row(s, following: following).id(s.id)
+            }
+            if !archived.isEmpty {
+              archiveRow.id("archive")
+              if form.showArchived {
+                ForEach(archived) { s in
+                  row(s, following: following).id(s.id).opacity(0.7)
+                }
+              }
             }
           }
         }
@@ -506,15 +520,43 @@ struct SessionPicker: View {
 
   /// Every row while they fit; past maxRows, maxRows and half of the next, so the cut row says there is more.
   private var listHeight: CGFloat {
-    let n = state.sessions.count
+    let n = rowCount
     let rows = CGFloat(min(n, maxRows))
     let full = rows * rowHeight + max(0, rows - 1) * rowGap
     return n > maxRows ? full + rowGap + rowHeight / 2 : full
   }
 
   private func reveal(_ id: String?, _ proxy: ScrollViewProxy) {
-    guard let id, state.sessions.count > maxRows else { return }
+    guard let id, rowCount > maxRows else { return }
     proxy.scrollTo(id)
+  }
+
+  /// "Archived 3": click to show or hide the sessions that have been quiet for 12 hours
+  private var archiveRow: some View {
+    let hovered = form.hovered == "archive"
+    return Button { withAnimation(.easeOut(duration: 0.15)) { form.showArchived.toggle() } } label: {
+      HStack(spacing: 8) {
+        Image(systemName: "archivebox").font(.system(size: 10)).foregroundStyle(.secondary).frame(width: 11)
+        Text("Archived").foregroundStyle(.secondary)
+        Text("\(archived.count)").foregroundStyle(.tertiary).monospacedDigit()
+        Spacer(minLength: 4)
+        Image(systemName: form.showArchived ? "chevron.up" : "chevron.down")
+          .font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)
+          .frame(width: 12)
+      }
+      .font(.callout)
+      .padding(.horizontal, 8)
+      .frame(height: rowHeight)
+      .background(hovered ? Color.primary.opacity(0.06) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .onHover { inside in
+      if inside { form.hovered = "archive" } else if form.hovered == "archive" { form.hovered = nil }
+    }
+    .help("Sessions that have been quiet for 12 hours. One comes back as soon as Claude Code works in it again, or while you keep the details on it.")
+    .accessibilityLabel("Archived, \(archived.count) session\(archived.count == 1 ? "" : "s")")
+    .accessibilityValue(form.showArchived ? "shown" : "hidden")
   }
 
   private func row(_ s: BuddyState.Session, following: Bool) -> some View {

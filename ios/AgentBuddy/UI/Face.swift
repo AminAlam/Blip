@@ -7,7 +7,8 @@ enum Mood: Equatable {
   case idle, busy, waiting, done, sleep, offline
 
   init(_ s: Session) {
-    if s.isWaiting { self = .waiting } else if s.isBusy { self = .busy } else if s.result == "done" { self = .done } else { self = .idle }
+    if s.isWaiting { self = .waiting } else if s.isBusy { self = .busy } else if s.isArchived { self = .sleep }
+    else if s.result == "done" { self = .done } else { self = .idle }
   }
 }
 

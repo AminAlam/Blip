@@ -7,23 +7,25 @@ Blip shows what Claude Code sessions are doing. Claude Code hooks post every eve
 small Node **bridge** on 127.0.0.1:7337. The bridge keeps track of the sessions and serves a web
 control panel. It feeds the optional **macOS menu bar app** and the optional **buddy**, an Arduino
 Nano ESP32 with an OLED in a printed head. When the user turns on phone access, it also serves
-**Agent Buddy**, the iPhone app. The bridge reaches the app through a **relay** on Cloudflare that
-the user runs, and the messages between them are end-to-end encrypted. The README explains the pieces; `docs/` has the build
+the **phone app**: a web app that the relay serves (`relay/app`), for iPhone and Android, and the
+optional native iPhone app, **Agent Buddy**. The bridge reaches them through a **relay** on
+Cloudflare that the user runs, and the messages between them are end-to-end encrypted. The README explains the pieces; `docs/` has the build
 guide (`hardware.md`) and the design notes, one file per piece.
 
 ## Layout
 
 | Path | What | Language |
 |---|---|---|
-| `bridge/` | The bridge: `server.js` (hooks, sessions, HTTP API, serial link to the buddy), `usage.js` (plan usage and token counts, read-only), `plan-refresh.js` (asks Claude Code for fresh plan figures: `claude -p` with one `get_usage` request), `virtual.js` + `buddy.wasm` (the virtual buddy: the firmware, compiled to WebAssembly, whose screen shows when no buddy is plugged in), `public/index.html` (control panel), `install-hooks.js` (the only code that edits `~/.claude/settings.json`), `claude-sessions.js` (Claude Code's own list of open sessions, read-only), `remote.js` (phone access: the relay link, pairing, held permission requests, the session inboxes), `e2e.js` (its crypto, matched by the app's `E2E.swift`) | Node 20+ (phone access needs 22+, for the built-in WebSocket), ES modules, one optional dependency (`serialport`) |
+| `bridge/` | The bridge: `server.js` (hooks, sessions, HTTP API, serial link to the buddy), `usage.js` (plan usage and token counts, read-only), `plan-refresh.js` (asks Claude Code for fresh plan figures: `claude -p` with one `get_usage` request), `virtual.js` + `buddy.wasm` (the virtual buddy: the firmware, compiled to WebAssembly, whose screen shows when no buddy is plugged in), `public/index.html` (control panel), `install-hooks.js` (the only code that edits `~/.claude/settings.json`), `claude-sessions.js` (Claude Code's own list of open sessions, read-only), `remote.js` (phone access: the relay link, pairing, held permission requests, the session inboxes, conversations, starting and stopping sessions), `e2e.js` (its crypto, matched by the app's `E2E.swift`), `conversation.js` (a session's conversation from its transcript, with secrets hidden; search, the summary since you left), `workspace.js` (`git` changes, pictures from the phone, `claude --bg` to start, resume and stop sessions, keep-awake), `passkey.js` (checks the phone's WebAuthn signatures), `relay-check.js` + `web-app.json` (is the relay serving the web app this bridge expects) | Node 20+ (phone access needs 22+, for the built-in WebSocket), ES modules, one optional dependency (`serialport`) |
 | `app/` | The menu bar app: `ClaudeBuddy.swift` (app, menu, runs the bridge), `NodeFinder.swift` (which node runs the bridge), `BuddyModel.swift` (state from the bridge), `MenuBarFace.swift`, `FaceHead.swift`, `PopoverView.swift`, `LoginItem.swift`, `PhoneAccess.swift` (the Phone Access menu and the pairing window), `Notifier.swift` (notifications when a session needs you); `build.sh` | Swift, built with `swiftc` alone (no Xcode project) |
-| `relay/` | The relay: `src/index.js` (a Worker, one Durable Object per Mac, push notifications), `wrangler.toml`; `test/e2e.test.mjs` (bridge, relay and a scripted phone, end to end) | JavaScript (Cloudflare Workers), wrangler |
+| `relay/` | The relay: `src/index.js` (a Worker, one Durable Object per Mac, push notifications, serves the web app with its security headers, `Keys`: the relay's Web Push key pair), `src/webpush.js` (Web Push: RFC 8291 encryption and the VAPID signature), `wrangler.toml`; `hash-app.mjs` (writes `bridge/web-app.json`); `test/e2e.test.mjs` (bridge, relay, a scripted phone and the web app's core, end to end), `test/shots.mjs` (the web app's screens in Chromium) | JavaScript (Cloudflare Workers), wrangler |
+| `relay/app/` | The web app, the main phone app: `index.html`, `app.js` (the screens, plain DOM), `chat.js` (a conversation on screen: Markdown to elements, tool cards), `app.css`, `sw.js` (the service worker: notifications, answering from them, the share target, starting offline), `core/buddy.js` + `buddy.wasm` (the buddy's firmware running in the page, a copy of `bridge/buddy.wasm`), `core/e2e.js` (the phone's crypto in WebCrypto, matched by `bridge/e2e.js`), `core/link.js` (the link to each Mac), `core/store.js` (IndexedDB: the Macs, non-extractable keys, settings), `core/demo.js`; `icons/` (from `tools/web_icons.swift`), `vendor/jsQR.js` (the QR reader, Apache-2.0) | Plain JavaScript, no build step; classic scripts on one `Blip` global, so the page, the service worker and the Node test all load them |
 | `ios/` | Agent Buddy: `AgentBuddy/Core` (crypto, pairing, the link to each Mac), `AgentBuddy/UI` (SwiftUI), `AgentBuddy/App` (iOS only), `NotificationService/`, `Config/`; `Tools/check.sh` (compiles Core and UI for macOS, renders the screens, builds the interop test) | Swift, SwiftUI, iOS 17; Xcode 16 for the app itself |
 | `firmware/buddy/` | The buddy's firmware: the screens and the JSON line protocol | Arduino C++ (ESP32-S3, U8g2, ArduinoJson) |
 | `firmware/sim/` | The same firmware compiled for the Mac, to draw screens without hardware (`sim.cpp`, `build.sh`), and to WebAssembly for the virtual buddy (`virtual.cpp`, `wasm.sh` → `bridge/buddy.wasm`) | C++ |
 | `firmware/hw_test/` | Wiring smoke test | Arduino C++ |
 | `case/` | The printed head: `buddy_case.scad`, `render.sh`, `check.sh` (collision checks), `bambu_project.py`, `export.sh`; `case/print/` is the committed printable set | OpenSCAD, Python |
-| `tools/` | Screenshots and media: `screens.py` (simulator), `shot.py` (the real buddy, via the bridge), `make_media.sh` (the README's animations in `docs/media`); `notifier_test.swift` (the app's notification rules) | Python, sh, Swift |
+| `tools/` | Screenshots and media: `screens.py` (simulator), `shot.py` (the real buddy, via the bridge), `make_media.sh` (the README's animations in `docs/media`); `notifier_test.swift` (the app's notification rules); `web_icons.swift` (the web app's icons) | Python, sh, Swift |
 | `scripts/` | `find-node.sh` (picks the node for the installer and `make app`), `lib.sh` (paths shared by the two scripts below) | sh, bash |
 | `install.sh`, `uninstall.sh` | The installer and uninstaller (macOS and Linux) | bash 3.2 compatible |
 | `docs/` | `01-wiring.md`, `02-bridge.md` (bridge, app, API, protocol), `03-case.md`, `04-screens.md`, `05-phone.md` (phone access: design, security, protocol), `hardware.md` (build your own); `phone-control-plan.md` (how phone access was chosen, and what's next) | |
@@ -40,10 +42,11 @@ committed.
 | Menu bar app, install | `make app`: compiles, installs `~/Applications/Blip.app`, copies `bridge/` to `~/Library/Application Support/Claude Buddy/bridge`, records the node in `node-path` there, turns on Start at Login, restarts the app | the same, plus Node |
 | Firmware | `make` (compile), `make upload` (compile and flash), `make monitor`, `make ports` | `arduino-cli`, the `esp32:esp32` core, U8g2, ArduinoJson; a Nano on USB to flash |
 | Screens, without hardware | `make screens` → `build/sim/screens/*.png` and `sheet.png` | a C++ compiler, Python 3, the U8g2 and ArduinoJson sources (`ARDUINO_LIBS` if not in `~/Documents/Arduino/libraries`) |
-| Virtual buddy | `make wasm` → `bridge/buddy.wasm` (committed) | the WASI SDK (`make wasm-sdk` puts it in `build/toolchain`), the U8g2 and ArduinoJson sources |
+| Virtual buddy | `make wasm` → `bridge/buddy.wasm` and its copy `relay/app/buddy.wasm` (both committed) | the WASI SDK (`make wasm-sdk` puts it in `build/toolchain`), the U8g2 and ArduinoJson sources |
 | Case | `make case` (preview PNGs, STLs and Bambu Studio projects in `build/case`, then `case/export.sh`, which copies a default build to `case/print/`, the committed printable set); `case/check.sh` (collisions) | OpenSCAD (`brew install --cask openscad@snapshot`), Python 3; Bambu Studio in `/Applications` for the `.3mf` projects |
 | Installer | `./install.sh --dry-run`; tests in a throwaway home, below | bash, curl, Node |
 | Relay | `cd relay && npm install`, then `npm test` (end to end, on spare ports), `npm run dev` (local relay on 8787); `npx wrangler deploy` only with the user's Cloudflare login and their yes | Node 22+, wrangler (in `relay/node_modules`) |
+| Web app | Nothing to build: the relay serves `relay/app` as it is. `npm run dev` in `relay/`, then `http://127.0.0.1:8787` in a browser on this machine. `node test/shots.mjs` → `build/web/shots/*.png`. Icons: `swiftc -O -o build/web_icons tools/web_icons.swift && build/web_icons relay/app/icons` | A browser; Chrome or any Chromium over CDP for the shots |
 | iPhone app | `ios/Tools/check.sh` → `build/ios/shots/*.png` and `build/ios/interop`; the app itself: open `ios/AgentBuddy.xcodeproj` in Xcode | Command Line Tools for the check; Xcode 16 and an Apple team for the app |
 
 The menu bar app runs a **copy** of the bridge (macOS keeps background apps out of `~/Documents`).
@@ -67,7 +70,9 @@ BUDDY_PORT=7338 BUDDY_DEVICE=off BUDDY_STATE_FILE=/tmp/buddy-test/state.json nod
 | `BUDDY_STATE_FILE` | settings file; `usage.json` goes next to it (default: `bridge/.state.json`, with `bridge/.usage.json`) |
 | `BUDDY_SERIAL` | use this serial port instead of looking for the Nano's USB ID |
 | `BUDDY_USAGE_REFRESH=off` | never run `claude` to refresh the plan figures (the relay test sets it) |
-| `BUDDY_CLAUDE` | the `claude` that `plan-refresh.js` runs, instead of looking for it |
+| `BUDDY_CLAUDE` | the `claude` that `plan-refresh.js` runs, and phone access starts and stops sessions with, instead of looking for it |
+| `BUDDY_CAFFEINATE` | the `caffeinate` that keeps the Mac awake while sessions work (default `/usr/bin/caffeinate`; setting it turns keep-awake on outside macOS too, for tests) |
+| `BUDDY_WEB_APP` | the file of web app hashes the bridge checks the relay against (default `bridge/web-app.json`) |
 | `BUDDY_NODE` | the node for `install.sh`, `app/build.sh` and the app (default: `scripts/find-node.sh`) |
 | `BUDDY_PROJECT_URL` | `app/build.sh` only: where the app's *Build a Blip…* menu item leads (default: `BuddyProjectURL` in `app/Info.plist`, the build guide on GitHub; empty, no menu item) |
 
@@ -127,7 +132,8 @@ HOME=$H BUDDY_PORT=7338 ./uninstall.sh --purge
   `tools/shot.py` screenshots the buddy through the bridge (the virtual one when none is plugged in).
 - **The virtual buddy follows the firmware**: after any change to `firmware/buddy/` (or to
   `firmware/sim/Arduino.h`, `U8g2lib.h`, `virtual.cpp`), run `make wasm` and commit the new
-  `bridge/buddy.wasm` with the change; otherwise the popover without a buddy shows the old firmware.
+  `bridge/buddy.wasm` and `relay/app/buddy.wasm` with the change; otherwise the popover without a
+  buddy, and the phone, show the old firmware. Then `node relay/hash-app.mjs` (below).
   The build is reproducible: an unchanged firmware gives the same bytes. The bridge logs the
   firmware version it runs at start (`virtual buddy running (firmware …)`).
 - **Case**: `case/check.sh`; every `fit` and `clearance` line must be empty or touching.
@@ -138,7 +144,20 @@ HOME=$H BUDDY_PORT=7338 ./uninstall.sh --purge
   - `cd relay && npm test` must pass every check.
   - After touching `ios/`, also run `ios/Tools/check.sh`, then
     `npm test -- --swift ../build/ios/interop`, and look at the screens in `build/ios/shots`.
-  - `e2e.js` and `E2E.swift` must agree byte for byte. The interop test is what proves it.
+  - After touching `relay/app/`, run `node relay/hash-app.mjs` and commit `bridge/web-app.json`
+    with the change: the bridge compares the deployed app with it, and holds back conversations and
+    new sessions while they differ (`npm test` fails if it's out of date). Deploy the relay before
+    the users' bridges update, or their phones see "held back" until it's deployed.
+  - After touching `relay/app/`, also run `node test/shots.mjs` and look at the screens in
+    `build/web/shots`. It needs a Chromium: on a machine short of memory, use one elsewhere with
+    `--cdp <url> --listen 0.0.0.0 --port <p>`, and forward that port to this machine where the
+    browser runs, so the page is `http://localhost:<p>` (WebCrypto and service workers need a
+    secure context).
+  - `bridge/e2e.js`, `E2E.swift` and `relay/app/core/e2e.js` must agree byte for byte. The relay
+    test (for the web app's core) and the interop test (for the Swift) are what prove it.
+  - The web app builds everything on screen from text nodes, never from HTML strings, and loads
+    nothing from anywhere but the relay. Keep it that way: the relay's Content-Security-Policy
+    (`asset()` in `relay/src/index.js`) allows nothing else.
   - Without Xcode the iOS-only files (`ios/AgentBuddy/App`, `ios/NotificationService`) aren't
     compiled. Say so rather than claiming the app builds.
 - Claims in the docs about CPU, timing or behaviour come from measurements; measure again when you
@@ -166,14 +185,27 @@ HOME=$H BUDDY_PORT=7338 ./uninstall.sh --purge
     the bridge.
   - With phone access, the bridge connects to the user's relay, but only after the user turns it on.
   - Everything it sends there is sealed for paired phones (`e2e.js`). The exceptions are the
-    handshake's public keys and, for a push, the phone's push token, the kind of request and its
-    random ID.
+    handshake's public keys and, for a push, the phone's push token or Web Push subscription.
   - Don't add plaintext fields to relay frames. Don't add a default relay that someone else runs.
   - The bridge reads one value out of `~/.claude.json`, and token counts and session names
-    (`ai-title`, `custom-title` records) from the transcripts: never message content, never
-    credentials, never written. It also reads `~/.claude/sessions/*.json` (never the `.key` files),
-    Claude Code's list of open sessions, to show the quiet ones and, for phone access, to find each
+    (`ai-title`, `custom-title` records) from the transcripts; never credentials, and it never
+    writes any of them. It also reads `~/.claude/sessions/*.json` (never the `.key` files), Claude
+    Code's list of open sessions, to show the quiet ones and, for phone access, to find each
     session's inbox. See [Security](docs/02-bridge.md#security).
+  - Message content leaves the Mac only for **conversations on phones**, a switch that is off until
+    the user turns it on in the app (or `POST /api/remote {"conversations": true}`). Then
+    `conversation.js` reads the transcripts and `workspace.js` runs `git` in a session's folder, for
+    paired phones only, sealed, with `redact()` hiding keys and passwords first. Keep every new
+    read behind `need('read')` in `remote.js`, and every new kind of item through `redact()`.
+  - **Starting sessions from phones** is a second switch, off by default (`startSessions`). The
+    bridge starts `claude --bg` only in a folder Claude Code has worked in (`folders()`), with
+    `manual`, `acceptEdits` or `plan`, never `bypassPermissions` or `--dangerously-skip-permissions`,
+    the prompt after `--`, and logs each one to `remote-log.jsonl`. Keep all three.
+  - Both switches also wait for `relay-check.js`: if the relay serves a web app other than the one in
+    `bridge/web-app.json`, they're held back.
+  - A phone with a passkey (`passkey.js`) signs, for this Mac, every approval, starting or
+    resuming a session, and changing its passkey. Anything new of that weight goes through
+    `needPasskey()` too.
 - **Serial ports**: nothing is written to a port that hasn't answered the hello, apart from the
   hello itself. One port, one owner: don't open the buddy's port while a bridge has it.
 - **The user's running setup**: their app and bridge on 7337 and their buddy are in use. Don't stop,

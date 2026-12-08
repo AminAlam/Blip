@@ -536,7 +536,12 @@ posts to `/hook/permission` and lets the bridge answer.
   dialog works as usual.
 
 `--check` says when an install is missing this hook (installed before it existed). Running the
-installer again adds it.
+installer again adds it; the menu bar app's **Phone Access** menu offers to, after asking.
+
+The bridge also notices it: Claude Code runs both hooks for each request, so a `PermissionRequest`
+that comes to `/hook` with nothing at `/hook/permission` within 4 seconds means the session lacks
+it. That session gets `macOnly: true`, and `remote.approvalHook` in `/api/state` turns `false` (and
+`true` again once a request comes with it). A session keeps the hooks it started with.
 
 `./install.sh` adds them, after showing the change and asking (see
 [INSTALL.md, step 4](../INSTALL.md#4-ask-before-connecting-claude-code-the-hooks)), and
@@ -548,7 +553,10 @@ node bridge/install-hooks.js --dry-run     # print the resulting settings.json; 
 node bridge/install-hooks.js               # add the hooks (backs the file up first)
 node bridge/install-hooks.js --check       # are they there? (exit 0: yes)
 node bridge/install-hooks.js --uninstall   # remove only ours
+node bridge/install-hooks.js --stop-hook   # also the phone's stop hook ([05-phone.md](05-phone.md#set-it-up)); --no-stop-hook removes it
 ```
+
+The stop hook, once added, stays through later runs until `--no-stop-hook`.
 
 It uses `BUDDY_PORT` (default 7337) for the address the hooks report to.
 
@@ -700,7 +708,7 @@ The bridge's HTTP side, for anything else you want to build on it:
 
 | Endpoint | What |
 |---|---|
-| `GET /api/state` | settings, `device` (below), `screen` (whose screen `/api/screen` streams: `"buddy"`, `"virtual"`, or `null`), heartbeat, `focus` (`id`, `following`, `pinned`), `sessions` (in the order they were opened: `id`, `label`, `status`, `verb`, `obj`, `icon`, `prompt`, `since`, `tools`, `files`, `todos`, `result`, `lastDuration`, `focused`, `archived`), `today` (`prompts`, `tools`, `workMs`, `hours`), `usage` (below), recent activity, `doneAt` (last celebration) |
+| `GET /api/state` | settings, `device` (below), `screen` (whose screen `/api/screen` streams: `"buddy"`, `"virtual"`, or `null`), heartbeat, `focus` (`id`, `following`, `pinned`), `sessions` (in the order they were opened: `id`, `label`, `status`, `verb`, `obj`, `icon`, `prompt`, `since`, `tools`, `files`, `todos`, `result`, `lastDuration`, `focused`, `archived`, `macOnly`: its approvals can't reach a phone), `today` (`prompts`, `tools`, `workMs`, `hours`), `usage` (below), recent activity, `doneAt` (last celebration) |
 | `GET /api/events` | the same, as server-sent events on every change |
 | `GET /api/screen` | screen frames as server-sent events: `{"fb":…,"c":…}`, from the buddy or, without one, the virtual buddy; `{"fb":null}` when there is neither |
 | `GET /api/device` | `device` as below, plus the buddy's answer to `status` (firmware, frame timing; `null` without a buddy) |
@@ -713,8 +721,10 @@ The bridge's HTTP side, for anything else you want to build on it:
 | `POST /api/simulate` | `{"state":"sleep|idle|busy|waiting|done|peek|live"}`: Try the faces |
 | `POST /hook` | Claude Code hook events |
 | `POST /hook/permission` | Claude Code's `PermissionRequest` HTTP hook (above). Answers `{}` (no decision) unless phone access is on with a phone connected; then it holds the request until the phone answers |
-| `GET /api/remote` | phone access: `enabled`, `relay`, `online`, `error`, `name`, `pairing` (`{"expiresAt":…}` while a code is open), `devices` (`id`, `name`, `addedAt`, `lastSeen`, `online`, `push`), `waiting` (requests held for a phone). `/api/state` has a shorter form, as `remote` |
-| `POST /api/remote` | any of `{"enabled":true,"relay":"wss://…","name":"Studio"}`. The relay may be given as `https://`; it is stored as `wss://` |
+| `POST /hook/pretool` | the optional stop hook, a synchronous `PreToolUse` HTTP hook. Counts as a `PreToolUse` event, and answers `{}` unless a phone asked to stop that session in the last 10 minutes: then, once, it refuses the tool call and ends the turn (`continue: false`) |
+| `GET /api/remote` | phone access: `enabled`, `relay`, `online`, `error`, `name`, `pairing` (`{"expiresAt":…}` while a code is open), `devices` (`id`, `name`, `addedAt`, `lastSeen`, `online`, `push`), `waiting` (requests held for a phone). `/api/state` has a shorter form, as `remote`, with `approvalHook` (`false` when Claude Code's last request came without the phone's hook, `null` before any) |
+| `POST /api/remote` | any of `{"enabled":true,"relay":"wss://…","name":"Studio"}`, and the switches `conversations`, `startSessions` and `keepAwake` (true or false). The relay may be given as `https://`; it is stored as `wss://` |
+| `POST /api/remote/check` | `{}` checks again that the relay serves the expected web app; `GET /api/remote` has the result as `check` (`ok`, `error`, `changed`, `at`) |
 | `POST /api/remote/pair` | `{}` opens a pairing code and returns `{"link":"agentbuddy://pair/…","expiresAt":…}` (one phone, 10 minutes); `{"close":true}` cancels it |
 | `POST /api/remote/devices` | `{"remove":"<device id>"}` forgets a phone and disconnects it |
 
@@ -771,7 +781,7 @@ The bridge listens on `127.0.0.1` only. It rejects requests whose `Host` header 
 `127.0.0.1:7337` or `localhost:7337` (or the port from `BUDDY_PORT`; this blocks DNS rebinding),
 and POSTs that carry another site's `Origin`, so a web page can't drive your buddy. Tool summaries
 (commands, file names) only travel from Claude Code to the bridge to the USB cable; nothing leaves
-the machine.
+the machine, unless you turn phone access on (below).
 
 The bridge opens a serial port only if it has the Nano ESP32's USB ID (or is named by
 `BUDDY_SERIAL`), writes one question to it, and streams to it only after the firmware's answer; see
@@ -786,12 +796,17 @@ does not call Anthropic itself, and keeps no account details and no message cont
 plan figures fresh it runs `claude` in the background, which fetches them with its own login as
 `/usage` does; see [How fresh the figures are](#how-fresh-the-figures-are).
 
+With phone access on, two switches go further, each off until you turn it on: **See Conversations**
+reads a session's transcript (and runs `git` in its folder) when a paired phone asks, and **Start
+Sessions** runs `claude --bg` for one. Neither keeps anything.
+
 **Phone access** is the one thing that makes the bridge talk to anything outside the machine. It is
 off until you turn it on.
 
 - With it on, the bridge connects to the relay you deployed and gave it.
 - Everything it sends there is end-to-end encrypted to phones you paired with a QR code.
 - To find each session's inbox, it uses Claude Code's list of open sessions, above.
+- It fetches the web app's files from the relay, to check they're the ones in `web-app.json`.
 - Its keys and paired phones are in `remote.json`, next to `state.json`, mode 0600.
 - Everything a phone did is recorded in `remote-log.jsonl`.
 

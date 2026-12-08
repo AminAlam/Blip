@@ -36,9 +36,14 @@ shows you at a glance:
   soon as you use them again.
 - **How much of your plan is left:** the limit closest to running out, when it resets, and a chart
   of the last seven days.
-- **From your phone (early, optional):** with the Agent Buddy app you can approve commands, answer
-  Claude's questions and send messages to your sessions from anywhere. The messages are end-to-end
-  encrypted and go through a relay that you run for free on Cloudflare. See
+- **From your phone (early, optional):** approve commands, answer Claude's questions, send
+  messages and pictures to your sessions and stop them, from anywhere, with notifications when a
+  session needs you or a long task finishes. Turn on more on the Mac, and the phone also shows each
+  conversation live, what changed in `git`, a summary of what happened while you were away, and
+  starts new sessions. The buddy's screen sits at the top, its own firmware running in the phone.
+  The app is a web app you add to your Home Screen, on an iPhone or an Android phone, and it can
+  lock with Face ID or a fingerprint. The messages are end-to-end encrypted and go through a relay
+  that you run for free on Cloudflare, which also serves the app. See
   [docs/05-phone.md](docs/05-phone.md).
 
 There are four pieces. Only the first is required:
@@ -48,7 +53,7 @@ There are four pieces. Only the first is required:
 | **Bridge** | A small Node program. Claude Code's hooks report to it. It keeps track of your sessions and serves a control panel at http://127.0.0.1:7337. | macOS, Linux, Windows (WSL) |
 | **Menu bar app** | The animated face in your menu bar, with a popover that shows the buddy's screen and the details. It runs the bridge for you. **No hardware needed:** without a buddy, the bridge runs the buddy's firmware itself. | macOS 14+ |
 | **The buddy** | A desk gadget: an Arduino Nano ESP32, a 0.96" yellow/blue OLED, and a 3D-printed head that clips onto your monitor. About €50 in parts, with no soldering and no screws. | USB, on the computer that runs the bridge. Tested on macOS; Linux and WSL not tried yet |
-| **Agent Buddy** (early) | The phone app, plus the small relay it talks through. Off until you turn it on in the menu bar. For now you build the app yourself with Xcode. | iPhone (iOS 17+); the relay runs on Cloudflare's free plan |
+| **Phone app** (early) | A web app for your Home Screen, served by the small relay it talks through. Off until you turn it on in the menu bar. (There's also a native iPhone app, Agent Buddy, that you build with Xcode.) | iPhone (iOS 16.4+ for notifications) and Android; the relay runs on Cloudflare's free plan |
 
 <p align="center">
   <img src="docs/media/menubar.gif" width="300" alt="The menu bar icon going from asleep to working to needs you to done">
@@ -148,14 +153,15 @@ Claude Code ──hooks──▶ bridge (127.0.0.1:7337) ──▶ menu bar app 
   desktop app)           │  usage, today        ──▶ the buddy (USB serial, JSON lines)
                          │                         or, without one, the virtual buddy: its firmware, in WebAssembly
                          ├─ reads Claude Code's local files for plan usage and the week's chart
-                         └─ only if you turn it on: ◀──end-to-end encrypted──▶ your relay ◀──▶ Agent Buddy (iPhone)
+                         └─ only if you turn it on: ◀──end-to-end encrypted──▶ your relay ◀──▶ the phone app
 ```
 
 - **Everything stays on your machine.** The bridge listens on `127.0.0.1` only and makes no network
   calls of its own. Requests from web pages are refused.
 - **Phone access** is the one exception, and it is off until you turn it on. With it on, the bridge
   connects to your own relay. Everything it sends is end-to-end encrypted to the phones you paired,
-  so the relay can't read it.
+  so the relay can't read it. Conversations and starting sessions are two more switches, each off
+  until you turn it on.
 - **Plan usage** comes from the usage figures Claude Code caches on disk. Claude Code refreshes
   them rarely (around when a session starts), so every 10 minutes while it works the bridge asks it
   to. It runs `claude` in the background, which fetches them as `/usage` does: no prompt, no
@@ -179,9 +185,9 @@ Claude Code ──hooks──▶ bridge (127.0.0.1:7337) ──▶ menu bar app 
 | [docs/04-screens.md](docs/04-screens.md) | The screen design, state by state |
 | [docs/03-case.md](docs/03-case.md) | The case design: mechanisms, the model checks, every parameter |
 | [docs/01-wiring.md](docs/01-wiring.md) | The hardware test: a separate firmware that checks the wiring and the display |
-| [docs/05-phone.md](docs/05-phone.md) | Phone access: the Agent Buddy app, what it can do, setup, security, the protocol |
-| [relay/README.md](relay/README.md) | Deploying the relay on Cloudflare, push notifications, costs |
-| [ios/README.md](ios/README.md) | Building the iPhone app with Xcode |
+| [docs/05-phone.md](docs/05-phone.md) | Phone access: the phone app, what it can do, setup, security, the protocol |
+| [relay/README.md](relay/README.md) | Deploying the relay (and with it the web app) on Cloudflare, push notifications, costs |
+| [ios/README.md](ios/README.md) | Building the optional native iPhone app with Xcode |
 | [AGENTS.md](AGENTS.md) | For agents (and people) working on the code: layout, builds, tests, rules |
 
 ## Working on it

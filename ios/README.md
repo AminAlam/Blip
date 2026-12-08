@@ -1,6 +1,10 @@
 # Agent Buddy for iPhone
 
-The phone app for Blip. With it you can:
+A native iPhone app for Blip. Most people should use the web app instead: the relay serves it,
+it works on iPhone and Android, and there's nothing to build ([docs/05-phone.md](../docs/05-phone.md)).
+This app is the option for those who want the phone's key in the Secure Enclave, Face ID before
+approvals, and code that doesn't come from the relay. It works as before, with the same protocol
+and relay, but gets no new features for now. With it you can:
 
 - see every Claude Code session on your paired Macs;
 - answer permission prompts, Claude's questions and plans;

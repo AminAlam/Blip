@@ -4,6 +4,8 @@
 //   node install-hooks.js --uninstall  remove only our hooks
 //   node install-hooks.js --dry-run    print the resulting settings.json without writing it
 //   node install-hooks.js --check      say whether they are installed (exit 0: yes, 1: no)
+//   node install-hooks.js --stop-hook  also let a phone stop a session before its next step (below);
+//                                      it stays on through later runs until --no-stop-hook
 //
 // Each hook pipes the event JSON Claude Code gives it to the local bridge with curl. They're
 // async (never slow Claude down) and fail silently when the bridge isn't running. These
@@ -13,6 +15,12 @@
 // (bridge/remote.js). Claude Code shows its own dialog at the same time and takes whichever answer
 // comes first, so it never holds you up; with phone access off the bridge answers at once, with
 // no decision, and with the bridge stopped the dialog simply carries on (measured, Claude Code 2.1.337).
+//
+// And one only with --stop-hook: PreToolUse as a command that Claude Code waits for, in place of the
+// async one. The bridge records the step as usual and answers at once, "stop" when a phone has asked
+// that session to stop; only then does the command print its one fixed answer, which ends the turn.
+// So whatever answers on the bridge's port can stop a tool call, never allow or change one. It
+// costs each tool call a local round trip.
 // BUDDY_PORT moves the bridge's address, as it does for the bridge.
 //
 // Nothing is written when nothing would change: running it twice makes no second backup.
@@ -31,7 +39,15 @@ const COMMAND = `curl -s -m 2 -X POST -H 'Content-Type: application/json' --data
 const OURS = /^curl -s -m 2 -X POST -H 'Content-Type: application\/json' --data-binary @- http:\/\/127\.0\.0\.1:\d+\/hook >\/dev\/null 2>&1 \|\| true$/;
 // the phone's approval hook: Claude Code waits up to 10 minutes for it while its dialog is open
 const APPROVAL = { type: 'http', url: `http://127.0.0.1:${PORT}/hook/permission`, timeout: 600 };
-const OURS_HTTP = /^http:\/\/127\.0\.0\.1:\d+\/hook\/permission$/;
+const OURS_HTTP = /^http:\/\/127\.0\.0\.1:\d+\/hook\/(permission|pretool)$/;
+// the phone's stop hook (--stop-hook): PreToolUse, answered at once by the bridge
+const STOPPED = '{"continue":false,"stopReason":"Stopped from the phone.","hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Stopped from the phone."}}';
+const STOP_COMMAND = `curl -s -m 4 -X POST -H 'Content-Type: application/json' --data-binary @- http://${MARK}/pretool 2>/dev/null | grep -qx stop && printf '%s' '${STOPPED}'; exit 0`;
+const STOP_HOOK = { type: 'command', command: STOP_COMMAND, timeout: 5 };
+const OURS_STOP = /^curl -s -m 4 -X POST -H 'Content-Type: application\/json' --data-binary @- http:\/\/127\.0\.0\.1:\d+\/hook\/pretool 2>\/dev\/null \| grep -qx stop && printf '%s' '\{[^']*\}'; exit 0$/;
+// (an earlier build made it an HTTP hook: still recognised, and replaced)
+const isStopHook = (h) => (h?.type === 'command' && typeof h.command === 'string' && OURS_STOP.test(h.command))
+  || (h?.type === 'http' && typeof h.url === 'string' && /^http:\/\/127\.0\.0\.1:\d+\/hook\/pretool$/.test(h.url));
 
 // event -> uses a tool matcher?
 const EVENTS = {
@@ -51,6 +67,12 @@ const args = new Set(process.argv.slice(2));
 const uninstall = args.has('--uninstall');
 const dryRun = args.has('--dry-run');
 const check = args.has('--check');
+for (const a of args) {
+  if (!['--uninstall', '--dry-run', '--check', '--stop-hook', '--no-stop-hook'].includes(a)) {
+    console.error(`unknown option ${a}`);
+    process.exit(2);
+  }
+}
 
 let text = null;
 let settings = {};
@@ -64,17 +86,21 @@ try {
   }
 }
 
-const isOurs = (h) => (typeof h?.command === 'string' && (h.command.includes(MARK) || OURS.test(h.command)))
+// the stop hook stays once it's on, until --no-stop-hook
+const hadStopHook = (Array.isArray(settings.hooks?.PreToolUse) ? settings.hooks.PreToolUse : []).some((g) => (g.hooks || []).some(isStopHook));
+const stopHook = args.has('--stop-hook') || (hadStopHook && !args.has('--no-stop-hook'));
+
+const isOurs = (h) => (typeof h?.command === 'string' && (h.command.includes(MARK) || OURS.test(h.command) || OURS_STOP.test(h.command)))
   || (h?.type === 'http' && typeof h.url === 'string' && OURS_HTTP.test(h.url));
 
 if (check) {
   const events = Object.keys(EVENTS);
   const groups = (event) => (Array.isArray(settings.hooks?.[event]) ? settings.hooks[event] : []);
-  const have = events.filter((e) => groups(e).some((g) => (g.hooks || []).some((h) => h.command === COMMAND)));
+  const have = events.filter((e) => groups(e).some((g) => (g.hooks || []).some((h) => h.command === COMMAND || (e === 'PreToolUse' && h.command === STOP_COMMAND))));
   const approval = groups('PermissionRequest').some((g) => (g.hooks || []).some((h) => h.type === 'http' && h.url === APPROVAL.url));
   const other = events.filter((e) => !have.includes(e) && groups(e).some((g) => (g.hooks || []).some(isOurs)));
   if (have.length === events.length && approval) {
-    console.log(`Blip hooks: installed for all ${events.length} events, reporting to http://${MARK}`);
+    console.log(`Blip hooks: installed for all ${events.length} events, reporting to http://${MARK}${hadStopHook ? ', with the phone\'s stop hook' : ''}`);
     process.exit(0);
   }
   if (have.length === events.length) {
@@ -105,7 +131,7 @@ for (const [event, groups] of Object.entries(settings.hooks)) {
 
 if (!uninstall) {
   for (const [event, usesMatcher] of Object.entries(EVENTS)) {
-    const group = { hooks: [{ type: 'command', command: COMMAND, async: true, timeout: 5 }] };
+    const group = { hooks: [event === 'PreToolUse' && stopHook ? { ...STOP_HOOK } : { type: 'command', command: COMMAND, async: true, timeout: 5 }] };
     if (event === 'PermissionRequest') group.hooks.push({ ...APPROVAL });
     if (usesMatcher) group.matcher = '*';
     (settings.hooks[event] ??= []).push(group);

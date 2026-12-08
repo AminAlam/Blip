@@ -9,8 +9,14 @@
 //   * prompts: text from the phone goes into the session's inbox socket, which Claude Code lists in
 //     ~/.claude/sessions/<pid>.json (cross-session messaging, Claude Code 2.1.224+)
 //   * an append-only log of every remote action: remote-log.jsonl, next to the state file
+//   * conversations (conversation.js), when turned on: a session's transcript, a page at a time, then
+//     live while a phone has it open; with secrets blanked. Held back while the relay serves a web
+//     app other than the one this Mac expects (relay-check.js)
+//   * starting, resuming and stopping sessions, what changed, photos (workspace.js); passkeys for
+//     what's sensitive (passkey.js); the buddy's screen (the lines the buddy is sent)
 //
-// The relay sees: when this Mac and its phones connect, how much they send, and the push tokens.
+// The relay sees: when this Mac and its phones connect, how much they send, and the push tokens
+// (or, for the web app, the browser's push address).
 // Never a session, a command, a prompt or an answer, nor which request a push is about.
 
 import crypto from 'node:crypto';
@@ -18,8 +24,14 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { readFile, writeFile, appendFile, stat, chmod, mkdir } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import * as e2e from './e2e.js';
 import { claudeSessions } from './claude-sessions.js';
+import * as conv from './conversation.js';
+import * as work from './workspace.js';
+import * as passkey from './passkey.js';
+import { checkRelay, expected as expectedApp } from './relay-check.js';
+import { findClaude } from './plan-refresh.js';
 
 const PAIRING_MS = 10 * 60_000;     // a QR code works this long, once
 const HOLD_MS = 590_000;            // the hook's own timeout is 600 s: answer "no decision" before that
@@ -27,6 +39,16 @@ const STATE_EVERY_MS = 250;         // state updates to phones, at most this oft
 const PING_MS = 25_000;             // the relay answers "ping" without waking up (auto-response)
 const PROMPTS_PER_10MIN = 20;
 const MAX_PROMPT = 8000;
+const WATCH_MS = 700;               // an open conversation: new lines are looked for this often
+const CHAT_FRAME = 100_000;         // a message of items holds about this much JSON at most
+const STOP_MS = 10 * 60_000;        // "stop" waits this long for the session's next step
+const CHECK_MS = 6 * 3600_000;      // the relay's web app is checked this often (and on connecting)
+const UPLOAD_MAX = 6 * 1024 * 1024;
+const DONE_AFTER_MS = 60_000;       // a turn at least this long gets a "finished" notification
+const STARTS_PER_10MIN = 6;
+const READS_PER_10MIN = 120;         // diffs, searches and summaries, a phone
+const DEFAULT_PREFS = { done: true, usage: true, digest: false, quick: ['Continue', 'Commit it'] };
+const WEB_APP = process.env.BUDDY_WEB_APP || path.join(path.dirname(fileURLToPath(import.meta.url)), 'web-app.json');
 
 const clip = (s, n) => {
   const t = String(s ?? '');
@@ -36,6 +58,10 @@ const clip = (s, n) => {
 // Commands worth a second look (the phone asks for Face ID before allowing them).
 const RISKY = [
   /\brm\s+(-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r|--recursive|--force)/i,
+  /\brm\s+(?:[^;&|\n]*\s)?-[a-z]*r/i, /\bfind\b[^;&|\n]*\s-(delete|exec\s+rm)\b/,
+  /\bbase64\s+(-d|-D|--decode)\b/, /\b(ba|z|da)?sh\s+-c\s+["']?\$\(/, /\beval\s/,
+  /\b(curl|wget)\b[^\n]*(;|&&|\|\|)\s*(sudo\s+)?((ba|z|da)?sh|source|\.)\s+\S/, /\bchmod\s+[^;&|\n]*\+x\b[^\n]*(;|&&)\s*\.?\//,
+  /\bgit\s+push\b[^;&|\n]*\s\+\S/,
   /\bsudo\b/, /\bsu\s+-/, /\bdoas\b/,
   /\b(curl|wget)\b[^|;&]*\|\s*(sudo\s+)?(ba|z|da)?sh\b/,
   /\bgit\s+push\b[^;&|]*(--force|\s-f\b|--mirror|--delete|\s:)/,
@@ -47,6 +73,19 @@ const RISKY = [
   /\bdrop\s+(table|database)\b/i, /\bshutdown\b|\breboot\b/,
 ];
 export const isRisky = (command) => RISKY.some((re) => re.test(String(command || '')));
+
+// Files whose changes reach beyond the project: Claude Code's settings and hooks, git hooks, keys,
+// shell startup files, login items. A write there, or anywhere outside the session's folder, is risky.
+const RISKY_PATH = /(^|\/)(\.claude(\/|$)|\.git\/(hooks|config)\b|\.ssh\/|\.aws\/|\.gnupg\/|\.config\/(git|fish|gh)\/|\.(bash|zsh)(rc|env|_profile|_login)$|\.z(shrc|shenv|profile|login)$|\.profile$|\.(npm|yarn|pypi)rc$|\.gitconfig$|\.netrc$|Library\/(LaunchAgents|LaunchDaemons)\/|\.vscode\/(settings|tasks)\.json$|\.mcp\.json$|CLAUDE\.md$)/;
+export function isRiskyPath(file, cwd) {
+  const f = String(file || '');
+  if (!f) return false;
+  const abs = path.resolve(path.isAbsolute(f) ? f : path.join(String(cwd || '/'), f));
+  if (RISKY_PATH.test(abs)) return true;
+  if (!cwd || !path.isAbsolute(String(cwd))) return true;
+  const rel = path.relative(path.resolve(String(cwd)), abs);
+  return rel === '' || rel.startsWith('..') || path.isAbsolute(rel);
+}
 
 // Characters that change how text looks without showing up themselves: bidi controls, zero-width
 // characters, control characters, tag characters. The phone sees them spelled out (⟨U+202E⟩), and a
@@ -87,6 +126,7 @@ function describeRequest(ev) {
       r.file = shown(r, input.file_path, 1000);
       r.preview = shown(r, input.content, 6000);
       r.length = String(input.content ?? '').length;
+      r.risky = isRiskyPath(input.file_path, ev.cwd);
       break;
     case 'Edit': case 'MultiEdit': {
       r.title = 'Edit a file';
@@ -95,6 +135,7 @@ function describeRequest(ev) {
         : (Array.isArray(input.edits) ? input.edits : []).map((e) => diff(e?.old_string, e?.new_string)).join('\n\n');
       r.preview = shown(r, all, 6000);
       r.length = all.length;
+      r.risky = isRiskyPath(input.file_path, ev.cwd);
       break;
     }
     case 'NotebookEdit':
@@ -102,6 +143,7 @@ function describeRequest(ev) {
       r.file = shown(r, input.notebook_path, 1000);
       r.preview = shown(r, input.new_source, 6000);
       r.length = String(input.new_source ?? '').length;
+      r.risky = isRiskyPath(input.notebook_path, ev.cwd);
       break;
     case 'WebFetch':
       r.title = 'Fetch a web page';
@@ -184,6 +226,24 @@ function describeSuggestion(s) {
   return shown(r, text.trim(), 500);
 }
 
+// Where a phone's notifications go: an APNs token (the iPhone app) or a Web Push subscription (the
+// web app, which the relay serves). Anything malformed means none. The relay checks the push
+// service's address again before it sends anything there.
+function pushTarget(p) {
+  if (!p || typeof p !== 'object') return null;
+  if (p.web && typeof p.web === 'object') {
+    const { endpoint, p256dh, auth } = p.web;
+    let u;
+    try { u = new URL(String(endpoint)); } catch { return null; }
+    const local = u.protocol === 'http:' && u.hostname === '127.0.0.1';  // the relay's test
+    if (!(u.protocol === 'https:' || local) || String(endpoint).length > 1000) return null;
+    if (!/^[A-Za-z0-9_-]{87}$/.test(String(p256dh)) || !/^[A-Za-z0-9_-]{22}$/.test(String(auth))) return null;
+    return { web: { endpoint: u.href, p256dh, auth } };
+  }
+  if (p.token) return { token: clip(p.token, 200), env: p.env === 'sandbox' ? 'sandbox' : 'production' };
+  return null;
+}
+
 // Which sessions have an inbox, and where they run: Claude Code's own list (claude-sessions.js).
 async function registry() {
   return (await claudeSessions()).sessions;
@@ -208,14 +268,16 @@ async function postToInbox(sessionId, text) {
   });
 }
 
-export async function createRemote({ stateFile, log = console.log, snapshot, onChange = () => {} }) {
+// session(id): what server.js knows of a session ({ transcript, cwd, label, status, title });
+// buddyLines(): the lines that bring a buddy's screen up to date; setNote(title, text): the buddy's note
+export async function createRemote({ stateFile, log = console.log, snapshot, onChange = () => {}, session = () => null, buddyLines = () => [], setNote = () => {} }) {
   // next to the state file, hidden when it is (bridge/.remote.json in a checkout)
   const dir = path.dirname(stateFile);
   const dot = path.basename(stateFile).startsWith('.') ? '.' : '';
   const FILE = path.join(dir, `${dot}remote.json`);
   const AUDIT = path.join(dir, `${dot}remote-log.jsonl`);
 
-  let cfg = { enabled: false, relay: process.env.BUDDY_RELAY || '', name: '', roomSecret: '', macKey: '', devices: [] };
+  let cfg = { enabled: false, relay: process.env.BUDDY_RELAY || '', name: '', roomSecret: '', macKey: '', devices: [], conversations: false, startSessions: false, keepAwake: false };
   try { Object.assign(cfg, JSON.parse(await readFile(FILE, 'utf8'))); } catch { /* first run */ }
   if (!cfg.macKey) cfg.macKey = e2e.b64u(e2e.keyPair().priv);
   if (!cfg.roomSecret) cfg.roomSecret = e2e.b64u(crypto.randomBytes(32));
@@ -244,6 +306,23 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
   const channels = new Map();   // device id -> { channel, pub, pairing, ready, lastState }
   const requests = new Map();   // request id -> held PermissionRequest (see hold)
   const promptLog = new Map();  // device id -> recent prompt times
+  const startLog = new Map();   // device id -> recent session starts
+  const readLog = new Map();    // device id -> recent diffs, searches and summaries
+  const noteLog = new Map();    // device id -> recent notes on the buddy
+  const stops = new Map();      // session id -> when a phone asked it to stop
+  const phonePrompts = new Map(); // session id -> when a phone last wrote to it
+  const uploads = new Map();    // device id -> a picture on its way, in parts
+  const challenges = passkey.createChallenges();
+  const usageAlerted = new Map(); // limit -> the reset it was alerted for
+  let check = { ok: false, error: 'not checked yet' };   // the relay serves the expected web app
+  let checkTimer = null;
+  let claudeBin = null;
+  const claude = () => {
+    claudeBin ||= findClaude();
+    if (!claudeBin) throw new Error("Couldn't find the claude command on this Mac.");
+    return claudeBin;
+  };
+  const prefsOf = (d) => ({ ...DEFAULT_PREFS, ...(d?.prefs || {}) });
 
   const device = (id) => cfg.devices.find((d) => d.id === id);
   const usable = () => cfg.enabled && Boolean(cfg.relay);
@@ -267,6 +346,7 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
       online = true; lastError = ''; backoff = 1000;
       log(`remote: connected to the relay ${url.host}`);
       pingTimer = setInterval(() => { try { sock.send('ping'); } catch { /* closing */ } }, PING_MS);
+      runCheck();
       onChange();
     };
     // the relay is untrusted: nothing it sends may take the bridge down
@@ -295,6 +375,24 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
     online = false;
     channels.clear();
     phonesOnline.clear();
+  }
+
+  // Does the relay serve the web app this Mac was built with? Until it does, what only the app
+  // should see (conversations, diffs, starting sessions) is held back (relay-check.js).
+  async function runCheck() {
+    clearTimeout(checkTimer);
+    if (!usable()) return;
+    const want = await expectedApp(WEB_APP);
+    const r = await checkRelay(cfg.relay, want).catch((e) => ({ ok: false, error: e.message }));
+    const was = check.ok;
+    check = { ...r, at: Date.now() };
+    if (!r.ok && (was || !check.logged)) {
+      log(`remote: the relay's web app ${r.error ? `couldn't be checked (${r.error})` : `differs from this Mac's (${[...(r.changed || []), ...(r.missing || [])].slice(0, 4).join(', ')})`}; conversations are held back`);
+      check.logged = true;
+    } else if (r.ok && !was) log('remote: the relay serves the web app this Mac expects');
+    if (was !== r.ok) { for (const c of channels.values()) c.lastState = ''; changed(); onChange(); }
+    checkTimer = setTimeout(runCheck, r.ok ? CHECK_MS : r.error ? 60_000 : 10 * 60_000);
+    checkTimer.unref?.();
   }
 
   const relaySend = (obj) => { if (ws && online) ws.send(JSON.stringify(obj)); };
@@ -360,14 +458,30 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
       if (dev) {
         dev.lastSeen = Date.now();
         if (msg.name) dev.name = clip(msg.name, 60);
-        if (msg.push?.token) dev.push = { token: clip(msg.push.token, 200), env: msg.push.env === 'sandbox' ? 'sandbox' : 'production' };
+        if (pushTarget(msg.push)) dev.push = pushTarget(msg.push);
       }
       save().catch(() => {});
       sendState(id, true);
       return onChange();
     }
     device(id) && (device(id).lastSeen = Date.now());
-    handle(id, msg).catch((e) => sendSealed(id, { t: 'ack', n: msg.n, ok: false, error: e.message }));
+    enqueue(id, msg);
+  }
+
+  // The heavy requests (they read transcripts, run git or claude) run one at a time per phone, with
+  // at most 16 waiting, so a phone, or code that isn't the app, can't swamp the Mac
+  const HEAVY = new Set(['history', 'full', 'diff', 'search', 'digest', 'folders', 'recent', 'start', 'resume', 'upload', 'stop', 'watch']);
+  const queues = new Map();   // device id -> { tail, size }
+  function enqueue(id, msg) {
+    const fail = (e) => sendSealed(id, { t: 'ack', n: msg.n, ok: false, error: e.message });
+    if (!HEAVY.has(msg.t)) return handle(id, msg).catch(fail);
+    const q = queues.get(id) || { tail: Promise.resolve(), size: 0 };
+    if (q.size >= 16) return fail(new Error('The Mac is busy with this phone: try again in a moment.'));
+    q.size++;
+    queues.set(id, q);
+    q.tail = q.tail.then(() => handle(id, msg).catch(fail)).finally(() => {
+      if (--q.size === 0 && queues.get(id) === q) queues.delete(id);
+    });
   }
 
   // ---------------------------------------------------------------- what phones ask for
@@ -383,7 +497,7 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
       case 'push': {
         const dev = device(id);
         if (dev) {
-          dev.push = msg.token ? { token: clip(msg.token, 200), env: msg.env === 'sandbox' ? 'sandbox' : 'production' } : null;
+          dev.push = pushTarget(msg);
           await save();
         }
         return ack();
@@ -391,6 +505,9 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
       case 'decide': {
         const r = requests.get(String(msg.id || ''));
         if (!r) throw new Error('this request was already answered');
+        // a phone with a passkey signs every approval (answers and plans too): nothing is allowed
+        // from it without a touch of the sensor, whatever code the phone runs
+        if (msg.behavior === 'allow') needPasskey(id, 'decide', r.id, msg.pk);
         decide(r, msg, id);
         return ack();
       }
@@ -404,7 +521,309 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
         recent.push(Date.now());
         promptLog.set(id, recent);
         await postToInbox(sid, text);
+        phonePrompts.set(sid, Date.now());
+        stops.delete(sid);  // a new message: carry on
         audit('prompt', { device: id, session: sid, chars: text.length });
+        return ack();
+      }
+      default:
+        return handleMore(id, msg, ack);
+    }
+  }
+
+  function need(what) {
+    if (what === 'start' ? !cfg.startSessions : !cfg.conversations) {
+      throw new Error(what === 'start' ? 'Starting sessions from phones is off on this Mac (Blip, then Phone Access).'
+        : 'Conversations on phones are off on this Mac (Blip, then Phone Access).');
+    }
+    if (!check.ok) throw new Error("The relay isn't serving the web app this Mac expects, so this is held back. See Blip, then Phone Access, on the Mac.");
+  }
+
+  // A phone with a passkey must sign what's sensitive: a fresh nonce from us, for this purpose
+  function needPasskey(id, purpose, ref, pk) {
+    const dev = device(id);
+    if (!dev?.passkey) return;
+    if (!pk || typeof pk !== 'object' || !challenges.take(id, purpose, String(ref), pk.nonce)) throw new Error('Confirm it with your passkey.');
+    const { count } = passkey.verify(dev.passkey, pk, { ...passkey.siteOf(cfg.relay), challenge: passkey.challengeText(purpose, String(ref), pk.nonce) });
+    if (count > (dev.passkey.count || 0)) { dev.passkey.count = count; save().catch(() => {}); }
+  }
+
+  // What we know of a session: server.js's view, Claude Code's list, and its transcript
+  async function sessionOf(sid) {
+    if (!conv.isSessionId(sid)) throw new Error('no such session');
+    const info = session(sid) || {};
+    const reg = (await registry()).get(sid) || null;
+    let cwd = info.cwd || reg?.cwd || '';
+    const file = await conv.transcriptFor(sid, { known: info.transcript, cwd });
+    if (!cwd && file) cwd = await conv.cwdOf(file);
+    return { ...info, id: sid, cwd, file, reg };
+  }
+
+  // Items to a phone, in messages of at most CHAT_FRAME of JSON
+  function sendItems(id, head, items) {
+    let batch = [];
+    let size = 0;
+    const flush = (last) => { sendSealed(id, { ...head, items: batch, ...(last ? {} : { more: true }) }); batch = []; size = 0; };
+    for (const it of items) {
+      const n = JSON.stringify(it).length;
+      if (size + n > CHAT_FRAME && batch.length) flush(false);
+      batch.push(it);
+      size += n;
+    }
+    flush(true);
+  }
+
+  // The conversation a phone has open: what's added to its transcript, as it's added
+  function watchTick(id, c, w) {
+    if (channels.get(id) !== c || c.watch !== w) return clearInterval(w.timer);
+    if (w.busy || !cfg.conversations || !check.ok) return;
+    w.busy = true;
+    conv.readAfter(w.file, w.at).then((r) => {
+      if (channels.get(id) !== c || c.watch !== w) return;
+      w.at = r.to;
+      if (r.reset) sendSealed(id, { t: 'chat', session: w.session, reset: true });
+      else if (r.items.length) sendItems(id, { t: 'chat', session: w.session, to: r.to }, r.items);
+    }).catch(() => {}).finally(() => { w.busy = false; });
+  }
+
+  // A sealed message must stay under the relay's 256 KB a frame (base64 adds a third): long texts
+  // and diffs are cut to fit, and say so
+  const FIT = 160_000;
+  function fitText(o, keys) {
+    let size = JSON.stringify(o).length;
+    for (let round = 0; size > FIT && round < 8; round++) {
+      const ratio = FIT / size * 0.9;
+      for (const k of keys) {
+        if (typeof o[k] === 'string' && o[k].length > 200) { o[k] = o[k].slice(0, Math.floor(o[k].length * ratio)); o.cut = true; }
+      }
+      size = JSON.stringify(o).length;
+    }
+    return o;
+  }
+  function fitFull(r) {
+    if (r.edits) {
+      r.edits.forEach((e) => fitText(e, ['old', 'new']));
+      while (JSON.stringify(r).length > FIT && r.edits.length > 1) { r.edits.pop(); r.cut = true; }
+      return fitText(r.edits[0] || {}, ['old', 'new']) && r;
+    }
+    return fitText(r, ['text']);
+  }
+  function fitDiff(r) {
+    if (!r.files) return r;
+    const files = [...r.files].sort((a, b) => (b.diff || '').length - (a.diff || '').length);
+    for (const f of files) {
+      if (JSON.stringify(r).length <= FIT) break;
+      if (f.diff) { f.diff = ''; f.cut = true; r.cut = true; }
+    }
+    return r;
+  }
+
+  function rateLimit(map, id, n, what) {
+    const recent = (map.get(id) || []).filter((t) => Date.now() - t < 600_000);
+    if (recent.length >= n) throw new Error(`too many ${what}: wait a few minutes`);
+    recent.push(Date.now());
+    map.set(id, recent);
+  }
+
+  async function handleMore(id, msg, ack) {
+    const c = channels.get(id);
+    const dev = device(id);
+    switch (msg.t) {
+      // ---- conversations
+      case 'history': {
+        need('read');
+        const s = await sessionOf(String(msg.session || ''));
+        if (!s.file) throw new Error("This session's conversation isn't on this Mac.");
+        const before = Number.isInteger(msg.before) && msg.before >= 0 ? msg.before : undefined;
+        // a smaller page when one is too big for a message (a few huge records)
+        let page;
+        for (const [budget, maxItems] of [[100_000, 160], [30_000, 40], [5_000, 4]]) {
+          page = await conv.readPage(s.file, { ...(before === undefined ? {} : { before }), budget, maxItems });
+          if (JSON.stringify(page.items).length <= FIT) break;
+        }
+        return ack({ session: s.id, items: page.items, from: page.from, to: page.to });
+      }
+      case 'watch': {
+        need('read');
+        const s = await sessionOf(String(msg.session || ''));
+        if (!s.file) throw new Error("This session's conversation isn't on this Mac.");
+        if (c.watch) clearInterval(c.watch.timer);
+        const w = { session: s.id, file: s.file, at: Number.isInteger(msg.from) && msg.from >= 0 ? msg.from : 0, busy: false };
+        w.timer = setInterval(() => watchTick(id, c, w), WATCH_MS);
+        c.watch = w;
+        watchTick(id, c, w);
+        return ack();
+      }
+      case 'unwatch':
+        if (c.watch) { clearInterval(c.watch.timer); c.watch = null; }
+        return ack();
+      case 'full': {
+        need('read');
+        const s = await sessionOf(String(msg.session || ''));
+        if (!s.file) throw new Error("This session's conversation isn't on this Mac.");
+        return ack(fitFull(await conv.readFull(s.file, msg.id, String(msg.kind || ''))));
+      }
+      case 'diff': {
+        need('read');
+        rateLimit(readLog, id, READS_PER_10MIN, 'requests');
+        const s = await sessionOf(String(msg.session || ''));
+        if (!s.cwd) throw new Error("Couldn't find this session's folder.");
+        return ack(fitDiff(await work.gitChanges(s.cwd, { redact: conv.redact })));
+      }
+      case 'search': {
+        need('read');
+        rateLimit(readLog, id, READS_PER_10MIN, 'requests');
+        const titleOf = (sid) => session(sid)?.label || '';
+        return ack(await conv.search(msg.q, { titleOf }));
+      }
+      case 'digest': {
+        rateLimit(readLog, id, READS_PER_10MIN, 'requests');
+        const since = Math.max(Number(msg.since) || 0, Date.now() - 7 * 86_400_000);
+        const list = snapshot().sessions.filter((x) => (x.updatedAt || 0) >= since).slice(0, 30);
+        const read = cfg.conversations && check.ok;
+        const out = [];
+        for (const x of list) {
+          const e = { id: x.id, label: x.label, project: x.project, status: x.status, result: x.result, lastDuration: x.lastDuration, updatedAt: x.updatedAt, archived: x.archived };
+          if (read) {
+            const s = await sessionOf(x.id).catch(() => null);
+            if (s?.file) {
+              const a = await conv.activity(s.file, since);
+              Object.assign(e, { prompts: a.prompts, tools: a.tools, files: a.files, last: a.last.slice(0, 600), lastAt: a.lastAt });
+            }
+          }
+          out.push(e);
+        }
+        return ack({ since, sessions: out, full: read });
+      }
+
+      // ---- running sessions
+      case 'stop': {
+        const s = await sessionOf(String(msg.session || ''));
+        if (!s.status && !s.reg) throw new Error('no such session');
+        if (s.reg?.kind === 'bg') {
+          await work.stopBackground(claude(), s.id);
+          audit('stop', { device: id, session: s.id, how: 'background' });
+          return ack({ how: 'stopped' });
+        }
+        if (s.status === 'idle') return ack({ how: 'idle' });
+        for (const [k, t] of stops) if (Date.now() - t > STOP_MS) stops.delete(k);
+        stops.set(s.id, Date.now());
+        // a request it's waiting on: denied, with "interrupt"
+        for (const r of [...requests.values()]) {
+          if (r.session === s.id) finish(r, { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'deny', message: 'Stopped from the phone.', interrupt: true } } }, `phone:${id}`);
+        }
+        // and, while it works, a word it reads at its next step (to an idle one, a message would start a turn)
+        if (s.status === 'busy' && s.reg?.socket) {
+          await postToInbox(s.id, 'Please stop now and wait: I asked from my phone. Do not start anything else until I write again.').catch(() => {});
+        }
+        audit('stop', { device: id, session: s.id, how: 'asked' });
+        return ack({ how: 'asked' });
+      }
+      case 'folders':
+        need('start');
+        return ack({ folders: await conv.folders() });
+      case 'recent': {
+        need('read');
+        const open = await registry();
+        return ack({ recent: (await conv.recent()).map((r) => ({ ...r, open: open.has(r.session) })) });
+      }
+      case 'start': {
+        need('start');
+        const cwd = String(msg.cwd || '');
+        rateLimit(startLog, id, STARTS_PER_10MIN, 'new sessions');
+        if (!(await conv.folders({ maxAge: 0 })).some((f) => f.cwd === cwd)) throw new Error("Claude Code hasn't worked in that folder on this Mac.");
+        needPasskey(id, 'start', cwd, msg.pk);
+        const r = await work.startSession(claude(), { cwd, prompt: msg.prompt, name: msg.name, mode: msg.mode || 'ask' });
+        audit('start', { device: id, cwd, mode: msg.mode || 'ask', chars: String(msg.prompt || '').length, id: r.id });
+        log(`remote: started a session in ${path.basename(cwd)} from ${dev?.name || 'a phone'}`);
+        return ack(r);
+      }
+      case 'resume': {
+        need('start');
+        const s = await sessionOf(String(msg.session || ''));
+        if (!s.file || !s.cwd) throw new Error("Couldn't find that session's conversation on this Mac.");
+        if (s.reg) throw new Error("It's still open: write to it instead.");
+        rateLimit(startLog, id, STARTS_PER_10MIN, 'new sessions');
+        needPasskey(id, 'resume', s.id, msg.pk);
+        const r = await work.resumeSession(claude(), { sessionId: s.id, cwd: s.cwd, mode: msg.mode || 'ask' });
+        audit('resume', { device: id, session: s.id, mode: msg.mode || 'ask' });
+        return ack(r);
+      }
+      case 'upload': {
+        const sid = String(msg.session || '');
+        const i = Number(msg.i);
+        const of = Number(msg.of);   // how many parts (msg.n is the request's number)
+        if (i === 0) {
+          if (!Number.isInteger(of) || of < 1 || of > 80) throw new Error('bad picture');
+          uploads.set(id, { id: String(msg.id || ''), of, parts: [], size: 0, session: sid, text: clip(String(msg.text ?? '').trim(), MAX_PROMPT) });
+        }
+        const up = uploads.get(id);
+        if (!up || up.id !== String(msg.id || '') || i !== up.parts.length || up.session !== sid) { uploads.delete(id); throw new Error('The picture came in out of order: send it again.'); }
+        const part = Buffer.from(String(msg.data || ''), 'base64');
+        up.size += part.length;
+        if (up.size > UPLOAD_MAX) { uploads.delete(id); throw new Error('too big (6 MB at most)'); }
+        up.parts.push(part);
+        if (up.parts.length < up.of) return ack({ got: up.parts.length });
+        uploads.delete(id);
+        rateLimit(promptLog, id, PROMPTS_PER_10MIN, 'messages');
+        const file = await work.savePhoto(Buffer.concat(up.parts));
+        await postToInbox(sid, `${up.text ? `${up.text}\n\n` : ''}(A picture from my phone, saved at ${file}. Read that file to see it.)`);
+        phonePrompts.set(sid, Date.now());
+        stops.delete(sid);
+        audit('photo', { device: id, session: sid, bytes: up.size });
+        return ack({ saved: true });
+      }
+
+      // ---- the buddy, settings, passkeys
+      case 'visible':   // the app is on screen: it sees what happens, so no "finished" notifications
+        c.visible = Boolean(msg.on);
+        return ack();
+      case 'screen':
+        c.screen = Boolean(msg.on);
+        if (c.screen) sendSealed(id, { t: 'buddy', full: true, lines: buddyLines() });
+        return ack();
+      case 'note': {
+        rateLimit(noteLog, id, 20, 'notes');
+        const title = clip(String(msg.title ?? '').replace(/\s+/g, ' ').trim(), 30);
+        const text = clip(String(msg.text ?? '').trim(), 300);
+        setNote(title, text);
+        audit('note', { device: id, chars: title.length + text.length });
+        return ack();
+      }
+      case 'prefs': {
+        if (!dev) throw new Error('not paired');
+        const p = prefsOf(dev);
+        for (const k of ['done', 'usage', 'digest']) if (typeof msg[k] === 'boolean') p[k] = msg[k];
+        if (Array.isArray(msg.quick)) p.quick = msg.quick.map((q) => clip(String(q ?? '').replace(/\s+/g, ' ').trim(), 60)).filter(Boolean).slice(0, 3);
+        dev.prefs = p;
+        await save();
+        c.lastState = '';
+        changed();
+        return ack({ prefs: p });
+      }
+      case 'challenge': {
+        const purpose = String(msg.purpose || '');
+        if (!['decide', 'start', 'resume', 'passkey'].includes(purpose)) throw new Error('bad challenge');
+        return ack({ nonce: challenges.make(id, purpose, clip(String(msg.ref ?? ''), 1000)) });
+      }
+      case 'passkey': {
+        if (!dev) throw new Error('not paired');
+        if (dev.passkey) needPasskey(id, 'passkey', 'change', msg.pk);  // changing or removing it takes the one there is
+        if (msg.remove) {
+          dev.passkey = null;
+          audit('passkey-off', { device: id });
+        } else {
+          const k = passkey.checkKey(msg.key || {});
+          // proof that it works: the new passkey signs a nonce of ours
+          if (!msg.proof || !challenges.take(id, 'passkey', 'add', msg.proof.nonce)) throw new Error('Confirm the new passkey.');
+          passkey.verify(k, msg.proof, { ...passkey.siteOf(cfg.relay), challenge: passkey.challengeText('passkey', 'add', msg.proof.nonce) });
+          dev.passkey = k;
+          audit('passkey-on', { device: id });
+        }
+        await save();
+        c.lastState = '';
+        changed();
+        onChange();
         return ack();
       }
       default:
@@ -436,12 +855,16 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
         decision.updatedInput = { ...r.input, answers };
       } else if (r.view.kind === 'plan') {
         decision.updatedInput = r.input;
+        // as the terminal offers: approve and accept edits from here on, or approve and keep asking
+        // (Claude Code's default after a plan). Nothing else: never a mode that skips permissions.
+        if (msg.mode !== undefined && msg.mode !== 'acceptEdits') throw new Error('a plan can only be approved as it is, or with Accept Edits');
+        if (msg.mode === 'acceptEdits') decision.updatedPermissions = [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }];
       }
       // "don't ask again": only the rules the phone showed and sent back
       if (msg.always !== undefined && msg.always !== false) {
         if (!Array.isArray(msg.always)) throw new Error('update the app to use "don\'t ask again"');
         const picked = [...new Set(msg.always.map(Number))].filter((i) => Number.isInteger(i) && r.suggestions[i]);
-        if (picked.length) decision.updatedPermissions = picked.map((i) => r.suggestions[i]);
+        if (picked.length) decision.updatedPermissions = [...(decision.updatedPermissions || []), ...picked.map((i) => r.suggestions[i])];
       }
     } else {
       decision.message = clip(msg.message, 1000) || 'Denied from the phone.';
@@ -472,6 +895,13 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
   function hold(ev, req, res, info = {}) {
     const none = () => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{}'); };
     if (!cfg.enabled || !online || !cfg.devices.length || !ev || ev.hook_event_name !== 'PermissionRequest') return none();
+    // a phone asked this session to stop: its next request is denied, with "interrupt"
+    const stopAt = stops.get(String(ev.session_id || ''));
+    if (stopAt && Date.now() - stopAt < STOP_MS) {
+      stops.delete(String(ev.session_id || ''));
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'deny', message: 'Stopped from the phone.', interrupt: true } } }));
+    }
     const id = crypto.randomBytes(9).toString('base64url');
     const view = describeRequest(ev);
     const r = {
@@ -499,27 +929,145 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
   });
 
   // ---------------------------------------------------------------- push notifications
-  // The relay holds Apple's key, so it sends them; it gets a generic alert and, for each phone, a
-  // blob sealed with a key only that phone and this Mac know. The phone's notification extension
-  // opens it to show the real text.
+  // The relay sends them: through Apple for the iPhone app (the relay holds Apple's key), by Web Push
+  // for the web app. For each phone it gets a blob sealed with a key only that phone and this Mac
+  // know; the iPhone app's notification extension, or the web app's service worker, opens it to
+  // show the real text.
 
   function notify(r) {
-    const targets = cfg.devices.filter((d) => d.push?.token);
+    const targets = cfg.devices.filter((d) => d.push?.token || d.push?.web);
     if (!targets.length || !online) return;
     const v = r.view;
     const body = v.kind === 'question' ? (v.questions?.[0]?.question || 'Claude has a question')
       : v.kind === 'plan' ? 'The plan is ready for you'
         : v.command || v.file || v.title;
     // Allow straight from the notification only when it shows the whole thing, and it isn't risky
-    const quick = v.kind === 'permission' && !v.risky && !v.cut && body.length <= 300 && body.split('\n').length <= 6;
+    // (for files and other tools the body is only a name, so those open the app)
+    const quick = v.kind === 'permission' && ['Bash', 'WebFetch', 'WebSearch'].includes(v.tool) && !v.risky && !v.cut
+      && body.length <= 300 && body.split('\n').length <= 6;
     // everything the phone acts on comes from inside the seal: the relay can't swap the request,
     // its kind or its buttons, and an old notification runs out with the request
     const content = {
       v: 2, id: r.id, session: r.session, kind: v.kind, risky: v.risky, quick, exp: r.at + HOLD_MS,
       title: `${r.label} · ${v.title}`, body: clip(body, 300), mac: macName(),
     };
-    const items = targets.map((d) => ({ token: d.push.token, env: d.push.env, x: e2e.sealPush(e2e.pushKey(mac, e2e.unb64u(d.pub)), content) }));
+    const items = targets.map((d) => {
+      // a phone with a passkey allows only in the app, where it can sign
+      const x = e2e.sealPush(e2e.pushKey(mac, e2e.unb64u(d.pub)), d.passkey ? { ...content, quick: false } : content);
+      return d.push.web ? { web: d.push.web, x } : { token: d.push.token, env: d.push.env, x };
+    });
     relaySend({ to: 'relay', t: 'push', items });
+  }
+
+  // Notifications to the web app only: the iPhone app doesn't know these kinds
+  function pushTo(targets, contentOf) {
+    if (!online || !targets.length) return;
+    const items = targets.map((d) => ({ web: d.push.web, x: e2e.sealPush(e2e.pushKey(mac, e2e.unb64u(d.pub)), contentOf(d)) }));
+    relaySend({ to: 'relay', t: 'push', items });
+  }
+  const webPhones = (pref) => cfg.devices.filter((d) => d.push?.web && prefsOf(d)[pref]);
+  const ago = (ms) => (ms < 90_000 ? `${Math.round(ms / 1000)} s` : ms < 5_400_000 ? `${Math.round(ms / 60_000)} min` : `${(ms / 3_600_000).toFixed(1)} h`);
+
+  // A turn ended (server.js, on Stop). A phone hears of it when the turn was long, or when that phone
+  // started it, unless the app is on its screen right now.
+  function turnDone({ session: sid, label, duration = 0, error = false }) {
+    stops.delete(sid);
+    const asked = phonePrompts.get(sid);
+    const fromPhone = Boolean(asked) && Date.now() - asked <= duration + 15_000;
+    phonePrompts.delete(sid);
+    if (!online || !(duration >= DONE_AFTER_MS || fromPhone)) return;
+    const targets = webPhones('done').filter((d) => !(channels.get(d.id)?.ready && channels.get(d.id).visible && phonesOnline.has(d.id)));
+    if (!targets.length) return;
+    (async () => {
+      let body = error ? 'It stopped with an error.' : `Finished after ${ago(duration)}.`;
+      if (cfg.conversations && check.ok) {
+        const s = await sessionOf(sid).catch(() => null);
+        const reply = s?.file ? await conv.lastReply(s.file) : '';
+        if (reply) body = reply.replace(/\s+/g, ' ');
+      }
+      const inbox = Boolean((await registry()).get(sid)?.socket);
+      pushTo(targets, (d) => ({
+        v: 2, id: `done.${crypto.randomBytes(6).toString('base64url')}`, session: sid, kind: 'done', exp: Date.now() + 12 * 3600_000,
+        title: `${label} · ${error ? 'error' : 'finished'}`, body: clip(body, 240), mac: macName(), replies: inbox && !d.passkey ? prefsOf(d).quick : [],
+      }));
+    })().catch((e) => log(`remote: no "finished" notification (${e.message})`));
+  }
+
+  // A plan limit at 90%: once per limit and reset
+  function watchUsage() {
+    if (!online) return;
+    for (const l of snapshot().usage || []) {
+      const key = `${l.name}|${l.resetsAt}`;
+      if (!(l.used >= 90) || cfg.usageAlerted?.[l.name] === key) continue;
+      cfg.usageAlerted = { ...(cfg.usageAlerted || {}), [l.name]: key };
+      save().catch(() => {});
+      const resets = l.resetsAt ? new Date(l.resetsAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+      pushTo(webPhones('usage'), () => ({
+        v: 2, id: `usage.${crypto.randomBytes(6).toString('base64url')}`, kind: 'usage', exp: Date.now() + 6 * 3600_000,
+        title: `${l.label} at ${Math.round(l.used)}%`, body: resets ? `It resets at ${resets}.` : 'Almost at the limit.', mac: macName(),
+      }));
+    }
+  }
+
+  // At 8 in the morning, if the sessions did anything overnight: what happened, in one line
+  function morning() {
+    const now = new Date();
+    const day = now.toDateString();
+    if (!online || now.getHours() < 8 || now.getHours() >= 11 || cfg.digestDay === day) return;
+    cfg.digestDay = day;
+    save().catch(() => {});
+    const since = Date.now() - 12 * 3600_000;
+    const list = snapshot().sessions.filter((x) => (x.updatedAt || 0) >= since);
+    if (!list.length) return;
+    const n = (k, one, many) => (k === 1 ? one : `${k} ${many}`);
+    const done = list.filter((x) => x.result === 'done').length;
+    const failed = list.filter((x) => x.result === 'error').length;
+    const waiting = list.filter((x) => x.status === 'waiting').length;
+    const parts = [
+      done && `${n(done, 'one session', 'sessions')} finished`,
+      failed && (failed === 1 ? 'one stopped with an error' : `${failed} stopped with errors`),
+      waiting && `${n(waiting, 'one needs', 'need')} you`,
+    ].filter(Boolean);
+    pushTo(webPhones('digest'), () => ({
+      v: 2, id: `digest.${day}`, kind: 'digest', exp: Date.now() + 8 * 3600_000, since,
+      title: 'While you were away', body: parts.length ? `${parts.join(', ')}.` : `${n(list.length, 'One session', 'sessions')} worked.`, mac: macName(),
+    }));
+  }
+  const alarms = setInterval(() => { watchUsage(); morning(); }, 60_000);
+  alarms.unref?.();
+
+  // The buddy's lines (server.js's send), for phones that show its screen: they run the firmware too
+  let buddyQueue = [];
+  let buddyTimer = null;
+  function buddyLine(line) {
+    if (!online || !line || line.length > 6000) return;
+    if (![...channels.values()].some((c) => c.ready && c.screen)) return;
+    if (/^\{"cmd":"(mirror|status|led)"/.test(line)) return;
+    buddyQueue.push(line.trim());
+    if (buddyQueue.length > 40) buddyQueue = buddyQueue.slice(-40);
+    if (!buddyTimer) {
+      buddyTimer = setTimeout(() => {
+        buddyTimer = null;
+        const lines = buddyQueue;
+        buddyQueue = [];
+        for (const [id, c] of channels) if (c.ready && c.screen) sendSealed(id, { t: 'buddy', lines });
+      }, 150);
+    }
+  }
+
+  // The PreToolUse hook that waits (install-hooks.js --stop-hook): a session a phone asked to stop
+  // stops before its next step
+  // The stop hook's question: should this session stop here? (true once, after a phone asked).
+  // The hook itself turns a yes into Claude Code's answer (install-hooks.js), so nothing answering
+  // on the bridge's port can make it allow or change a tool call.
+  function pretool(ev) {
+    const sid = String(ev?.session_id || '');
+    const at = stops.get(sid);
+    if (!at || Date.now() - at > STOP_MS) return false;
+    stops.delete(sid);
+    audit('stopped', { session: sid });
+    log('remote: stopped a session before its next step, as a phone asked');
+    return true;
   }
 
   // ---------------------------------------------------------------- state for phones
@@ -540,9 +1088,17 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
     const reg = await registry();
     const sessions = snap.sessions.map((s) => {
       const r = reg.get(s.id);
-      return { ...s, inbox: Boolean(r?.socket), surface: surfaceOf(r?.entrypoint) };
+      return { ...s, inbox: Boolean(r?.socket), surface: r?.kind === 'bg' ? 'background' : surfaceOf(r?.entrypoint), bg: r?.kind === 'bg' };
     });
-    const body = { mac: macName(), sessions, requests: [...requests.values()].map(publicRequest), today: snap.today, usage: snap.usage };
+    const dev = device(id);
+    const features = {
+      conversations: cfg.conversations && check.ok,
+      start: cfg.startSessions && check.ok,
+      held: (cfg.conversations || cfg.startSessions) && !check.ok,   // on, but the relay's app isn't the expected one
+      awake: cfg.keepAwake,
+    };
+    const you = { passkey: dev?.passkey ? { id: dev.passkey.id } : null, prefs: prefsOf(dev) };
+    const body = { mac: macName(), sessions, requests: [...requests.values()].map(publicRequest), today: snap.today, usage: snap.usage, features, you };
     const key = JSON.stringify(body);
     if (!force && key === c.lastState) return;
     c.lastState = key;
@@ -560,14 +1116,19 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
       name: macName(),
       pairing: pairing && Date.now() < pairing.expires ? { expiresAt: pairing.expires } : null,
       devices: cfg.devices.map((d) => ({
-        id: d.id, name: d.name, addedAt: d.addedAt, lastSeen: d.lastSeen, online: phonesOnline.has(d.id), push: Boolean(d.push),
-        code: e2e.pairCode(e2e.unb64u(d.pub), mac.pub),
+        id: d.id, name: d.name, addedAt: d.addedAt, lastSeen: d.lastSeen, online: phonesOnline.has(d.id), push: Boolean(d.push), web: Boolean(d.push?.web),
+        code: e2e.pairCode(e2e.unb64u(d.pub), mac.pub), passkey: Boolean(d.passkey),
       })),
       waiting: requests.size,
+      conversations: Boolean(cfg.conversations),
+      startSessions: Boolean(cfg.startSessions),
+      keepAwake: Boolean(cfg.keepAwake),
+      // does the relay serve the web app this Mac expects (relay-check.js)
+      check: { ok: check.ok, error: check.error || '', changed: [...(check.changed || []), ...(check.missing || [])].slice(0, 10), at: check.at || 0 },
     };
   }
 
-  async function configure({ enabled, relay, name } = {}) {
+  async function configure({ enabled, relay, name, conversations, startSessions, keepAwake } = {}) {
     if (relay !== undefined) {
       // wrangler prints https://…; the same address with wss:// is the WebSocket
       const r = String(relay).trim().replace(/^http(s?):\/\//i, 'ws$1://').replace(/\/+$/, '');
@@ -575,6 +1136,15 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
       if (r !== cfg.relay) { disconnect(); cfg.relay = r; }
     }
     if (name !== undefined) cfg.name = clip(String(name).trim(), 60);
+    for (const [k, v] of Object.entries({ conversations, startSessions, keepAwake })) {
+      if (v === undefined || Boolean(v) === Boolean(cfg[k])) continue;
+      cfg[k] = Boolean(v);
+      audit(`${k}-${cfg[k] ? 'on' : 'off'}`);
+      log(`remote: ${{ conversations: 'conversations on phones', startSessions: 'starting sessions from phones', keepAwake: 'keeping the Mac awake while agents work' }[k]} ${cfg[k] ? 'on' : 'off'}`);
+      if (k === 'conversations' && !cfg[k]) for (const c of channels.values()) if (c.watch) { clearInterval(c.watch.timer); c.watch = null; }
+      for (const c of channels.values()) c.lastState = '';
+      changed();
+    }
     if (enabled !== undefined) {
       cfg.enabled = Boolean(enabled);
       audit(cfg.enabled ? 'on' : 'off');
@@ -617,5 +1187,5 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
   }
 
   connect();
-  return { status, configure, openPairing, closePairing, removeDevice, hold, changed, pending: () => requests.size };
+  return { status, configure, openPairing, closePairing, removeDevice, hold, changed, pending: () => requests.size, turnDone, buddyLine, pretool, recheck: runCheck, keepAwake: () => Boolean(cfg.keepAwake) };
 }

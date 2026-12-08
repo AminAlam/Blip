@@ -1,0 +1,24 @@
+{
+  "note": "made by relay/hash-app.mjs from relay/app; the bridge checks the relay against it",
+  "files": {
+    "/app.css": "9dd6aae8185432439ceedf156851fc43a660a2a8b3152efb6b6f59a825990c15",
+    "/app.js": "22c9dc73edebc950437682804f09d27764f8c8cfcf606f23b172eaa3b493c341",
+    "/buddy.wasm": "f74706885c0213e9517826ca6dd1fdced41046b38e1cf452bff29f6cd0f6defd",
+    "/chat.js": "18484d222f68bbf174dc168a1f1b97997940f91da011440477465c2bee4e22b2",
+    "/core/buddy.js": "13a5caed2951a3bae9a2a38a559c1d5960c728c90300bc102b1a07ef5c8c2d8c",
+    "/core/demo.js": "15c4e7159089749f72022e493234c7b8ba40698044d1957502025be1381fb745",
+    "/core/e2e.js": "681490ae5bd8c8f1f04d04074a1cc1c21cd3411ce7790291bc96256018252cd5",
+    "/core/link.js": "183a7d582251e138f6c986238de22fdd0b93e63c6a4398fbb04c03bd0c48bf80",
+    "/core/store.js": "5af91b6820010badecc937d1395e9cbecdb8192f5acee4e7d174a9d89912f544",
+    "/icons/apple-touch-icon.png": "c7468927fb92496cd1abece515121d857365a72dbb24af5b05325c82a8868089",
+    "/icons/badge-96.png": "3eca365627b8a7585063d038417a2617811acf9448807baa3ab0301e80e6d73b",
+    "/icons/icon-192.png": "2d16bd7a1b434f63ff42ce4648b440729ae9bbdfffb384870e230579014062b7",
+    "/icons/icon-512.png": "e0a74b220cc4400b815ad89e93d1440e836fbc5f87eb76f6f74251c481fb43f5",
+    "/icons/icon-maskable-512.png": "51897969c9ccf319ebdebcca479a4229e9b58422bed814fd96604e1e8e4f902d",
+    "/index.html": "a5639b057b26402d5931af980e4154bf129feb4ffcd211186e548c1d8a26803a",
+    "/manifest.webmanifest": "c9725164e09cf51ffceb91cc9946b9c358b2a7953abdbe31bfac2d6a23f02612",
+    "/sw.js": "35aed6467046b7daff1d8aa4fab26350127069ae3e0026e976341f656a2b3c1e",
+    "/vendor/jsQR-LICENSE.txt": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08",
+    "/vendor/jsQR.js": "bc40c8a15196236b2314db0856f72ca0b49980cd5413b8c852a7349f5fee0859"
+  }
+}

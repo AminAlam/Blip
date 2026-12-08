@@ -26,6 +26,7 @@ import { createPlanRefresh } from './plan-refresh.js';
 import { createVirtualBuddy } from './virtual.js';
 import { createRemote } from './remote.js';
 import { claudeSessions, isOpenSession } from './claude-sessions.js';
+import { createKeepAwake } from './workspace.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const HTTP_PORT = Number(process.env.BUDDY_PORT || 7337);
@@ -398,6 +399,40 @@ function readTodos(s, name, input = {}) {
   } : null;
 }
 
+// Can a phone answer this session's approvals? Claude Code calls both of Blip's PermissionRequest
+// hooks for each request, at the same moment: the async command that reports every event (/hook)
+// and the HTTP hook a phone answers through (/hook/permission). Hooks installed by an older version
+// lack the second, and a session keeps the hooks it started with. A request that comes only to
+// /hook means it can be answered at the Mac alone: the session says so (macOnly), the phone shows it,
+// and the menu offers to install the hook (approvalHook).
+const APPROVAL_GRACE_MS = 4000;
+const approvalSeen = new Map();   // session id -> when its last request came to /hook/permission
+let approvalHook = null;          // null: no request since the bridge started; then, did the last one come with it
+
+function approvalArrived(sid) {
+  const now = Date.now();
+  approvalSeen.set(sid, now);
+  for (const [k, at] of approvalSeen) if (now - at > 3600_000) approvalSeen.delete(k);
+  const s = sessions.get(sid);
+  if (approvalHook !== true || s?.macOnly) {
+    approvalHook = true;
+    if (s) s.macOnly = false;
+    push();
+  }
+}
+
+function checkApproval(sid, askedAt) {
+  const missing = (approvalSeen.get(sid) || 0) < askedAt - APPROVAL_GRACE_MS;
+  const s = sessions.get(sid);
+  if (s && Boolean(s.macOnly) !== missing) s.macOnly = missing;
+  if (approvalHook !== !missing && missing) {
+    log('approvals: Claude Code asked without the phone\'s approval hook, so a phone can\'t answer it. '
+      + 'Install it from Blip, then Phone Access (or node bridge/install-hooks.js), then start the session again');
+  }
+  approvalHook = !missing;
+  push();
+}
+
 function onHook(ev) {
   if (!ev || typeof ev !== 'object' || !ev.hook_event_name) return;
   rollDay();
@@ -417,12 +452,14 @@ function onHook(ev) {
     sessions.set(id, s);
   }
   s.project = project;
+  if (typeof ev.cwd === 'string' && path.isAbsolute(ev.cwd)) s.cwd = ev.cwd;
   s.updatedAt = now;
   const transcript = transcriptOf(ev);
   if (transcript && transcript !== s.transcript) Object.assign(s, { transcript, titleAt: 0, titles: { ai: '', custom: '' } });
   readTitle(s);
   if (ev.permission_mode) s.mode = String(ev.permission_mode);
   let done = false;
+  const turnStart = s.turnStart;
 
   switch (ev.hook_event_name) {
     case 'SessionStart':
@@ -457,6 +494,7 @@ function onHook(ev) {
       s.detail = toolSummary(ev.tool_name, ev.tool_input);
       setAction(s, toolAction(ev.tool_name, ev.tool_input));
       addEntry(project, `asks: ${s.detail}`);
+      setTimeout(checkApproval, APPROVAL_GRACE_MS, id, now).unref();
       break;
     case 'PostToolUse':
     case 'PostToolUseFailure':
@@ -478,10 +516,12 @@ function onHook(ev) {
     case 'Stop':
       endTurn(s, 'done'); s.detail = 'done'; done = true;
       addEntry(project, 'done');
+      remote?.turnDone({ session: s.id, label: label(s), duration: turnStart ? now - turnStart : 0 });
       break;
     case 'StopFailure':
       endTurn(s, 'error'); s.detail = 'error';
       addEntry(project, 'error');
+      remote?.turnDone({ session: s.id, label: label(s), duration: turnStart ? now - turnStart : 0, error: true });
       break;
     default:
       break;
@@ -723,6 +763,22 @@ function send(obj) {
   const line = JSON.stringify(obj) + '\n';
   if (device.verified && port?.isOpen) port.write(line);
   toVirtual(line);
+  remote?.buddyLine(line);   // phones that show the buddy's screen run the same firmware
+}
+
+// Everything that brings a fresh buddy up to date (what sendFull sends), as lines: for a phone that
+// starts showing the buddy's screen
+function buddyLines() {
+  const now = new Date();
+  return [
+    { time: [Math.floor(now.getTime() / 1000), -now.getTimezoneOffset() * 60] },
+    { cmd: 'brightness', value: settings.brightness },
+    { cmd: 'message', title: ascii(settings.message.title, 30), text: ascii(settings.message.text, 300, true) },
+    timerMessage(),
+    { cmd: 'mode', mode: settings.mode },
+    heartbeat(),
+    { usage: usageForDevice() },
+  ].map((o) => JSON.stringify(o) + '\n');
 }
 
 function toVirtual(line) {
@@ -747,10 +803,22 @@ function sendTime() {
   send({ time: [Math.floor(now.getTime() / 1000), -now.getTimezoneOffset() * 60] });
 }
 
-function sendTimer() {
+function timerMessage() {
   const t = settings.timer;
   const left = t ? Math.round((t.endsAt - Date.now()) / 1000) : 0;
-  send({ cmd: 'timer', left: Math.max(0, left), total: t?.total ?? 0, label: ascii(t?.label || 'focus', 18) });
+  return { cmd: 'timer', left: Math.max(0, left), total: t?.total ?? 0, label: ascii(t?.label || 'focus', 18) };
+}
+
+function sendTimer() {
+  send(timerMessage());
+}
+
+// The buddy's note (the "message" mode): from the panel, the app or a phone
+function showMessage(title, text) {
+  settings.message = { title: String(title ?? '').slice(0, 30), text: String(text ?? '').slice(0, 300) };
+  settings.mode = 'message';
+  send({ cmd: 'message', title: ascii(settings.message.title, 30), text: ascii(settings.message.text, 300, true) });
+  send({ cmd: 'mode', mode: 'message' });
 }
 
 function sendSettings() {
@@ -850,7 +918,17 @@ function push({ done = null } = {}) {
     sendHeartbeat();
     broadcast();
     remote?.changed();
+    stayAwake();
   }, 40);
+}
+
+// "Keep the Mac awake while agents work" (Phone Access): no idle sleep while a session is busy or
+// waiting, so a phone can keep up with it. Off again two minutes after the last one goes quiet.
+const keepAwake = createKeepAwake({ log });
+function stayAwake() {
+  if (!remote) return;
+  if (!remote.keepAwake()) return keepAwake.off();
+  keepAwake.set([...activeWorld().values()].some((s) => s.status !== 'idle'));
 }
 
 // ------------------------------------------------------------------ timer
@@ -1068,6 +1146,7 @@ function publicSession(s, focusId) {
     result: s.result,
     lastDuration: s.lastDuration,
     mode: s.mode,
+    macOnly: Boolean(s.macOnly),   // its approvals come without the phone's hook: answered at the Mac only
     focused: s.id === focusId,
     archived: isArchived(s),   // quiet for 12 h: kept out of the way (see isArchived)
   };
@@ -1100,8 +1179,10 @@ function remoteSummary() {
   const r = remote.status();
   return {
     enabled: r.enabled, online: r.online, error: r.error, relay: r.relay,
-    phones: r.devices.map((d) => ({ id: d.id, name: d.name, online: d.online, code: d.code })),
+    phones: r.devices.map((d) => ({ id: d.id, name: d.name, online: d.online, code: d.code, passkey: d.passkey })),
     pairing: r.pairing, waiting: r.waiting,
+    conversations: r.conversations, startSessions: r.startSessions, keepAwake: r.keepAwake, check: r.check,
+    approvalHook,   // false: Claude Code's last request came without the phone's hook (see checkApproval)
   };
 }
 
@@ -1254,8 +1335,16 @@ const server = http.createServer(async (req, res) => {
 
     // Claude Code's PermissionRequest HTTP hook: answered by remote.js, now or once the phone answers
     if (url.pathname === '/hook/permission') {
+      if (body?.hook_event_name === 'PermissionRequest') approvalArrived(String(body.session_id || 'unknown'));
       const s = sessions.get(String(body.session_id || ''));
       return remote.hold(body, req, res, { label: s ? label(s) : '' });
+    }
+    // the optional PreToolUse hook that waits for an answer: it records the step like /hook, and
+    // stops the session there if a phone asked it to
+    if (url.pathname === '/hook/pretool') {
+      onHook(body);
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end(remote.pretool(body) ? 'stop\n' : '');
     }
     if (url.pathname.startsWith('/api/remote')) return sendJson(res, 200, await remoteApi(url.pathname, body));
 
@@ -1276,10 +1365,7 @@ const server = http.createServer(async (req, res) => {
         break;
 
       case '/api/message':
-        settings.message = { title: String(body.title ?? '').slice(0, 30), text: String(body.text ?? '').slice(0, 300) };
-        settings.mode = 'message';
-        send({ cmd: 'message', title: ascii(settings.message.title, 30), text: ascii(settings.message.text, 300, true) });
-        send({ cmd: 'mode', mode: 'message' });
+        showMessage(body.title, body.text);
         break;
 
       case '/api/timer':   // {"minutes": 25, "label": "focus"} starts a countdown, {"minutes": 0} stops it
@@ -1356,9 +1442,11 @@ const server = http.createServer(async (req, res) => {
 // POST /api/remote             {"enabled": true, "relay": "wss://…", "name": "Studio"}
 // POST /api/remote/pair        {} opens a pairing QR code (its link), {"close": true} closes it
 // POST /api/remote/devices     {"remove": "<device id>"}
+// POST /api/remote/check       {} checks the relay's web app again (bridge/relay-check.js)
 async function remoteApi(pathname, body) {
   switch (pathname) {
     case '/api/remote': return remote.configure(body);
+    case '/api/remote/check': await remote.recheck(); return remote.status();
     case '/api/remote/pair':
       if (body.close) { remote.closePairing(); return remote.status(); }
       return remote.openPairing();
@@ -1382,7 +1470,14 @@ try {
   log(`no virtual buddy (${e.message}): the app and the panel show the buddy's screen only while it is plugged in`);
 }
 
-remote = await createRemote({ stateFile: STATE_FILE, log, snapshot: phoneSnapshot, onChange: () => push() });
+remote = await createRemote({
+  stateFile: STATE_FILE, log, snapshot: phoneSnapshot, onChange: () => push(), buddyLines,
+  session: (id) => {
+    const s = sessions.get(id);
+    return s ? { transcript: s.transcript, cwd: s.cwd, label: label(s), status: s.status } : null;
+  },
+  setNote: (title, text) => { showMessage(title, text); saveSettings(); push(); },
+});
 
 server.listen(HTTP_PORT, HOST, () => {
   log(`Blip bridge: http://${HOST}:${HTTP_PORT}`);

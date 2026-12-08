@@ -3,19 +3,39 @@ name = "agent-buddy-relay"
 main = "src/index.js"
 compatibility_date = "2025-09-01"
 
+# The web app (app/), served at the relay's own address. The Worker runs first, to add its
+# security headers (src/index.js).
+[assets]
+directory = "./app"
+binding = "ASSETS"
+run_worker_first = true
+
 # One Durable Object per Mac. SQLite-backed, which is what the free plan offers.
 [[durable_objects.bindings]]
 name = "ROOM"
 class_name = "Room"
 
+# One more, for the relay's Web Push key pair (made on first use).
+[[durable_objects.bindings]]
+name = "KEYS"
+class_name = "Keys"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Room"]
 
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Keys"]
+
 [observability]
 enabled = false
 
-# Push notifications (optional): set these as secrets, never here.
+# Web app notifications work with no setup. Optionally, a contact for the push services (Apple,
+# Google, Mozilla), in place of the relay's own address: VAPID_SUBJECT = "mailto:you@example.com"
+# under [vars].
+
+# iPhone app notifications (optional): set these as secrets, never here.
 #   npx wrangler secret put APNS_KEY       the .p8 key's contents
 #   npx wrangler secret put APNS_KEY_ID    its key ID
 #   npx wrangler secret put APNS_TEAM_ID   your Apple team ID

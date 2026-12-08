@@ -202,6 +202,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
       .store(in: &subscriptions)
     model.start()
     notifier.start()
+    phone.checkHooks()
   }
 
   func applicationWillTerminate(_ notification: Notification) {

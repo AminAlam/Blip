@@ -7,10 +7,10 @@ and each project's own pages. Each claim is marked *unverified* where nobody has
 ## Status
 
 **Decided:**
-- A native iPhone app first.
+- A native iPhone app first (then, on December 7, a web app instead: below).
 - Each user deploys their own relay.
 - Claude Code only, for now.
-- The working name "Agent Buddy".
+- The working name "Agent Buddy" (then Blip).
 
 **Phase 0, measured on Claude Code 2.1.337 in the terminal, driven through a pty:**
 - **A held `PermissionRequest` HTTP hook races the dialog; it doesn't hide it.**
@@ -48,12 +48,85 @@ A security review found six problems, all fixed:
 - a removed phone could knock the Mac off the relay;
 - notification buttons ignored "Face ID for every approval".
 
-**Next:**
-- Build the app in Xcode, and try it on a phone.
-- Deploy a relay.
-- TestFlight.
-- Live Activities.
-- A name.
+**Then (December 7): the web app became the main phone app.** A native app leaves out Android, and
+needs Xcode and Apple's program before anyone can try it. The relay now serves a home-screen web
+app (`relay/app`) that speaks the same protocol, with Web Push sent by the relay itself (its own
+VAPID key, the payload sealed by the Mac as for the iPhone app). The iPhone app stays as an
+option, with no new features. What the web app gives up: a hardware key, Face ID, and code that
+doesn't come from the relay ([05-phone.md](05-phone.md#the-web-app)); and on an iPhone, buttons on
+notifications.
+
+**Then (December 8): the phone becomes enough to run the agents away from the desk.** The relay is
+deployed and the web app works on a phone. Everything it shows still comes from the Mac. The plan,
+in four steps:
+1. **See.**
+   - The buddy's screen at the top of the app: the firmware itself (`buddy.wasm`) runs in the
+     browser, fed the same lines as the buddy on the desk.
+   - Each session's conversation, read from Claude Code's transcript when a phone asks for it,
+     a page at a time, and then live while it's open on the phone.
+2. **Talk.**
+   - Messages show as sent, then taken.
+   - Stop, at Claude's next step.
+   - A notification when a long turn finishes, with quick replies.
+   - Voice: dictation, and replies read aloud.
+   - Photos into a session.
+3. **Run the fleet.**
+   - Start a session in a folder Claude Code has worked in (`claude --bg`), and resume one.
+   - "What changed": the project's git diff.
+   - Search, and a summary of what happened since you last looked.
+4. **Harden.**
+   - A passkey lock (Face ID or fingerprint). The Mac checks the passkey's signature on
+     approvals.
+   - The Mac checks that the relay serves the web app it expects, and holds back conversations if
+     not.
+   - Keep the Mac awake while agents work.
+   - Sharing into Blip on Android, app shortcuts, and notes to the desk buddy.
+
+Decided with it:
+- Conversations on phones are off until turned on in the Mac's Phone Access menu. The bridge reads
+  a transcript only for a paired phone that asks, and blanks well-known secrets (tokens, keys)
+  before anything leaves the Mac.
+- The phone keeps a conversation only while it's open: nothing is stored.
+- Sessions can be started from the phone when that's turned on, only in folders Claude Code has
+  already worked in, and never with permission prompts off.
+- Claude's thinking shows folded away.
+- The iPhone app gets none of this.
+
+**Built (December 8), all four steps.** The bridge reads conversations (`conversation.js`), runs
+`git` and `claude --bg` (`workspace.js`), checks passkeys (`passkey.js`) and the relay's web app
+(`relay-check.js`). The web app has the chat (`chat.js`), the buddy's screen (`core/buddy.js`), new
+sessions, search, the summary, pictures, the share sheet and the lock. The Mac's Phone Access menu
+has the three switches. Measured against Claude Code 2.1.339 on this Mac:
+- `claude --bg --permission-mode plan -- "<prompt>"` starts in about 4 seconds and prints
+  `backgrounded · <short id>`. A prompt that starts with `-` arrives whole.
+- In a folder that was never trusted, it refuses: "Workspace not trusted". The phone shows that.
+- A message to the inbox is recorded as `origin: {kind: "peer", from: "phone"}`, wrapped in a
+  preamble and a warning to Claude; the phone shows the message alone.
+- Subagents' reports are recorded the same way, with `handback: true`; the phone shows them as a
+  one-line note.
+- `claude --bg --resume <id>` of a stopped session continues it under a new session id, with the
+  whole conversation. The app follows the new one.
+- `claude stop <short id>` ends a background session, and its entry leaves `~/.claude/sessions`.
+
+A security review (December 8) found nothing of high severity, and seven things, all fixed:
+- With a passkey, only "risky" approvals needed it, and "risky" missed edits, other tools and some
+  ways to delete. Now every approval from a phone with a passkey needs it, and the risky rules
+  are wider (edits outside the project or to settings, hooks and dotfiles count).
+- Redaction missed some fields (a Grep pattern, a search query); now it covers every field.
+- A phone could flood the Mac with heavy requests: now one at a time per phone, with limits.
+- One-tap Allow on notifications covered files and other tools whose notification shows only a
+  name: now commands, web addresses and searches only, and no buttons while locked.
+- Any web page could pre-fill a message through the share target: now it's shown whole and used
+  only on a tap.
+- Pictures could land in a folder another user made (Linux's shared `/tmp`): now a folder of this
+  user's own, checked, and capped.
+- The stop hook, as an HTTP hook, let whatever answered on the bridge's port allow any tool call:
+  now it's a command that can only ever print "stop".
+
+**Later:**
+- Try the web app on an Android phone.
+- Build the native app in Xcode, and try it on a phone.
+- Live Activities (native only).
 
 ## The short version
 

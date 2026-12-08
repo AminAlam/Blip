@@ -13,8 +13,9 @@
 #   make ports      list connected boards
 #   make screens    draw every screen with the simulator (the firmware compiled for the Mac): build/sim/screens
 #   make wasm       the virtual buddy: the firmware compiled to WebAssembly, into bridge/buddy.wasm, which
-#                   the bridge runs to show the buddy's screen without one. Run it after changing the
-#                   firmware, and commit the result. Needs the WASI SDK: make wasm-sdk fetches it.
+#                   the bridge runs to show the buddy's screen without one (and relay/app/buddy.wasm, the
+#                   same file, for the web app). Run it after changing the firmware, and commit the result.
+#                   Needs the WASI SDK: make wasm-sdk fetches it.
 #
 # For the case (needs OpenSCAD):
 #   make case       render the 3D-printed case: preview PNGs, STLs + Bambu Studio projects in build/case,

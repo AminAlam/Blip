@@ -121,6 +121,8 @@ struct BuddyState: Decodable, Equatable {
       let online: Bool
       /// Six digits the phone shows too: if they differ, someone else paired.
       let code: String?
+      /// The phone's lock: the Mac wants its passkey for every approval and every new session.
+      let passkey: Bool?
       var spacedCode: String { guard let c = code, c.count == 6 else { return code ?? "" }; return "\(c.prefix(3)) \(c.suffix(3))" }
     }
     struct Pairing: Decodable, Equatable { let expiresAt: Double }
@@ -131,6 +133,17 @@ struct BuddyState: Decodable, Equatable {
     let phones: [Phone]
     let pairing: Pairing?
     let waiting: Int
+    /// The switches for what phones may do beyond approvals (nil from an older bridge).
+    let conversations: Bool?
+    let startSessions: Bool?
+    let keepAwake: Bool?
+    /// Whether the relay serves the web app this bridge expects; if not, conversations and new
+    /// sessions are held back.
+    struct Check: Decodable, Equatable { let ok: Bool; let error: String?; let changed: [String]? }
+    let check: Check?
+    /// Did Claude Code's last approval come with the phone's hook? false: it didn't, so a phone
+    /// couldn't answer it (nil: no approval since the bridge started, or an older bridge).
+    let approvalHook: Bool?
   }
   let remote: Lossy<Remote>?
   let lastHookAt: Double?   // when Claude Code last reported anything, ms (0 = not since the bridge started)

@@ -51,3 +51,6 @@ $CXX -std=c++17 $CFLAGS -fno-exceptions -fno-rtti -w -mexec-model=reactor \
   -Wl,--gc-sections -Wl,--strip-all -o "$OUT/buddy.wasm"
 cp "$OUT/buddy.wasm" "$DEST"
 ls -l "$DEST" | awk '{print $5 " bytes"}'
+# the web app runs the same firmware for the buddy's screen on the phone
+cp "$OUT/buddy.wasm" "$ROOT/relay/app/buddy.wasm"
+echo "==> also relay/app/buddy.wasm: run node relay/hash-app.mjs, and deploy the relay"

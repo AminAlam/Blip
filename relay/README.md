@@ -1,8 +1,11 @@
-# Agent Buddy relay
+# Blip's relay
 
-A Cloudflare Worker that carries messages between Blip's bridge on your Mac and the Agent
-Buddy app on your phone, and sends the phone's push notifications. Each Mac gets one Durable
-Object (a "room").
+A Cloudflare Worker that carries messages between Blip's bridge on your Mac and the app on your
+phone, and sends the phone's push notifications. Each Mac gets one Durable Object (a "room").
+
+It also serves the phone app itself: the web app in [app/](app), at the relay's own address.
+Open that address on your phone and add it to the Home Screen. (The native iPhone app, Agent
+Buddy, in [ios/](../ios), uses the same relay.)
 
 The two ends encrypt everything themselves, so the relay only ever passes ciphertext along. The
 design and the protocol are in [docs/05-phone.md](../docs/05-phone.md).
@@ -32,14 +35,43 @@ Buddy, either with `https://` or with `wss://`:
 The bridge needs Node 22 or later to reach the relay, because that version has a built-in
 WebSocket.
 
+The web app is then at `https://agent-buddy-relay.<you>.workers.dev`. Open it on your phone, add
+it to the Home Screen, and pair from there ([docs/05-phone.md](../docs/05-phone.md#set-it-up)).
+
 To check that the relay is up, run `curl https://agent-buddy-relay.<you>.workers.dev/health`. It
-answers `{"ok":true,"name":"agent-buddy-relay","push":false}`. `push` turns `true` once the keys
-below are set.
+answers `{"ok":true,"name":"agent-buddy-relay","push":false,"webPush":true,"app":true}`. `push`
+(the iPhone app's notifications) turns `true` once Apple's keys below are set.
+
+**Updating.** After pulling a new version of Blip, run `npx wrangler deploy` here again: the web
+app on your phone is whatever the relay serves, and it picks up the new version the next time it
+opens. Deploy before (or right after) you update the Mac: the bridge checks that the relay serves
+the web app it expects, and until they match, the phone's conversations and new sessions are held
+back (approvals keep working).
 
 ## Push notifications
 
 Without push notifications, the app sees requests only while it is open. With them, a request
-shows up on the lock screen with Allow and Deny buttons.
+shows up on the lock screen.
+
+### The web app
+
+Nothing to set up. The relay makes its own key pair for Web Push (VAPID) the first time a phone
+asks for it, and keeps it in a Durable Object of its own (`Keys`). Turn notifications on in the
+app.
+
+The browser's push service (Apple's for Safari, Google's for Chrome on Android, Mozilla's for
+Firefox) delivers them. It gets a payload encrypted for the browser, and inside that only a blob
+sealed for your phone. The relay sends only to those push services.
+
+Optionally, give the push services a contact address instead of the relay's own, in
+`wrangler.toml`:
+
+```toml
+[vars]
+VAPID_SUBJECT = "mailto:you@example.com"
+```
+
+### The iPhone app
 
 Apple delivers the notifications. The relay needs a key to ask it to:
 
@@ -90,9 +122,12 @@ for the current numbers.
   - the times of the last minute's pushes, which enforce the 30-a-minute limit;
   - a hash of the credential that the Mac, and each phone ID, first connected with. After that the
     room refuses any other credential for the same name, and phones the Mac removed are blocked.
-- **Not stored:** messages, keys or push tokens.
-- **Logs:** off in `wrangler.toml` (`observability.enabled = false`). The relay prints only Apple's
-  errors (`apns <status> <reason>`). You can watch them with `npx wrangler tail`.
+- **Stored once, for the whole relay:** its Web Push key pair (`Keys`). Only the public half leaves
+  it, at `GET /v1/vapid`.
+- **Not stored:** messages, the phones' keys, push tokens or Web Push subscriptions.
+- **Logs:** off in `wrangler.toml` (`observability.enabled = false`). The relay prints only the push
+  services' errors (`apns <status> <reason>`, `webpush <status>`). You can watch them with
+  `npx wrangler tail`.
 
 The room's name is a hash of a secret that only your Mac and your phones have. Anyone who doesn't
 have that secret gets `401` and never reaches a room. Someone who has it (a phone you removed, say)
@@ -100,8 +135,16 @@ still can't read anything, and can't take the place of your Mac or of a paired p
 doesn't answer phones it hasn't paired.
 
 Anyone can make a room of their own on your relay and send pushes through it. They can only reach
-phones whose push tokens they already have, and only 30 a minute per room. If that ever matters,
-turn push off by deleting the secrets (`npx wrangler secret delete APNS_KEY`).
+phones whose push tokens or subscriptions they already have, and only 30 a minute per room. If
+that ever matters for the iPhone app, turn its push off by deleting the secrets
+(`npx wrangler secret delete APNS_KEY`).
+
+**The web app's code comes from the relay.** Whoever can deploy to your Cloudflare account can
+change what your phone runs, so protect that account with two-factor sign-in. The bridge checks
+the files the relay serves against the ones it expects (`bridge/web-app.json`, made by `node
+hash-app.mjs` here), and the phone's passkey, if you turn the lock on, guards the weightiest
+actions. What the web app gives up in exchange for running everywhere is in
+[docs/05-phone.md](../docs/05-phone.md#the-web-app).
 
 ## Run it locally
 
@@ -113,12 +156,18 @@ Point a test bridge at it with `ws://127.0.0.1:8787`. The bridge and the app acc
 `127.0.0.1` and `localhost`. A real phone needs the deployed relay, or another `wss://` address
 that reaches this one.
 
+The web app is at `http://127.0.0.1:8787` then. A browser on this machine treats that address as
+secure, so the keys, the service worker and the pairing all work there; pair it with a test
+bridge whose relay is `ws://127.0.0.1:8787` (the app pairs only with Macs on its own relay).
+
 ## Test
 
 ```bash
-npm test                                   # the bridge, this relay and a scripted phone, end to end
-npm test -- --swift ../build/ios/interop   # also the app's own Swift code (ios/Tools/check.sh builds it)
+npm test                                   # the bridge, this relay, a scripted phone and the web app's core, end to end
+npm test -- --swift ../build/ios/interop   # also the iPhone app's own Swift code (ios/Tools/check.sh builds it)
+node test/shots.mjs                        # the web app's screens in Chrome: pairs, answers, screenshots
 ```
 
-The test starts its own bridge on a spare port, with throwaway settings. It never touches your
-bridge, your hooks or your `~/.claude`.
+The tests start their own bridge on a spare port, with throwaway settings. They never touch your
+bridge, your hooks or your `~/.claude`. `shots.mjs` uses a local Chrome, or any Chromium with
+`--cdp <url>`; the browser must reach the relay as `localhost` (see the top of the script).

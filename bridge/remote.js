@@ -23,7 +23,7 @@ import crypto from 'node:crypto';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { readFile, writeFile, appendFile, stat, chmod, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, appendFile, stat, chmod, mkdir, open } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import * as e2e from './e2e.js';
 import { claudeSessions } from './claude-sessions.js';
@@ -42,6 +42,7 @@ const MAX_PROMPT = 8000;
 const WATCH_MS = 700;               // an open conversation: new lines are looked for this often
 const CHAT_FRAME = 100_000;         // a message of items holds about this much JSON at most
 const STOP_MS = 10 * 60_000;        // "stop" waits this long for the session's next step
+const SETTLED_MS = 1000;            // a held request's transcript is looked at this often, for an answer at the desk
 const CHECK_MS = 6 * 3600_000;      // the relay's web app is checked this often (and on connecting)
 const UPLOAD_MAX = 6 * 1024 * 1024;
 const DONE_AFTER_MS = 60_000;       // a turn at least this long gets a "finished" notification
@@ -886,6 +887,7 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
       r.res.end(JSON.stringify(output));
     }
     if (how !== 'desk') log(`remote: ${r.view.tool} in ${r.label}: ${output.hookSpecificOutput?.decision?.behavior || 'no decision'} (${how})`);
+    settledPush(r, how);
     changed();
     onChange();
   }
@@ -912,14 +914,142 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
       suggestions: Array.isArray(ev.permission_suggestions) ? ev.permission_suggestions : [],
       at: Date.now(),
       timer: null,
+      // to see it answered elsewhere (see observe): the tool call it's for, and whose it is
+      tool: String(ev.tool_name || ''),
+      key: inputKey(ev.tool_input),
+      agent: String(ev.agent_id || ''),
+      toolUseId: '',
+      transcript: null,
+      offset: -1,
     };
+    r.toolUseId = claimPre(r);
     r.timer = setTimeout(() => finish(r, {}, 'timeout'), HOLD_MS);
     // the desk answered (or the session went away): Claude Code closes the request
     res.on('close', () => { if (requests.has(id)) finish(r, {}, 'desk'); });
     requests.set(id, r);
+    watchTranscript(r, ev);
     changed();
     onChange();
     notify(r);
+  }
+
+  // ---------------------------------------------------------------- answered elsewhere
+  // In the terminal, an answer at the desk makes Claude Code close the hook's connection, and the
+  // request goes at once (res.on('close') above). The VS Code extension and the desktop app leave
+  // it open until the hook's timeout (measured: plans and questions answered at the Mac stayed on
+  // the phone for ten minutes). So the bridge also watches what Claude Code does next:
+  //   - the request names no tool call, but the PreToolUse just before it does (tool_use_id), with
+  //     the same tool and input: that links them, whichever of the two arrives first;
+  //   - approved: PostToolUse (or PostToolUseFailure) for that tool call;
+  //   - denied: no hook says so, but the transcript gets the tool call's result, an error;
+  //   - and the turn ending, or a new prompt, settles whatever the session was asking.
+  // A wrong guess costs only the phone's card: the hook answers "no decision", and Claude Code's
+  // own dialog carries on.
+
+  const inputKey = (input) => { try { return JSON.stringify(input ?? {}); } catch { return ''; } };
+  const recentPre = new Map();   // session id -> [{ id, tool, key, at }], its latest PreToolUse events
+  let settleTimer = null;
+
+  function claimPre(r) {
+    const list = recentPre.get(r.session) || [];
+    const taken = new Set([...requests.values()].map((x) => x.toolUseId).filter(Boolean));
+    for (let i = list.length - 1; i >= 0; i--) {
+      const p = list[i];
+      if (p.tool === r.tool && p.key === r.key && !taken.has(p.id)) return p.id;
+    }
+    return '';
+  }
+
+  // Every hook event, from server.js
+  function observe(ev) {
+    if (!ev || typeof ev !== 'object') return;
+    const sid = String(ev.session_id || '');
+    const name = ev.hook_event_name;
+    const tuid = typeof ev.tool_use_id === 'string' ? ev.tool_use_id : '';
+    if (name === 'PreToolUse' && tuid) {
+      const p = { id: tuid, tool: String(ev.tool_name || ''), key: inputKey(ev.tool_input), at: Date.now() };
+      // the async reporting hook can come after the request it belongs to
+      const r = [...requests.values()].find((x) => x.session === sid && !x.toolUseId && x.tool === p.tool && x.key === p.key);
+      if (r) r.toolUseId = p.id;
+      const list = (recentPre.get(sid) || []).filter((x) => p.at - x.at < 15 * 60_000).slice(-15);
+      list.push(p);
+      recentPre.set(sid, list);
+      return;
+    }
+    if ((name === 'PostToolUse' || name === 'PostToolUseFailure') && tuid) {
+      for (const r of [...requests.values()]) if (r.session === sid && r.toolUseId === tuid) finish(r, {}, 'answered at the Mac');
+      return;
+    }
+    // the session moved on: what it asked was answered (a subagent's own requests only when it ends)
+    const main = !ev.agent_id;
+    if ((main && ['UserPromptSubmit', 'Stop', 'StopFailure'].includes(name)) || name === 'SessionEnd') {
+      for (const r of [...requests.values()]) if (r.session === sid && (name === 'SessionEnd' || !r.agent)) finish(r, {}, 'answered at the Mac');
+    }
+    if (name === 'SubagentStop' && ev.agent_id) {
+      for (const r of [...requests.values()]) if (r.session === sid && r.agent === String(ev.agent_id)) finish(r, {}, 'answered at the Mac');
+    }
+    if (name === 'SessionEnd') recentPre.delete(sid);
+  }
+
+  // The transcript, from where it ended when the request came: a result for the tool call means
+  // it was answered (a denial has no hook of its own). Only tool call IDs are looked at.
+  async function watchTranscript(r, ev) {
+    const file = await conv.transcriptFor(r.session, { known: typeof ev.transcript_path === 'string' ? ev.transcript_path : null, cwd: ev.cwd || '' }).catch(() => null);
+    if (!file || !requests.has(r.id)) return;
+    try { r.offset = (await stat(file)).size; } catch { return; }
+    r.transcript = file;
+    settleTimer ??= setInterval(settleTick, SETTLED_MS);
+  }
+
+  async function settleTick() {
+    const held = [...requests.values()].filter((r) => r.transcript && r.offset >= 0);
+    if (!requests.size) { clearInterval(settleTimer); settleTimer = null; return; }
+    for (const r of held) {
+      if (!r.toolUseId || r.reading) continue;
+      r.reading = true;
+      try {
+        if (await answeredIn(r)) finish(r, {}, 'answered at the Mac');
+      } catch { /* the file moved: the other signs still work */ } finally { r.reading = false; }
+    }
+  }
+
+  async function answeredIn(r) {
+    const size = (await stat(r.transcript)).size;
+    if (size <= r.offset) return false;
+    const fh = await open(r.transcript, 'r');
+    let text;
+    try {
+      const len = Math.min(size - r.offset, 4 * 1024 * 1024);
+      const buf = Buffer.alloc(len);
+      await fh.read(buf, 0, len, r.offset);
+      text = buf.toString('utf8');
+    } finally { await fh.close(); }
+    const end = text.lastIndexOf('\n');
+    if (end < 0) return false;            // half a line: next time
+    r.offset += Buffer.byteLength(text.slice(0, end + 1));
+    const needle = `"tool_use_id":"${r.toolUseId}"`;
+    for (const line of text.slice(0, end).split('\n')) {
+      if (!line.includes(needle)) continue;
+      try {
+        const j = JSON.parse(line);
+        const content = Array.isArray(j?.message?.content) ? j.message.content : [];
+        if (content.some((c) => c?.type === 'tool_result' && c.tool_use_id === r.toolUseId)) return true;
+      } catch { /* not a whole record */ }
+    }
+    return false;
+  }
+
+  // The notification for a request that's settled, on the phones that got one and aren't looking
+  // at the app (which tidies its own): replaced, quietly, by what happened. A push must show
+  // something, so it isn't simply taken away; the app closes these the next time it's open.
+  function settledPush(r, how) {
+    if (!r.pushed?.length || !online) return;
+    const by = how.startsWith('phone:') ? how.slice(6) : '';
+    const targets = cfg.devices.filter((d) => r.pushed.includes(d.id) && d.push?.web && d.id !== by
+      && !(channels.get(d.id)?.ready && channels.get(d.id).visible && phonesOnline.has(d.id)));
+    const body = how === 'timeout' ? 'The phone can no longer answer this one: answer it at your Mac.'
+      : by ? 'Answered on another phone.' : 'Answered at your Mac.';
+    pushTo(targets, () => ({ v: 2, id: r.id, session: r.session, kind: 'settled', exp: Date.now() + 12 * 3600_000, title: r.pushTitle || r.label, body, mac: macName() }));
   }
 
   const publicRequest = (r) => ({
@@ -951,6 +1081,8 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
       v: 2, id: r.id, session: r.session, kind: v.kind, risky: v.risky, quick, exp: r.at + HOLD_MS,
       title: `${r.label} · ${v.title}`, body: clip(body, 300), mac: macName(),
     };
+    r.pushed = targets.map((d) => d.id);
+    r.pushTitle = content.title;
     const items = targets.map((d) => {
       // a phone with a passkey allows only in the app, where it can sign
       const x = e2e.sealPush(e2e.pushKey(mac, e2e.unb64u(d.pub)), d.passkey ? { ...content, quick: false } : content);
@@ -1187,5 +1319,5 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
   }
 
   connect();
-  return { status, configure, openPairing, closePairing, removeDevice, hold, changed, pending: () => requests.size, turnDone, buddyLine, pretool, recheck: runCheck, keepAwake: () => Boolean(cfg.keepAwake) };
+  return { status, configure, openPairing, closePairing, removeDevice, hold, observe, changed, pending: () => requests.size, turnDone, buddyLine, pretool, recheck: runCheck, keepAwake: () => Boolean(cfg.keepAwake) };
 }

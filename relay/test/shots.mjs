@@ -283,6 +283,19 @@ try {
   const generic = await waitFor(async () => (await notifications()).find((n) => n.tag === 'blip'), 5000, 'the fallback notification');
   console.log(`${generic.body === 'A session needs you' ? 'ok  ' : 'FAIL'} one it can't open says only "A session needs you"`);
   if (!okPush || risky.actions.length || long.actions.length || generic.body !== 'A session needs you') failed = true;
+  // answered at the Mac: the notification says so, quietly, with no buttons
+  const deliver = (content) => p.send('ServiceWorker.deliverPushMessage', { origin: ORIGIN, registrationId: reg.registrationId, data: JSON.stringify({ x: seal(content) }) });
+  await deliver({ v: 2, id: 'push3', session: 'web', kind: 'settled', exp: Date.now() + 60000, title: 'website · Run a command', body: 'Answered at your Mac.', mac: 'Studio Mac' });
+  const settledN = await waitFor(async () => (await notifications()).find((n) => n.tag === 'r:push3' && n.body === 'Answered at your Mac.'), 5000, 'the settled notification').catch(() => null);
+  const okSettled = settledN && settledN.actions.length === 0;
+  console.log(`${okSettled ? 'ok  ' : 'FAIL'} a request answered at the Mac: its notification says so, with no buttons`);
+  // settled before its own push came, and never shown: neither leaves a notification
+  await deliver({ v: 2, id: 'push4', session: 'web', kind: 'settled', exp: Date.now() + 60000, title: 'website · Run a command', body: 'Answered at your Mac.', mac: 'Studio Mac' });
+  await deliver({ v: 2, id: 'push4', session: 'web', kind: 'permission', risky: false, quick: true, exp: Date.now() + 60000, title: 'website · Run a command', body: 'ls', mac: 'Studio Mac' });
+  await sleep(1500);
+  const okLate = !(await notifications()).some((n) => n.tag === 'r:push4');
+  console.log(`${okLate ? 'ok  ' : 'FAIL'} a request settled before its push came stays settled: no notification`);
+  if (!okSettled || !okLate) failed = true;
 
   // sessions: one working, one asking to run a command, one with a question, one with a plan
   const hook = (id, ev) => post('/hook', { session_id: id, ...ev });

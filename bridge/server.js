@@ -435,6 +435,7 @@ function checkApproval(sid, askedAt) {
 
 function onHook(ev) {
   if (!ev || typeof ev !== 'object' || !ev.hook_event_name) return;
+  remote?.observe(ev);   // a request held for a phone may have been answered at the desk
   rollDay();
   const now = Date.now();
   lastHookAt = now;

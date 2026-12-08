@@ -532,6 +532,9 @@ posts to `/hook/permission` and lets the bridge answer.
     PermissionRequest hook".
   - An answer at the desk makes Claude Code close the hook's connection at once. The bridge takes that as
     "answered" and clears the phone's card.
+  - The VS Code extension and the desktop app don't close it: there the bridge sees the answer in the
+    hooks that follow (`PostToolUse` for the same `tool_use_id`, the turn's `Stop`) or, for a denial,
+    in the transcript, where it reads only tool call IDs ([05-phone.md](05-phone.md#what-it-can-and-cant-do)).
 - **When the bridge isn't running**, the connection is refused, Claude Code shows no error, and the
   dialog works as usual.
 
@@ -795,6 +798,10 @@ sessions, `~/.claude/sessions/*.json`, never the `.key` files there
 does not call Anthropic itself, and keeps no account details and no message content. To keep the
 plan figures fresh it runs `claude` in the background, which fetches them with its own login as
 `/usage` does; see [How fresh the figures are](#how-fresh-the-figures-are).
+
+With phone access on, while a request waits for a phone, the bridge also looks in that session's
+transcript for the tool call's result, by its ID alone, to see it answered at the desk
+([Connecting Claude Code](#connecting-claude-code-hooks)). Nothing else in those lines is read.
 
 With phone access on, two switches go further, each off until you turn it on: **See Conversations**
 reads a session's transcript (and runs `git` in its folder) when a paired phone asks, and **Start

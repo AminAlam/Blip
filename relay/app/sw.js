@@ -6,7 +6,8 @@
 //                        neither the request nor its kind. The notification is made from what's inside.
 //                        Also, for the web app only: a long task finished (kind "done", with your quick
 //                        replies as buttons where the browser has them), plan usage at 90 % ("usage"),
-//                        the morning summary ("digest").
+//                        the morning summary ("digest"), and a request answered elsewhere ("settled":
+//                        its notification says so, with no buttons).
 //   notificationclick    opens the session; Allow or Deny (where the browser has buttons, for a short
 //                        safe command that fits on one line), or a quick reply,
 //                        connects to the Mac from here, answers, and lets go
@@ -80,7 +81,7 @@ async function openSealed(x) {
 
 async function badge() {
   try {
-    const n = (await self.registration.getNotifications()).filter((x) => x.tag?.startsWith('r:')).length;
+    const n = (await self.registration.getNotifications()).filter((x) => x.tag?.startsWith('r:') && x.data?.kind !== 'settled').length;
     if (self.navigator.setAppBadge) await (n ? self.navigator.setAppBadge(n) : self.navigator.clearAppBadge());
   } catch { /* no badges here */ }
 }
@@ -97,6 +98,9 @@ self.addEventListener('push', (e) => e.waitUntil((async () => {
   }
   const { mac, content: c } = opened;
   if (c.kind === 'done' || c.kind === 'usage' || c.kind === 'digest') return note(mac, c, looking);
+  if (c.kind === 'settled') return settled(mac, c);
+  // settled before its own push came (pushes can arrive out of order): it stays settled
+  if ((await settledIds()).includes(c.id)) return settled(mac, { ...c, body: 'Answered at your Mac.' });
   const late = Number(c.exp) < Date.now();
   const prefs = (await Blip.store.get('prefs').catch(() => null)) || {};
   const many = (await Blip.store.macs().catch(() => [])).length > 1;
@@ -123,6 +127,27 @@ self.addEventListener('push', (e) => e.waitUntil((async () => {
   await self.registration.showNotification(many && c.mac ? `${c.title} · ${c.mac}` : String(c.title || 'Blip'), options);
   await badge();
 })()));
+
+// A request answered elsewhere (at the Mac, on another phone) or that the phone can't answer any
+// more: its notification says so, quietly and with no buttons, and the app closes it when it next
+// opens. A push must show something, so one that was already swiped away is shown and closed.
+async function settled(mac, c) {
+  const tag = `r:${c.id}`;
+  const before = await self.registration.getNotifications({ tag }).catch(() => []);
+  const ids = await settledIds();
+  if (!ids.includes(c.id)) await Blip.store.set('settled', [...ids, c.id].slice(-50)).catch(() => {});
+  const many = (await Blip.store.macs().catch(() => [])).length > 1;
+  await self.registration.showNotification(many && c.mac ? `${c.title} · ${c.mac}` : String(c.title || 'Blip'), {
+    body: String(c.body || 'Answered.'), tag, icon: ICON, badge: BADGE, silent: true, timestamp: Date.now(),
+    data: { mac: mac.id, id: c.id, session: c.session, kind: 'settled', exp: c.exp },
+  });
+  if (!before.length) for (const n of await self.registration.getNotifications({ tag }).catch(() => [])) n.close();
+  await badge();
+}
+const settledIds = async () => {
+  const v = await Blip.store.get('settled').catch(() => null);
+  return Array.isArray(v) ? v : [];
+};
 
 // What isn't a request: a task finished, the plan's usage, the morning summary
 async function note(mac, c, looking) {

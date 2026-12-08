@@ -700,6 +700,59 @@ try {
   const done = await Blip.e2e.openPush(await Blip.e2e.pushKey(w.key, L.macPub), openWebPush(dp.body).x);
   ok(done.kind === 'done' && done.session === SID && /3 s now/.test(done.body) && done.replies?.join() === 'Continue,Commit it', `"finished", with the last reply and quick replies (${done.body})`);
 
+  // answered at the desk where Claude Code leaves the hook open (the VS Code extension, the desktop
+  // app): the hooks that follow settle the request, on the phone and in its notification. The
+  // events as Claude Code 2.1.339 sends them: PreToolUse has the tool_use_id, the request doesn't.
+  const planEv = { tool_name: 'ExitPlanMode', tool_input: { plan: '## Plan\n\n1. Ship it' } };
+  const deskAsk = (extra = {}) => post('/hook/permission', { hook_event_name: 'PermissionRequest', session_id: SID, cwd: proj, transcript_path: transcript, ...planEv, ...extra });
+  const seenDesk = new Set();
+  const onPhone = async () => {
+    const q = await waitFor(() => L.state?.requests?.find((x) => x.session === SID && !seenDesk.has(x.id)), 5000, 'the request on the phone');
+    seenDesk.add(q.id);
+    return q;
+  };
+  const settledPushes = async () => (await Promise.all(pushed.map(async (p) => {
+    try { return await Blip.e2e.openPush(await Blip.e2e.pushKey(w.key, L.macPub), openWebPush(p.body).x); } catch { return null; }
+  }))).filter((c) => c?.kind === 'settled');
+  pushed.length = 0;
+  await shook({ hook_event_name: 'PreToolUse', tool_use_id: 'toolu_desk1', ...planEv });
+  h = deskAsk();
+  let dq = await onPhone();
+  await waitFor(() => pushed.length, 10000, 'its notification');
+  await shook({ hook_event_name: 'PostToolUse', tool_use_id: 'toolu_other', tool_name: 'Read', tool_input: {} });
+  await sleep(600);
+  ok(L.state.requests.some((x) => x.id === dq.id), 'another tool call finishing leaves a request alone');
+  await shook({ hook_event_name: 'PostToolUse', tool_use_id: 'toolu_desk1', tool_name: 'ExitPlanMode', tool_input: {} });
+  r = await h;
+  await waitFor(() => !L.state.requests.some((x) => x.id === dq.id), 5000, 'the card to go');
+  ok(JSON.stringify(r.body) === '{}', 'a plan approved at the desk (PostToolUse for its tool call): the card goes, and the hook answers no decision');
+  const sp = await waitFor(async () => (await settledPushes()).find((c) => c.id === dq.id), 10000, 'the settled push');
+  ok(sp.body === 'Answered at your Mac.' && sp.session === SID, `and its notification is told so (${sp.body})`);
+  // denied at the desk: no hook says so, but the transcript gets the tool call's result. And here
+  // the reporting hook comes after the request, as an async one can.
+  h = deskAsk({ tool_input: { plan: 'another plan' } });
+  dq = await onPhone();
+  await shook({ hook_event_name: 'PreToolUse', tool_use_id: 'toolu_desk2', tool_name: 'ExitPlanMode', tool_input: { plan: 'another plan' } });
+  await sleep(300);
+  const deniedAt = Date.now();
+  await appendFile(transcript, rec({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_desk2', is_error: true, content: "The user doesn't want to proceed with this tool use." }] }, uuid: 'u0000020', timestamp: at(0) }));
+  r = await h;
+  ok(JSON.stringify(r.body) === '{}' && Date.now() - deniedAt < 3000, `denied at the desk (its result in the transcript): settled in ${Date.now() - deniedAt} ms`);
+  // the turn ends, or a subagent does: what it was asking is settled
+  h = deskAsk({ tool_name: 'Bash', tool_input: { command: 'make deploy' } });
+  dq = await onPhone();
+  await shook({ hook_event_name: 'Stop' });
+  r = await h;
+  ok(JSON.stringify(r.body) === '{}', 'the turn ending settles what it was asking');
+  h = deskAsk({ tool_name: 'Bash', tool_input: { command: 'make lint' }, agent_id: 'agent7' });
+  dq = await onPhone();
+  await shook({ hook_event_name: 'Stop' });
+  await sleep(600);
+  ok(L.state.requests.some((x) => x.id === dq.id), "a subagent's request outlives the main turn's end");
+  await shook({ hook_event_name: 'SubagentStop', agent_id: 'agent7' });
+  r = await h;
+  ok(JSON.stringify(r.body) === '{}', 'and goes when the subagent ends');
+
   // pictures
   const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), nodeCrypto.randomBytes(150_000)]);
   const nPic = inboxLines.length;

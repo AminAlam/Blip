@@ -188,8 +188,9 @@ HOME=$H BUDDY_PORT=7338 ./uninstall.sh --purge
     handshake's public keys and, for a push, the phone's push token or Web Push subscription.
   - Don't add plaintext fields to relay frames. Don't add a default relay that someone else runs.
   - The bridge reads one value out of `~/.claude.json`, and token counts and session names
-    (`ai-title`, `custom-title` records) from the transcripts; never credentials, and it never
-    writes any of them. It also reads `~/.claude/sessions/*.json` (never the `.key` files), Claude
+    (`ai-title`, `custom-title` records) from the transcripts, and, while a request is held for a
+    phone, whether the transcript has that tool call's result (its ID only); never credentials, and
+    it never writes any of them. It also reads `~/.claude/sessions/*.json` (never the `.key` files), Claude
     Code's list of open sessions, to show the quiet ones and, for phone access, to find each
     session's inbox. See [Security](docs/02-bridge.md#security).
   - Message content leaves the Mac only for **conversations on phones**, a switch that is off until

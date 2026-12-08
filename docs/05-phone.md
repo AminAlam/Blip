@@ -48,7 +48,7 @@ Phone access is off until you turn it on.
 | From the phone | How | Notes |
 |---|---|---|
 | See every session | The hooks the bridge already has | Every surface, including VS Code and the desktop app |
-| Allow or deny a tool | A `PermissionRequest` HTTP hook that the bridge holds open until the phone answers | Claude Code shows its own dialog at the same time. Whichever answer comes first wins (measured in the terminal on 2.1.337; the docs say the same for VS Code and the desktop app). When you answer at the desk, Claude Code drops the request and the phone's card goes away |
+| Allow or deny a tool | A `PermissionRequest` HTTP hook that the bridge holds open until the phone answers | Claude Code shows its own dialog at the same time. Whichever answer comes first wins (measured in the terminal on 2.1.337; the docs say the same for VS Code and the desktop app). When you answer at the desk, the phone's card goes away, and a notification for it says "Answered at your Mac" (below) |
 | Allow, and don't ask again | `updatedPermissions` from Claude Code's own suggestions | The phone spells out each rule ("Allow Bash(npm test:*) in this project, for you"), and only those it shows are applied. Needs Face ID (iPhone app) or a second tap to confirm (web app) |
 | Deny and stop Claude | `deny` with `interrupt: true` | |
 | Answer a question | `allow` with `updatedInput.answers` | Multi-select answers are joined with ", " |
@@ -74,6 +74,16 @@ Limits:
   app on Android and on computers. On an iPhone, the web app's notifications have no buttons
   (Safari doesn't offer them): tap one to open the request.
 - **The hook waits at most 10 minutes.** After that Claude Code's dialog is the only way to answer.
+- **Answered at the desk.** In the terminal, Claude Code drops the hook's request at once. The VS
+  Code extension and the desktop app leave it open until the hook's timeout (measured: plans and
+  questions answered at the Mac stayed on the phone for ten minutes), so the bridge also watches
+  what follows. The request names no tool call, but the `PreToolUse` just before it does, with the
+  same tool and input. An approval brings `PostToolUse` for that call; a denial brings no hook, but
+  the transcript gets the call's result within a second (the bridge reads only tool call IDs
+  there). The turn ending or a new prompt settles the rest. Then the card goes, and phones that got
+  a notification get a sealed `settled` push that replaces it with "Answered at your Mac" (or "on
+  another phone"), quietly and with no buttons. A push must show something, so this is replaced
+  rather than removed; the app closes it when it next opens.
 - **A session without the approval hook is answered at the Mac.** Claude Code runs both of Blip's
   hooks for each request. When a request reaches the bridge only through the reporting hook, the
   session is marked (`macOnly`), and the phone shows it as **at the Mac**, with how to fix it.
@@ -515,7 +525,7 @@ Claude Code checks `session_id`, so a message can't land in the wrong session.
   - strangers, used codes, and impostors at the relay;
   - the real command, the risky flag, invisible characters and cut commands;
   - allow, deny, "always" (only the rules shown) and answers (long questions included);
-  - the desk winning the race;
+  - the desk winning the race, and answers at the desk that leave the hook open (approved, denied, the turn ending, a subagent's request);
   - messages;
   - replays;
   - reconnects;
@@ -537,7 +547,7 @@ Claude Code checks `session_id`, so a message can't land in the wrong session.
 writes it (and an impostor on the bridge's port getting nothing through it), and the wider rules for
 what's risky. Plans: approved as they are, with Accept Edits (and never into another mode), and
 sent back to keep planning; a session whose request comes without the approval hook, marked for the
-phone and the menu. That makes 149 checks.
+phone and the menu. Answers at the desk seen from the hooks and the transcript, and the notification told. That makes 156 checks.
 - `cd relay && node test/shots.mjs` drives the web app's real screens in Chromium (a local Chrome,
   or `--cdp <url>` for one elsewhere). It pairs through the pairing screen, answers a permission
   and a question and approves a plan with Accept Edits, with the app's buttons, and checks that the

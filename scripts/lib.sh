@@ -59,6 +59,28 @@ port_owner() {
   [ -z "$pid" ] || ps -p "$pid" -o command= 2>/dev/null | cut -c1-200 || true
 }
 
+# the port of the installed bridge service, or else the one our hooks report to
+installed_port() {
+  local p=""
+  if [ -n "$PLIST" ] && [ -f "$PLIST" ]; then
+    p=$(plutil -extract EnvironmentVariables.BUDDY_PORT raw "$PLIST" 2>/dev/null || true)
+  elif [ -n "$UNIT" ] && [ -f "$UNIT" ]; then
+    p=$(sed -n 's/.*"BUDDY_PORT=\([0-9]*\)".*/\1/p' "$UNIT" | head -n 1)
+  elif [ -f "$SETTINGS" ]; then
+    p=$(sed -n 's|.*--data-binary @- http://127\.0\.0\.1:\([0-9]*\)/hook.*|\1|p' "$SETTINGS" | head -n 1)
+  fi
+  [[ "$p" =~ ^[0-9]+$ ]] || p=7337
+  printf '%s' "$p"
+}
+
+# the node the installed bridge runs with (empty: can't tell)
+installed_node() {
+  if [ -n "$PLIST" ] && [ -f "$PLIST" ]; then plutil -extract ProgramArguments.0 raw "$PLIST" 2>/dev/null || true
+  elif [ -n "$UNIT" ] && [ -f "$UNIT" ]; then sed -n 's/^ExecStart="\([^"]*\)".*/\1/p' "$UNIT" | head -n 1
+  elif [ -n "$APP" ] && [ -f "$DATA/node-path" ]; then head -n 1 "$DATA/node-path"
+  fi
+}
+
 # What answers on 127.0.0.1:$PORT: "free", "ours" (a Blip bridge) or "other".
 probe_port() {
   local out rc=0

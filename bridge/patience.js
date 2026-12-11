@@ -46,10 +46,14 @@ export function ask(s, ev, look, at) {
   s.asks.push(newAsk(at, look, of));
 }
 
-// Takes the requests that `test` picks off the list, and returns them.
+// Takes the requests that `test` picks off the list, and returns them. Their tool calls are done with:
+// the same command asked about again is another one.
 export function take(s, test) {
   const out = s.asks.filter(test);
-  if (out.length) s.asks = s.asks.filter((a) => !out.includes(a));
+  if (out.length) {
+    s.asks = s.asks.filter((a) => !out.includes(a));
+    s.steps = s.steps.filter((x) => !x.id || !out.some((a) => a.id === x.id));
+  }
   return out;
 }
 

@@ -39,13 +39,13 @@
       ],
       requests: [
         {
-          id: 'r1', session: 'api', label: 'Rate limits for the public API', at: t - 1 * min, expiresAt: t + 9 * min,
+          id: 'r1', session: 'api', label: 'Rate limits for the public API', at: t - 1 * min, expiresAt: t + 719 * min,
           canAlways: true, tool: 'Bash', kind: 'permission', title: 'Run a command', risky: false,
           command: 'npm run migrate -- --env staging', description: 'Apply the new rate_limits table on staging',
           always: [{ i: 0, text: 'Allow Bash(npm run migrate:*) in this project, for you' }],
         },
         {
-          id: 'r2', session: 'cache', label: 'Pick a cache', at: t - 2 * min, expiresAt: t + 8 * min,
+          id: 'r2', session: 'cache', label: 'Pick a cache', at: t - 2 * min, expiresAt: t + 718 * min,
           canAlways: false, tool: 'AskUserQuestion', kind: 'question', title: 'Claude has a question',
           questions: [{
             question: 'Which cache should the sessions use?', header: 'Cache', multiSelect: false,

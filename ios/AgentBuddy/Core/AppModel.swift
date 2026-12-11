@@ -18,10 +18,10 @@ struct Item<T: Identifiable & Hashable>: Identifiable, Hashable where T.ID == St
 @Observable
 final class AppModel {
   private(set) var links: [MacLink] = []
-  /// A pairing in progress (scanned, not yet confirmed by the Mac).
+  /// A pairing in progress (scanned; kept only once someone at the Mac has said yes).
   private(set) var pairingLink: MacLink?
   var pairingError: String?
-  /// The Mac just paired: shown once, with the code to compare against the Mac's.
+  /// The Mac just paired: shown once.
   var justPaired: MacLink?
   var deviceName = "iPhone"
   private(set) var pushToken: (token: String, env: String)?

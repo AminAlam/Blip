@@ -127,15 +127,24 @@ struct BuddyState: Decodable, Equatable {
       let code: String?
       /// The phone's lock: the Mac wants its passkey for every approval and every new session.
       let passkey: Bool?
-      var spacedCode: String { guard let c = code, c.count == 6 else { return code ?? "" }; return "\(c.prefix(3)) \(c.suffix(3))" }
+      var spacedCode: String { spaced(code ?? "") }
     }
     struct Pairing: Decodable, Equatable { let expiresAt: Double }
+    /// A phone that scanned the code and waits for a yes here. Until then it gets nothing.
+    struct Pending: Decodable, Equatable {
+      let id: String
+      let name: String
+      let code: String      // six digits: the phone shows the same ones, or it isn't this phone
+      let expiresAt: Double
+    }
     let enabled: Bool
     let online: Bool
     let error: String?
     let relay: String?
     let phones: [Phone]
     let pairing: Pairing?
+    /// At most one (nil from an older bridge, which paired a phone without asking).
+    let pending: [Pending]?
     let waiting: Int
     /// The switches for what phones may do beyond approvals (nil from an older bridge).
     let conversations: Bool?
@@ -184,6 +193,11 @@ struct BuddyState: Decodable, Equatable {
 
 /// What Claude is up to, as a face: picked the same way as currentFace() in the firmware. It
 /// follows Claude whether or not there is a buddy on the desk.
+/// "123 456"
+func spaced(_ code: String) -> String {
+  code.count == 6 ? "\(code.prefix(3)) \(code.suffix(3))" : code
+}
+
 enum Face: Equatable {
   case offline   // the bridge isn't answering
   case sleep, idle, busy, attention, done
@@ -391,14 +405,26 @@ final class BuddyModel: ObservableObject {
   /// Look for the buddy on USB, or stop looking (and let go of the serial port).
   func setHardware(_ on: Bool) { post("api/device", ["enabled": on]) }
 
-  /// Phone access: POST to /api/remote (or one of its paths), and the bridge's answer.
-  func remote(_ body: [String: Any], path: String = "api/remote") async -> [String: Any]? {
+  /// Why the bridge didn't do it, in words for an alert.
+  struct RemoteError: Error { let why: String }
+
+  /// Phone access: POST to /api/remote (or one of its paths), and the bridge's answer. It takes these
+  /// only with the local key, read again each time: the bridge may have made a new one.
+  func remote(_ body: [String: Any], path: String = "api/remote") async -> Result<[String: Any], RemoteError> {
     var req = URLRequest(url: bridgeURL.appendingPathComponent(path))
     req.httpMethod = "POST"
     req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    if let key = try? String(contentsOf: controlKeyFile, encoding: .utf8) {
+      req.setValue(key.trimmingCharacters(in: .whitespacesAndNewlines), forHTTPHeaderField: "X-Blip-Key")
+    }
     req.httpBody = try? JSONSerialization.data(withJSONObject: body)
-    guard let (data, res) = try? await URLSession.shared.data(for: req), (res as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-    return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    guard let (data, res) = try? await URLSession.shared.data(for: req) else { return .failure(RemoteError(why: "The bridge isn't answering.")) }
+    let answer = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    switch (res as? HTTPURLResponse)?.statusCode {
+    case 200: return .success(answer ?? [:])
+    case 403: return .failure(RemoteError(why: "The bridge didn't take this app's key. If you run a bridge by hand on this port, change phone access from its folder instead: node bridge/pair.js."))
+    default: return .failure(RemoteError(why: answer?["error"] as? String ?? "The bridge couldn't do that."))
+    }
   }
 
   private func post(_ path: String, _ body: [String: Any]) {

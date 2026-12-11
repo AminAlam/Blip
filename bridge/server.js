@@ -25,6 +25,7 @@ import { createUsage, pace } from './usage.js';
 import { createPlanRefresh } from './plan-refresh.js';
 import { createVirtualBuddy } from './virtual.js';
 import { createRemote } from './remote.js';
+import * as control from './control.js';
 import { claudeSessions, isOpenSession } from './claude-sessions.js';
 import { createKeepAwake } from './workspace.js';
 import { awayAnswer, kindOf, nudge } from './away.js';
@@ -39,7 +40,7 @@ const HARDWARE_OFF = /^(off|0|false|no)$/i.test(process.env.BUDDY_DEVICE || '');
 const HANDSHAKE_MS = 3000;                 // a port that hasn't said it is a buddy by then is not one
 const MODES = ['auto', 'claude', 'sessions', 'clock', 'message', 'stats', 'usage', 'timer'];
 const SIMULATIONS = ['sleep', 'idle', 'busy', 'waiting'];
-const STALE_BUSY_MS = 10 * 60_000;        // Stop doesn't fire on Esc: stop showing "working" after 10 min of silence
+const STALE_BUSY_MS = 10 * 60_000;        // Stop doesn't fire on Esc: stop showing "working" after 10 min of silence (see stillGoing)
 const FORGET_SESSION_MS = 3 * 60 * 60_000; // drop sessions we haven't heard from in 3 h
 const ARCHIVE_AFTER_MS = 12 * 60 * 60_000; // an open session quiet this long goes to the archive (see isArchived)
 const FOLLOW_HOLD_MS = 20_000;             // "follow" stays on a session this long after its turn ends, for the summary
@@ -256,7 +257,8 @@ async function syncOpenSessions() {
     if (r.status === 'busy') {
       s.status = 'busy'; s.turnStart = s.since; s.detail = 'thinking...'; setAction(s, THINKING);
     } else if (r.status === 'waiting') {
-      s.status = 'waiting'; s.detail = 'waiting for you';
+      // it asked before this bridge started: the phones can't answer it (Claude Code asks once)
+      s.status = 'waiting'; s.detail = 'waiting for you'; s.macWhy = 'restart';
     } else {
       s.detail = 'idle';
       s.updatedAt = Math.min(now, s.since);   // quiet since then, not since we looked: the archive goes by it
@@ -289,9 +291,11 @@ async function syncOpenSessions() {
 
 // Claude Code's list says "waiting" while a dialog is open, and since when. That tells two things no
 // hook does: that you said no at the computer, and that you said yes to a command that still runs.
+// (A subagent's dialog counts only if the list has shown one since: the session can look busy all along.)
 function listSays(s, r, now) {
+  if (r.status === 'waiting') for (const a of s.asks) a.seen = true;
   if (s.status === 'waiting' && ['busy', 'idle'].includes(r.status)) {
-    const over = take(s, (a) => r.since > a.at + 1000);
+    const over = take(s, (a) => r.since > a.at + 1000 && (!a.agent || a.seen));
     if (!over.length) return false;
     if (!s.asks.length) {
       if (r.status === 'idle') { endTurn(s, null, r.since); s.since = r.since; s.detail = 'idle'; } else goOn(s, r.since);
@@ -385,6 +389,7 @@ async function readTitle(s) {
 
 function setStatus(s, status, at = Date.now()) {
   if (s.status !== status) s.since = at;
+  if (status !== 'waiting') s.macWhy = '';
   s.status = status;
 }
 
@@ -470,6 +475,7 @@ function readTodos(s, name, input = {}) {
 // and the menu offers to install the hook (approvalHook).
 const APPROVAL_GRACE_MS = 4000;
 const approvalSeen = new Map();   // session id -> when its last request came to /hook/permission
+let saidShort = false;            // said in the log that a hook is from before requests could wait for hours
 let approvalHook = null;          // null: no request since the bridge started; then, did the last one come with it
 
 function approvalArrived(sid) {
@@ -477,6 +483,7 @@ function approvalArrived(sid) {
   approvalSeen.set(sid, now);
   for (const [k, at] of approvalSeen) if (now - at > 3600_000) approvalSeen.delete(k);
   const s = sessions.get(sid);
+  if (s) s.macWhy = '';
   if (approvalHook !== true || s?.macOnly) {
     approvalHook = true;
     if (s) s.macOnly = false;
@@ -1056,12 +1063,14 @@ function lookAtMeter() {
 }
 
 // "Keep the Mac awake while agents work" (Phone Access): no idle sleep while a session is busy or
-// waiting, so a phone can keep up with it. Off again two minutes after the last one goes quiet.
+// waiting, so a phone can keep up with it. Off again two minutes after the last one goes quiet. One
+// that has waited a while counts only while a phone can still answer it: not for days.
 const keepAwake = createKeepAwake({ log });
 function stayAwake() {
   if (!remote) return;
   if (!remote.keepAwake()) return keepAwake.off();
-  keepAwake.set([...activeWorld().values()].some((s) => s.status !== 'idle'));
+  keepAwake.set([...activeWorld().values()].some((s) => s.status === 'busy'
+    || (s.status === 'waiting' && (remote.holds(s.id) || Date.now() - s.since < STALE_BUSY_MS))));
 }
 
 // ------------------------------------------------------------------ timer
@@ -1296,7 +1305,8 @@ function publicSession(s, focusId) {
     result: s.result,
     lastDuration: s.lastDuration,
     mode: s.mode,
-    macOnly: Boolean(s.macOnly),   // its approvals come without the phone's hook: answered at the Mac only
+    macOnly: Boolean(s.macOnly || (s.status === 'waiting' && s.macWhy)),   // what it asks can be answered at the Mac only ...
+    macWhy: s.macOnly ? 'hook' : s.status === 'waiting' ? s.macWhy || '' : '',   // ... because its approvals come without the phone's hook, or (see lapsed) 'timeout' or 'restart'
     focused: s.id === focusId,
     archived: isArchived(s),   // quiet for 12 h: kept out of the way (see isArchived)
   };
@@ -1338,7 +1348,7 @@ function remoteSummary() {
   return {
     enabled: r.enabled, online: r.online, error: r.error, relay: r.relay,
     phones: r.devices.map((d) => ({ id: d.id, name: d.name, online: d.online, code: d.code, passkey: d.passkey })),
-    pairing: r.pairing, waiting: r.waiting,
+    pairing: r.pairing, pending: r.pending, waiting: r.waiting,
     conversations: r.conversations, startSessions: r.startSessions, keepAwake: r.keepAwake, check: r.check,
     approvalHook,   // false: Claude Code's last request came without the phone's hook (see checkApproval)
   };
@@ -1491,6 +1501,11 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
     if (!originOk(req)) return sendJson(res, 403, { error: 'cross-origin request refused' });
+    // phone access is changed only by what can read the local key (control.js)
+    const remotePath = url.pathname.startsWith('/api/remote');
+    if (remotePath && !control.keyOk(controlKey, req.headers[control.HEADER])) {
+      return sendJson(res, 403, { error: 'this needs the X-Blip-Key header, with the key in control.key next to the bridge\'s state file' });
+    }
     const body = await readJson(req);
 
     // Claude Code's PermissionRequest HTTP hook: answered by remote.js, now or once the phone answers
@@ -1502,7 +1517,11 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, awayAnswer(body.tool_name));
       }
       const s = sessions.get(String(body.session_id || ''));
-      return remote.hold(body, req, res, { label: s ? label(s) : '' });
+      if (!url.searchParams.has('wait') && !saidShort) {
+        saidShort = true;
+        log('approvals: the hook is from an earlier version, so a phone has ten minutes to answer. Run install-hooks.js (or the installer) again to let requests wait up to 12 hours');
+      }
+      return remote.hold(body, req, res, { label: s ? label(s) : '', wait: url.searchParams.get('wait') });
     }
     // the optional PreToolUse hook that waits for an answer: it records the step like /hook, and
     // stops the session there if a phone asked it to
@@ -1521,7 +1540,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
       return res.end(more ? 'away\n' : '');
     }
-    if (url.pathname.startsWith('/api/remote')) return sendJson(res, 200, await remoteApi(url.pathname, body));
+    if (remotePath) return sendJson(res, 200, await remoteApi(url.pathname, body));
 
     switch (url.pathname) {
       case '/hook':
@@ -1633,9 +1652,11 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+// All of these need the local key (control.js), checked before they get here.
 // POST /api/remote             {"enabled": true, "relay": "wss://…", "name": "Studio"}
 // POST /api/remote/pair        {} opens a pairing QR code (its link), {"close": true} closes it
-// POST /api/remote/devices     {"remove": "<device id>"}
+// POST /api/remote/devices     {"approve": "<device id>"} a phone that waits for a yes,
+//                              {"remove": "<device id>"} says no to it, or forgets a paired one
 // POST /api/remote/check       {} checks the relay's web app again (bridge/relay-check.js)
 async function remoteApi(pathname, body) {
   switch (pathname) {
@@ -1645,7 +1666,8 @@ async function remoteApi(pathname, body) {
       if (body.close) { remote.closePairing(); return remote.status(); }
       return remote.openPairing();
     case '/api/remote/devices':
-      if (body.remove) await remote.removeDevice(String(body.remove));
+      if (body.approve) await remote.approveDevice(String(body.approve));
+      else if (body.remove) await remote.removeDevice(String(body.remove));
       return remote.status();
     default: throw new Error('not found');
   }
@@ -1682,6 +1704,7 @@ function onSettled(r, how, behavior) {
   if (how === 'desk') setTimeout(end, 700); else end();
 }
 
+const controlKey = await control.ensureKey(STATE_FILE, log);
 remote = await createRemote({
   stateFile: STATE_FILE, log, snapshot: phoneSnapshot, onChange: () => push(), buddyLines,
   session: (id) => {
@@ -1692,6 +1715,8 @@ remote = await createRemote({
   setAway,
   setScreen,
   onSettled,
+  // a request ran out on the phones, and the dialog at the Mac is still open: the session says so
+  onLapsed: (id) => { const s = sessions.get(id); if (s?.status === 'waiting') { s.macWhy = 'timeout'; push(); } },
 });
 
 server.listen(HTTP_PORT, HOST, () => {

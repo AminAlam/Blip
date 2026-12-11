@@ -16,7 +16,7 @@ final class FaceStage: ObservableObject {
 
   deinit { timer?.invalidate() }
 
-  func show(_ face: Face, waitingSince: Date?) {
+  func show(_ face: Face, waitingSince: Date? = nil) {
     actor.waitingSince = waitingSince
     _ = actor.show(face)
     tick()

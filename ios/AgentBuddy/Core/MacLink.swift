@@ -6,6 +6,11 @@
 // shake hands (E2E.Handshake) and everything after that is sealed. When the Mac comes back after a
 // restart it has forgotten our keys, so we shake hands again. Requests carry a number `n`; the
 // bridge answers each with an ack of the same number.
+//
+// Pairing: the first handshake uses the QR code's secret. Then this phone waits ({"t": "pending"},
+// phase `waiting`) until someone at the Mac compares the six digits and says yes; until that the Mac
+// sends nothing and refuses everything. The first state is the yes (onPaired). Should the connection
+// drop meanwhile, it comes back with its key alone. The web app's link.js does the same.
 
 import CryptoKit
 import Foundation
@@ -19,6 +24,7 @@ final class MacLink: Identifiable {
     case connecting         // reaching the relay
     case macAway            // the relay is there, the Mac isn't (asleep, offline, bridge stopped)
     case handshaking
+    case waiting            // paired once someone at the Mac says yes
     case ready
     case failed(String)     // won't retry by itself
     case removed            // the Mac doesn't know this phone any more
@@ -46,7 +52,7 @@ final class MacLink: Identifiable {
 
   var deviceName = "iPhone"
   var push: (token: String, env: String)?
-  /// Called once, when pairing succeeds; the link then belongs to the app.
+  /// Called once, when someone at the Mac has said yes; the link then belongs to the app.
   var onPaired: ((MacLink) -> Void)?
   /// Called whenever new state arrives.
   var onState: ((MacLink) -> Void)?
@@ -72,6 +78,13 @@ final class MacLink: Identifiable {
   private var retry: Task<Void, Never>?
   private var backoff: Double = 1
   private var wanted = false
+  /// While pairing: the Mac waits for that yes until then (our clock).
+  private(set) var waitUntil: Date?
+  private var waitTimer: Task<Void, Never>?
+
+  private static let saidNo = "Your Mac turned this phone down. To try again, make a new code there."
+  private static let notPaired = "This phone wasn't paired. To try again, make a new code on your Mac."
+  private static let noAnswer = "Nobody at your Mac said yes in time. Make a new code there and try again."
 
   init(pairing: Pairing, key: AgreementKey, psk: Data? = nil) {
     id = pairing.id
@@ -81,6 +94,8 @@ final class MacLink: Identifiable {
   }
 
   var isPairing: Bool { psk != nil }
+  /// The Mac has checked the pairing secret, and waits for a yes.
+  var isWaiting: Bool { isPairing && waitUntil != nil }
   var macTime: Date { Date().addingTimeInterval(clockOffset / 1000) }
 
   // ---------------------------------------------------------------- connection
@@ -122,6 +137,7 @@ final class MacLink: Identifiable {
     wanted = false
     retry?.cancel()
     retry = nil
+    waitTimer?.cancel()
     drop()
     if phase != .removed, !isFailed { phase = .idle }
   }
@@ -159,7 +175,8 @@ final class MacLink: Identifiable {
   private func lost(_ error: Error) {
     drop()
     guard wanted, phase != .removed, !isFailed else { return }
-    if isPairing { phase = .failed("Couldn't reach the relay: \(error.localizedDescription)"); return }
+    // while it waits for a yes it keeps trying: a phone sleeps while you walk to the Mac
+    if isPairing, !isWaiting { phase = .failed("Couldn't reach the relay: \(error.localizedDescription)"); return }
     phase = .connecting
     let wait = backoff
     backoff = min(backoff * 2, 30)
@@ -179,7 +196,7 @@ final class MacLink: Identifiable {
   private func startHandshake() {
     guard let mac = pairing.macPublicKey else { phase = .failed("This pairing is damaged. Pair again."); return }
     channel = nil
-    let hs = E2E.Handshake(me: key, mac: mac, pair: isPairing)
+    let hs = E2E.Handshake(me: key, mac: mac, pair: isPairing && !isWaiting)
     handshake = hs
     phase = .handshaking
     sendFrame(["to": "mac", "d": hs.hello])
@@ -205,7 +222,7 @@ final class MacLink: Identifiable {
     case "hs2":
       guard let hs = handshake else { return }
       do {
-        let (ch, welcomeData) = try hs.finish(d, psk: psk)
+        let (ch, welcomeData) = try hs.finish(d, psk: hs.pair ? psk : nil)
         channel = ch
         handshake = nil
         backoff = 1
@@ -215,12 +232,7 @@ final class MacLink: Identifiable {
         var hello: [String: Any] = ["t": "hello", "name": deviceName]
         if let push { hello["push"] = ["token": push.token, "env": push.env] }
         sendSealed(hello)
-        phase = .ready
-        if psk != nil {
-          psk = nil  // used once
-          onPaired?(self)
-          onPaired = nil
-        }
+        if !isPairing { phase = .ready }   // else once the Mac says so (onMessage)
       } catch {
         phase = .failed("The Mac's answer didn't check out (\(error.localizedDescription)). Pair again.")
         drop()
@@ -239,10 +251,11 @@ final class MacLink: Identifiable {
       case "rehandshake":
         startHandshake()
       case "unknown-device", "removed":
-        phase = isPairing ? .failed("The Mac didn't accept this pairing code. Make a new one.") : .removed
+        phase = isWaiting ? .failed(d["code"] as? String == "removed" ? Self.saidNo : Self.notPaired)
+          : isPairing ? .failed("The Mac didn't accept this pairing code. Make a new one.") : .removed
         drop()
       case "pairing-closed":
-        phase = .failed("This pairing code was already used or has expired. Make a new one on your Mac.")
+        phase = .failed(isWaiting ? Self.noAnswer : "This pairing code was already used or has expired. Make a new one on your Mac.")
         drop()
       default:
         break
@@ -261,9 +274,30 @@ final class MacLink: Identifiable {
         clockOffset = s.now - Date().timeIntervalSince1970 * 1000
         receivedAt = Date()
         if s != state { state = s }
+        if psk != nil {
+          // the first state after pairing: someone at the Mac said yes
+          psk = nil  // used once
+          waitUntil = nil
+          waitTimer?.cancel()
+          phase = .ready
+          onPaired?(self)
+          onPaired = nil
+        }
         onState?(self)
       } catch {
         print("state: \(error)")
+      }
+    case "pending" where isPairing:
+      let left = min(max(((head["expiresAt"] as? Double ?? 0) - (head["now"] as? Double ?? 0)) / 1000, 0), 600)
+      waitUntil = Date().addingTimeInterval(left)
+      phase = .waiting
+      waitTimer?.cancel()
+      // the Mac says when it's over; this is for when it can't
+      waitTimer = Task { [weak self] in
+        try? await Task.sleep(for: .seconds(left + 3))
+        guard !Task.isCancelled, let self, self.isWaiting else { return }
+        self.phase = .failed(Self.noAnswer)
+        self.drop()
       }
     case "ack":
       if let ack = try? JSONDecoder().decode(Ack.self, from: data), let n = ack.n, let c = waiting.removeValue(forKey: n) {

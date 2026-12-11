@@ -13,6 +13,9 @@
   const VERSION = 'web 1';
   const DOCS = 'https://github.com/AminAlam/Blip/blob/main/docs/05-phone.md';
   const SOURCE = 'https://github.com/AminAlam/Blip';
+  // set by the public page (site/), which shows this app with its pretend Mac and nothing else: no
+  // pairing, no service worker, nothing kept or sent. { home: where its banner's link leads, or null }
+  const showcase = Blip.showcase || null;
 
   const ua = navigator.userAgent;
   const isIOS = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -206,7 +209,13 @@
 
   // ---------------------------------------------------------------- what to show
 
-  const requests = () => app.links.flatMap((l) => (l.state?.requests || []).map((r) => ({ link: l, r }))).sort((a, b) => a.r.at - b.r.at);
+  // What a Mac has waiting that can still be answered here. Not what has run out (after hours without
+  // a connection, the last state is old), and nothing while the Mac is out of reach: it may have been
+  // answered there since, and if Blip has started again its requests are gone (bridge/remote.js).
+  // It sends what's still waiting the moment it's back.
+  const REACHABLE = ['ready', 'idle', 'connecting', 'handshaking'];
+  const waitingOn = (l) => (REACHABLE.includes(l.phase) ? (l.state?.requests || []).filter((r) => !(r.expiresAt <= l.macTime())) : []);
+  const requests = () => app.links.flatMap((l) => waitingOn(l).map((r) => ({ link: l, r }))).sort((a, b) => a.r.at - b.r.at);
   const sessions = () => app.links.flatMap((l) => (l.state?.sessions || []).map((x) => ({ link: l, s: x })));
   const anyConnected = () => app.links.some((l) => l.phase === 'ready');
   const isDemo = () => app.links.some((l) => l.isDemo);
@@ -231,7 +240,7 @@
     const m = /^\/s\/([^/]+)\/([^/]+)(?:\/(changes))?$/.exec(p);
     if (m) return { name: 'session', mac: decodeURIComponent(m[1]), id: decodeURIComponent(m[2]), tab: m[3] || 'chat' };
     if (p === '/settings') return { name: 'settings' };
-    if (p === '/pair') return { name: 'pair' };
+    if (p === '/pair' && !showcase) return { name: 'pair' };
     if (p === '/new') return { name: 'new' };
     if (p === '/search') return { name: 'search' };
     if (p === '/digest') return { name: 'digest' };
@@ -311,7 +320,7 @@
     // rebuild only when something shown changed (a rebuild would drop focus and selection)
     // ("3 min ago" changes with time on the home and session screens only)
     const clock = (r.name === 'home' || r.name === 'session') && app.links.length ? Math.floor(Date.now() / 15000) : 0;
-    const key = JSON.stringify([rk, app.links.map((l) => [l.id, l.phase, l.error, l.name, l.state]), app.pairing?.phase, app.pairing?.error,
+    const key = JSON.stringify([rk, app.links.map((l) => [l.id, l.phase, l.error, l.name, l.state]), app.pairing?.phase, app.pairing?.error, app.pairing?.isWaiting, app.pairing?.code,
       app.pairError, app.pushState, app.prefs, Boolean(app.installPrompt), app.failed, ui, clock, app.locked, Boolean(app.passkey), Boolean(app.shared)]);
     if (key === lastKey) return;
     lastKey = key;
@@ -385,6 +394,13 @@
     if (reqs.length) {
       body.push(h('section', { class: 'stack' }, sectionTitle('Needs you', reqs.length), reqs.map(({ link, r }) => requestCard(link, r, true))));
     }
+    for (const l of app.links) {
+      const n = l.phase === 'macAway' ? (l.state?.requests || []).length : 0;
+      if (n) {
+        body.push(h('div', { class: 'card quiet' }, h('div', { class: 'sub dim' },
+          `${l.name} is asleep or offline. ${n === 1 ? 'A request was' : `${n} requests were`} waiting: what still needs an answer shows up again when it's back.`)));
+      }
+    }
     const note = notifyNotice();
     if (note) body.push(note);
     body.push(sessionsSection(), todayCard());
@@ -392,7 +408,7 @@
       title: 'Blip',
       right: h('a', { class: 'iconbtn', href: '#/settings', 'aria-label': 'Settings' }, icon('gear')),
       body,
-      banner: isDemo() ? demoBanner() : null,
+      banner: isDemo() && (!showcase || showcase.home) ? demoBanner() : null,
     };
   }
 
@@ -458,10 +474,15 @@
   // without Blip's approval hook (the bridge's macOnly)
   const macOnlyNow = (link, x) => isWaiting(x) && x.macOnly && !(link.state?.requests || []).some((q) => q.session === x.id);
 
-  function macOnlyNotice() {
+  // ... or the phone could have answered, and can't any more (macWhy)
+  const MAC_WHY = {
+    timeout: 'It waited here as long as a request can: 12 hours, or ten minutes for a program that runs Claude by itself or when the hooks on the Mac are from an older Blip. Claude is still asking there.',
+    restart: 'Blip started again on the Mac while Claude was asking, and Claude asks only once. What it asks next can be answered here.',
+  };
+  function macOnlyNotice(x) {
     return h('div', { class: 'card quiet' }, h('div', { class: 'notice' }, icon('warn'),
       h('div', { class: 'grow' }, h('div', { class: 'headline' }, 'Answer this one at your Mac'),
-        h('div', { class: 'sub dim' }, "Claude is asking there, and this session can't send its approvals to the phone: Blip's approval hook wasn't installed when it started. "
+        h('div', { class: 'sub dim' }, MAC_WHY[x.macWhy] || "Claude is asking there, and this session can't send its approvals to the phone: Blip's approval hook wasn't installed when it started. "
           + 'On the Mac, choose Blip, then Phone Access, then Let Phones Answer Approvals. Sessions you start after that can be answered here.'))));
   }
 
@@ -517,8 +538,9 @@
   function demoBanner() {
     return h('div', { class: 'banner', role: 'status' },
       icon('sparkles'), h('span', { class: 'strong grow' }, 'This is a demo.'),
-      h('a', { class: 'link', href: '#/pair' }, 'Pair your Mac'),
-      h('button', { class: 'iconbtn', 'aria-label': 'End the demo', onclick: stopDemo }, icon('x')));
+      showcase ? h('a', { class: 'link', href: showcase.home }, 'Get Blip') : [
+        h('a', { class: 'link', href: '#/pair' }, 'Pair your Mac'),
+        h('button', { class: 'iconbtn', 'aria-label': 'End the demo', onclick: stopDemo }, icon('x'))]);
   }
 
   // ---------------------------------------------------------------- a request (RequestCard.swift)
@@ -537,7 +559,8 @@
   function requestCard(link, r, showSession) {
     const key = `${link.id}/${r.id}`;
     const session = link.state?.sessions?.find((x) => x.id === r.session);
-    const sending = Boolean(ui.sending[key]);
+    // no buttons to press until the Mac is there to hear them
+    const sending = Boolean(ui.sending[key]) || link.phase !== 'ready';
     const age = h('span', { class: 'tiny dim num' }, `${elapsed(link.macTime() - r.at)} ago`);
     const card = h('article', { class: `card ${r.risky ? 'risky' : 'accent'}`, 'data-key': key });
     if (showSession) {
@@ -552,11 +575,24 @@
       r.risky ? h('span', { class: 'pill red' }, icon('shield'), 'Careful') : null,
       !showSession ? h('span', { class: 'grow' }) : null, !showSession ? age : null);
 
-    if (r.kind === 'question') add(card, questionBody(link, r, key, sending));
+    if (r.trimmed) add(card, [titleRow(), trimmedBody(link, r, key, sending)]);
+    else if (r.kind === 'question') add(card, questionBody(link, r, key, sending));
     else if (r.kind === 'plan') add(card, [titleRow(), planBody(link, r, key, sending)]);
     else add(card, [titleRow(), permissionBody(link, r, key, sending)]);
     if (ui.errors[key]) card.append(h('div', { class: 'error' }, icon('warn'), h('span', {}, ui.errors[key])));
+    const left = r.expiresAt - link.macTime();
+    if (link.phase !== 'ready') card.append(h('div', { class: 'tiny dim' }, `Connecting to ${link.name}…`));
+    else if (left < 30 * 60_000) card.append(h('div', { class: 'tiny dim num' }, `${elapsed(left)} left to answer it here. After that, only at your Mac.`));
     return card;
+  }
+
+  // So much is waiting that this one came with its start only (bridge/remote.js publicRequests): it
+  // comes whole once others are answered
+  function trimmedBody(link, r, key, sending) {
+    const start = r.command || r.plan || r.questions?.[0]?.question || r.file || '';
+    return [start ? codeBox(start, 8, `${key}:cmd`) : null,
+      warn('Too much is waiting to show all of this one. Answer others first and it comes whole, or answer it at your Mac.'),
+      h('div', { class: 'btns' }, h('button', { class: 'btn', disabled: sending, onclick: () => run(key, () => link.deny(r)) }, 'Deny'))];
   }
 
   function permissionBody(link, r, key, sending) {
@@ -796,7 +832,7 @@
       : x.result === 'error' ? `Stopped with an error · ${since} ago`
         : x.result === 'done' && x.lastDuration > 0 ? `Done in ${elapsed(x.lastDuration)} · ${since} ago` : `Ready · ${since}`;
     const t = x.todos;
-    const mine = (link.state.requests || []).filter((q) => q.session === x.id);
+    const mine = waitingOn(link).filter((q) => q.session === x.id);
     const head = h('div', { class: 's-head compact' }, face(moodOf(x), 44, { seed: x.id.length }),
       h('div', { class: 'grow' },
         h('div', { class: `headline${isWaiting(x) ? ' orange' : ''}` }, statusLine),
@@ -818,7 +854,7 @@
         isBusy(x) && x.tools > 0 ? h('div', { class: 'tiny dim' }, `${plural(x.tools, 'tool call')}${x.files > 0 ? `, ${plural(x.files, 'file')} changed` : ''} this turn`) : null);
       return {
         title: x.label, left: back(), right: stop,
-        body: [head, status, macOnlyNow(link, x) ? macOnlyNotice() : null, mine.map((q) => requestCard(link, q, false)),
+        body: [head, status, macOnlyNow(link, x) ? macOnlyNotice(x) : null, mine.map((q) => requestCard(link, q, false)),
           x.prompt ? h('div', { class: 'stack tight' }, sectionTitle('Your last message'), h('div', { class: 'bubble' }, x.prompt)) : null,
           conversationsNotice(f)],
         dock: () => composer(link, x, null),
@@ -835,7 +871,7 @@
     const chat = chatUI().chatFor(link, x.id);
     return {
       title: x.label, left: back(), right: stop,
-      body: [head, tabs, chat.el, chatUI().liveLine(x, link), macOnlyNow(link, x) ? macOnlyNotice() : null, mine.map((q) => requestCard(link, q, false))],
+      body: [head, tabs, chat.el, chatUI().liveLine(x, link), macOnlyNow(link, x) ? macOnlyNotice(x) : null, mine.map((q) => requestCard(link, q, false))],
       chat,
       dock: () => composer(link, x, chat),
       dockKey: `${link.id}/${x.id}/${x.inbox !== false}/chat/${(link.state.you?.prefs?.quick || []).join('|')}/${isBusy(x) || isWaiting(x)}`,
@@ -1519,8 +1555,27 @@
 
   // ---------------------------------------------------------------- pairing (PairView.swift)
 
+  // The Mac has checked the code, and asks whoever sits at it: until the yes, this phone gets nothing.
+  // Both ends work out the six digits from the two keys, so they match only if this is the phone asking.
+  function waitingScreen(p) {
+    const until = new Date(p.waitUntil).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    return {
+      title: '', left: null,
+      body: [h('div', { class: 'hero' }, face('waiting', 112),
+        h('h2', {}, 'Say yes at the computer'),
+        h('p', {}, `Blip on ${p.name} is asking whether to pair this phone. Check that it shows these six digits:`)),
+      h('div', { class: 'card' }, h('div', { class: 'code-big', 'aria-label': p.code ? p.code.split('').join(' ') : null }, spaced(p.code) || '··· ···')),
+      h('div', { class: 'card' },
+        h('div', { class: 'notice' }, icon('check'), h('div', { class: 'grow' }, 'The same digits: choose ', h('b', {}, 'Pair'), ' there.')),
+        h('div', { class: 'notice' }, icon('x'), h('div', { class: 'grow' }, 'Different digits: another phone is asking. Choose ', h('b', {}, "Don't Pair"), '.'))),
+      h('p', { class: 'small dim center' }, p.phase === 'waiting' ? `Blip doesn't let strangers in, however nicely they scan. It waits until ${until}.` : `Reaching ${p.name} again…`),
+      h('button', { class: 'link center', onclick: cancelPairing }, 'Cancel')],
+    };
+  }
+
   function pairScreen(another) {
-    const p = app.pairing;
+    const p = app.pairing?.phase === 'failed' ? null : app.pairing;
+    if (p?.isWaiting) return waitingScreen(p);
     const body = [h('div', { class: 'hero' }, face(p ? 'busy' : 'idle', 112),
       h('h2', {}, another ? 'Pair another Mac' : 'Your agents, in your pocket'),
       h('p', {}, 'See every Claude Code session on your Mac, in the terminal, VS Code or the desktop app. Answer its questions and approve its commands from here.'))];
@@ -1536,7 +1591,8 @@
       body.push(h('div', { class: 'card' },
         step(1, 'On your Mac, click Blip in the menu bar.'),
         step(2, 'Turn on ', h('b', {}, 'Phone access'), ', then choose ', h('b', {}, 'Pair a Phone…')),
-        step(3, 'Scan the code it shows, from here.')));
+        step(3, 'Scan the code it shows, from here.'),
+        step(4, 'Say yes there, once both show the same six digits.')));
       body.push(h('button', { class: 'btn primary wide', onclick: scan }, icon('scan'), 'Scan the code'));
       const field = h('input', {
         class: 'field', type: 'text', placeholder: 'agentbuddy://pair/…', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false',
@@ -1546,7 +1602,7 @@
       body.push(h('div', { class: 'stack tight' }, h('div', { class: 'small dim' }, 'Or paste the pairing link (Copy Link, on the Mac)'),
         h('div', { class: 'paste' }, field, h('button', { class: 'btn small', onclick: () => pair(field.value) }, 'Pair'))));
     }
-    const failure = app.pairError || (p?.phase === 'failed' ? p.error : '');
+    const failure = app.pairError || (p ? '' : app.pairing?.error);
     if (failure) body.push(h('div', { class: 'error' }, icon('warn'), h('span', {}, failure)));
     if (!another && !isDemo()) body.push(h('button', { class: 'link dim center', onclick: startDemo }, 'Look around first, with a demo'));
     body.push(h('p', { class: 'tiny faint center' }, "Messages between your phone and your Mac are end-to-end encrypted. The relay that carries them can't read them."));
@@ -1690,6 +1746,7 @@
     const rec = { id, name: info.name, relay: info.relay, roomSecret: e2e.b64u(info.roomSecret), macKey: e2e.b64u(info.macKey), addedAt: Date.now() };
     const l = new Link({ pairing: rec, key, psk: info.psk, deviceName: DEVICE, push: app.push });
     l.onChange = () => render();
+    l.pairCode().then((c) => { l.code = c; render(); }).catch(() => {});   // for the waiting screen
     l.onPaired = (done) => paired(done, { ...rec, name: done.pairing.name, pub: key.pub, priv: key.priv });
     app.pairing?.close();
     app.pairing = l;
@@ -1720,12 +1777,10 @@
     app.links.push(l);
     if (location.hash !== '#/') location.hash = '#/';
     render();
-    const code = await l.pairCode();
     const canAsk = app.pushState === 'off';
     const pick = await sheet({
       title: `Paired with ${l.name}`,
-      body: [h('div', { class: 'code-big' }, spaced(code)),
-        h('p', {}, 'Your Mac shows a code next to this phone. If it shows a different one, someone else paired too: remove it there.')],
+      message: 'This phone now sees your sessions and can answer Claude. To take that back, remove it on the computer: Blip, then Phone Access.',
       // pushOn runs inside the tap itself: browsers ask for permission only from one
       actions: canAsk ? [{ value: () => { pushOn(); return 'push'; }, label: 'Turn on notifications', kind: 'primary' }, { value: null, label: 'Not now' }]
         : [{ value: null, label: 'OK', kind: 'primary' }],
@@ -1894,8 +1949,8 @@
       if (!l.isDemo && !codes.has(l)) l.pairCode().then((c) => { codes.set(l, c); code.textContent = `Code ${spaced(c)}`; });
       return h('div', { class: 'li' }, face(l.phase === 'ready' ? 'idle' : 'offline', 34, { animated: false }),
         h('div', { class: 'grow' }, h('div', { class: 'strong clip' }, l.name), h('div', { class: 'tiny dim clip' }, detail), code),
-        h('button', { class: 'iconbtn', 'aria-label': `Forget ${l.name}`, onclick: () => forget(l) }, icon('minus')));
-    }), h('a', { class: 'li', href: '#/pair' }, icon('plus'), 'Pair a Mac'));
+        showcase ? null : h('button', { class: 'iconbtn', 'aria-label': `Forget ${l.name}`, onclick: () => forget(l) }, icon('minus')));
+    }), showcase ? null : h('a', { class: 'li', href: '#/pair' }, icon('plus'), 'Pair a Mac'));
 
     const toggle = (label, checked, onchange, disabled = false) => h('label', { class: 'li' }, h('span', { class: 'grow' }, label),
       h('span', { class: 'switch' }, h('input', { type: 'checkbox', role: 'switch', checked, disabled, onchange }), h('span')));
@@ -1917,8 +1972,9 @@
       title: 'Settings', left: back(),
       body: [
         h('section', { class: 'stack tight' }, sectionTitle('Macs'), macs,
-          h('div', { class: 'foot' }, "Forgetting a Mac here doesn't remove this phone from it. On the Mac: Blip → Phone access → Phones.")),
-        h('section', { class: 'stack tight' }, sectionTitle('Notifications'), notif,
+          h('div', { class: 'foot' }, showcase ? 'A pretend Mac. Nothing in this demo is sent anywhere.'
+            : "Forgetting a Mac here doesn't remove this phone from it. On the Mac: Blip → Phone access → Phones.")),
+        showcase ? null : h('section', { class: 'stack tight' }, sectionTitle('Notifications'), notif,
           h('div', { class: 'foot' }, pushText, ui.pushError ? ` ${ui.pushError}` : ''), installHint()),
         macPrefs(toggle),
         h('section', { class: 'stack tight' }, sectionTitle('Buddy'),
@@ -1928,7 +1984,7 @@
             render();
           })),
           h('div', { class: 'foot' }, "At the top of the home screen: the buddy's own firmware, running on this phone, showing what the one on your desk shows. It works without a buddy too.")),
-        h('section', { class: 'stack tight' }, sectionTitle('Lock'),
+        showcase ? null : h('section', { class: 'stack tight' }, sectionTitle('Lock'),
           h('div', { class: 'card flush list' },
             toggle('Lock Blip with a passkey', Boolean(app.prefs.lock), (e) => (e.target.checked ? lockOn() : lockOff())),
             app.prefs.lock ? h('label', { class: 'li' }, h('span', { class: 'grow' }, 'Lock after'),
@@ -1970,7 +2026,7 @@
     });
     const quickFields = quick;
     return [
-      h('section', { class: 'stack tight' }, sectionTitle('Also tell me'),
+      showcase ? null : h('section', { class: 'stack tight' }, sectionTitle('Also tell me'),
         h('div', { class: 'card flush list' },
           p.remind === undefined ? null : toggle('A reminder after 15 minutes', p.remind, (e) => setAll({ remind: e.target.checked }), app.pushState !== 'on'),
           toggle('When a long task finishes', p.done !== false, (e) => setAll({ done: e.target.checked }), app.pushState !== 'on'),
@@ -2001,6 +2057,7 @@
       l.visible = true;
       if (l.wanted) l.wake(); else l.open();
     }
+    if (app.pairing?.isWaiting) app.pairing.wake();   // back from a look at the computer
     tidyNotifications();
     takeShared();
   }
@@ -2012,7 +2069,7 @@
   }
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
-      if (updated) return location.reload();
+      if (updated && !app.pairing) return location.reload();
       activate();
       render();
     } else {
@@ -2058,6 +2115,7 @@
   }
 
   async function start() {
+    if (showcase) return startDemo();
     serviceWorker();
     let macs = [];
     try {

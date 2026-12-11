@@ -1,7 +1,8 @@
 // Screenshots of the web app, driven through its real screens: a relay under `wrangler dev`, a
 // bridge with pretend sessions, and a Chromium on the DevTools protocol. It pairs through the
-// pairing screen, answers a permission and a question with the app's own buttons (the bridge's
-// hook gets the answers), and saves phone-sized shots, light and dark.
+// pairing screen (and says yes for the Mac, as its menu bar app does), answers a permission and a
+// question with the app's own buttons (the bridge's hook gets the answers), and saves phone-sized
+// shots, light and dark.
 //
 //   cd relay && node test/shots.mjs                      a local Chrome, headless
 //   node test/shots.mjs --cdp http://<host>:<port>       a Chromium elsewhere (see below)
@@ -28,8 +29,12 @@ const OUT = path.join(HERE, '..', '..', 'build', 'web', 'shots');
 const arg = (name, dflt = null) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : dflt);
 const CDP_URL = arg('--cdp');
 const LISTEN = arg('--listen', '127.0.0.1');
-const RELAY_PORT = Number(arg('--port', 8790 + Math.floor(Math.random() * 100)));
-const BRIDGE_PORT = 7400 + Math.floor(Math.random() * 100);
+// ports nobody uses: another agent's test bridge may be running too
+const freePort = () => new Promise((resolve, reject) => {
+  const s = net.createServer().once('error', reject).listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
+});
+const RELAY_PORT = Number(arg('--port')) || await freePort();
+const BRIDGE_PORT = Number(process.env.BRIDGE_PORT) || await freePort();
 const ORIGIN = `http://localhost:${RELAY_PORT}`;
 const B = `http://127.0.0.1:${BRIDGE_PORT}`;
 const W = 390;
@@ -57,8 +62,9 @@ function start(cmd, args, opts, tag) {
   return p;
 }
 
+let KEY = '';   // the bridge's local key (control.key): the remote API takes changes only with it
 // (a request still held when the bridge stops just ends)
-const post = (p, body) => fetch(`${B}${p}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+const post = (p, body) => fetch(`${B}${p}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-blip-key': KEY }, body: JSON.stringify(body) })
   .then(async (r) => ({ status: r.status, body: await r.json().catch(() => null) }), () => null);
 
 // ---------------------------------------------------------------- the DevTools protocol, by hand
@@ -170,29 +176,31 @@ await mkdir(OUT, { recursive: true });
 
 // Claude Code's list of open sessions, each with an inbox (a socket that takes messages)
 const inboxes = [];
-async function openSession(id, cwd, entrypoint) {
+async function openSession(id, cwd, entrypoint, more = {}) {
   // short: a socket's path has to fit in 104 bytes on macOS
   const sock = path.join(tmp, `s${inboxes.length}.sock`);
   inboxes.push(net.createServer((s) => s.resume()).listen(sock));
   const holder = start('sleep', ['900'], {}, 'sleep');
   await writeFile(path.join(claudeDir, 'sessions', `${holder.pid}.json`), JSON.stringify({
-    pid: holder.pid, sessionId: id, cwd, kind: 'interactive', entrypoint, messagingSocketPath: sock,
+    pid: holder.pid, sessionId: id, cwd, kind: 'interactive', entrypoint, messagingSocketPath: sock, ...more,
   }));
 }
 
 const relay = start(path.join(RELAY_DIR, 'node_modules', '.bin', 'wrangler'),
   ['dev', '--port', String(RELAY_PORT), '--ip', LISTEN, '--persist-to', path.join(tmp, 'wrangler')], { cwd: RELAY_DIR }, 'relay');
-const bridge = start(process.execPath, ['server.js'], {
+const startBridge = () => start(process.execPath, ['server.js'], {
   cwd: BRIDGE_DIR,
   env: { ...process.env, BUDDY_PORT: String(BRIDGE_PORT), BUDDY_DEVICE: 'off', BUDDY_USAGE_REFRESH: 'off', BUDDY_STATE_FILE: path.join(tmp, 'state.json'),
     BUDDY_RELAY: `ws://localhost:${RELAY_PORT}`, CLAUDE_CONFIG_DIR: claudeDir, HOME: tmp },
 }, 'bridge');
+let bridge = startBridge();
 
 let failed = false;
 const held = [];
 try {
   await waitFor(() => fetch(`http://127.0.0.1:${RELAY_PORT}/health`).then((r) => r.ok), 60000, 'the relay');
   await waitFor(() => fetch(`${B}/api/remote`).then((r) => r.ok), 15000, 'the bridge');
+  KEY = (await readFile(path.join(tmp, 'control.key'), 'utf8')).trim();
   await post('/api/remote', { enabled: true, name: 'Studio Mac' });
   await waitFor(async () => (await (await fetch(`${B}/api/remote`)).json()).online, 10000, 'the relay link');
 
@@ -251,10 +259,21 @@ try {
   const { link } = (await post('/api/remote/pair', {})).body;
   await p.eval(`document.querySelector('.paste input').value = ${JSON.stringify(link)}`);
   await p.click('Pair');
-  await waitFor(() => p.has('dialog .code-big'), 15000, 'the paired dialog');
-  const code = await p.eval("document.querySelector('dialog .code-big').textContent.replace(/\\s/g, '')");
+  // it waits for a yes at the Mac, showing the same six digits
+  await waitFor(() => p.has('.card .code-big'), 15000, 'the waiting screen');
+  const code = await p.eval("document.querySelector('.code-big').textContent.replace(/\\s/g, '')");
+  const { pending: [asks], devices } = await (await fetch(`${B}/api/remote`)).json();
+  const same = asks?.code === code && devices.length === 0;
+  console.log(`${same ? 'ok  ' : 'FAIL'} the phone waits for a yes; both ends show ${code} (the Mac: ${asks?.code}, as "${asks?.name}"), and it isn't paired yet`);
+  if (!same) failed = true;
+  await p.shot('waiting');
+  await p.dark(true);
+  await p.shot('waiting-dark');
+  await p.dark(false);
+  await post('/api/remote/devices', { approve: asks.id });
+  await waitFor(() => p.has('dialog.sheet'), 15000, 'the paired dialog');
   const dev = (await (await fetch(`${B}/api/remote`)).json()).devices[0];
-  console.log(`${dev?.code === code ? 'ok  ' : 'FAIL'} paired through the screen; both ends show ${code} (the Mac: ${dev?.code}, as "${dev?.name}")`);
+  console.log(`${dev?.code === code ? 'ok  ' : 'FAIL'} paired once the Mac says yes`);
   if (dev?.code !== code) failed = true;
   await p.shot('paired');
   await p.click('Not now');
@@ -503,6 +522,39 @@ try {
   console.log(`${clockOn && timerOn && backToClock ? 'ok  ' : 'FAIL'} the buddy's screens from the phone: the clock, a 25 minute timer, stopped`);
   if (!(clockOn && timerOn && backToClock)) failed = true;
   await post('/api/mode', { mode: 'auto' });
+
+  // a request that has waited a while, and has minutes left; then the Mac goes away, and with it what
+  // can't be answered; then Blip starts again there, and the request can be answered at the Mac only
+  const INFRA = 'c0ffee00-0000-4000-8000-0000000014f4';
+  const infraDir = path.join(claudeDir, 'projects', '-Users-dev-infra');
+  await mkdir(infraDir, { recursive: true });
+  await writeFile(path.join(infraDir, `${INFRA}.jsonl`), [
+    { type: 'user', message: { role: 'user', content: 'move the backups to the new bucket' }, uuid: 'n1aaaaaa', timestamp: ago(3) },
+    { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Both buckets are there. I start with the copy, and delete nothing yet.' }] }, uuid: 'n2aaaaaa', timestamp: ago(2) },
+  ].map((o) => `${JSON.stringify({ sessionId: INFRA, cwd: '/Users/dev/infra', ...o })}\n`).join(''));
+  await openSession(INFRA, '/Users/dev/infra', 'cli', { status: 'waiting', statusUpdatedAt: Date.now() - 120_000 });
+  await hook(INFRA, { hook_event_name: 'SessionStart', cwd: '/Users/dev/infra' });
+  await hook(INFRA, { hook_event_name: 'UserPromptSubmit', cwd: '/Users/dev/infra', prompt: 'move the backups to the new bucket' });
+  held.push(post('/hook/permission?wait=1230', { hook_event_name: 'PermissionRequest', session_id: INFRA, cwd: '/Users/dev/infra', tool_name: 'Bash',
+    tool_input: { command: 'aws s3 sync s3://backups-old s3://backups', description: 'Copy the backups to the new bucket' } }));
+  await p.go(`${ORIGIN}/#/`);
+  const card = "[...document.querySelectorAll('article.card')].find((x) => /backups-old/.test(x.textContent))";
+  const short = await waitFor(() => p.eval(`(${card})?.textContent.match(/\\d+ ?\\w+ left to answer it here/)?.[0]`), 8000, 'the minutes left').catch(() => '');
+  await sleep(3500);   // the timer's toast goes
+  await p.shot('home-minutes-left');
+  bridge.stopping = true;
+  bridge.kill('SIGKILL');
+  const hidden = await waitFor(() => p.eval(`!(${card}) && /asleep or offline/.test(document.body.innerText)`), 15000, 'the Mac away').catch(() => false);
+  await p.shot('home-mac-away', { full: true });
+  bridge = startBridge();
+  const infraHref = await waitFor(() => p.eval(`[...document.querySelectorAll('a.srow')].map((a) => a.getAttribute('href')).find((h) => h.endsWith('/${INFRA}'))`), 15000, 'the session');
+  await p.go(`${ORIGIN}/${infraHref}`);
+  const restarted = await waitFor(() => p.eval("/Blip started again on the Mac/.test(document.body.innerText)"), 40000, 'the reason').catch(() => false);
+  const bare = !(await p.eval(`Boolean(${card})`));
+  await waitFor(() => p.has('.msg.claude'), 8000, 'the conversation').catch(() => {});
+  await p.shot('session-after-restart');
+  console.log(`${short && hidden && restarted && bare ? 'ok  ' : 'FAIL'} a request with "${short}": gone while the Mac is away, and answered at the Mac only once Blip has started again`);
+  if (!(short && hidden && restarted && bare)) failed = true;
 
   await p.go(`${ORIGIN}/#/settings`);
   await waitFor(() => p.has('.list'), 5000, 'the settings');

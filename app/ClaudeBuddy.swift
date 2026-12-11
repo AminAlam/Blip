@@ -22,7 +22,10 @@ let home = FileManager.default.homeDirectoryForCurrentUser
 // executable: existing installs carry on without a move.
 let supportDir = home.appendingPathComponent("Library/Application Support/Claude Buddy")
 let bridgeDir = supportDir.appendingPathComponent("bridge")
-let stateFile = supportDir.appendingPathComponent("state.json")
+/// The bridge's settings. BUDDY_STATE_FILE moves it, as it does for the bridge (to try the app against a test bridge).
+let stateFile = ProcessInfo.processInfo.environment["BUDDY_STATE_FILE"].map { URL(fileURLWithPath: $0) } ?? supportDir.appendingPathComponent("state.json")
+/// The local key, which the bridge writes next to them: changes to phone access need it (bridge/control.js).
+let controlKeyFile = stateFile.deletingLastPathComponent().appendingPathComponent("control.key")
 /// The node to run the bridge with, as install.sh or `make app` found it (see NodeFinder.swift).
 let nodePathFile = supportDir.appendingPathComponent("node-path")
 let logURL = home.appendingPathComponent("Library/Logs/Claude Buddy.log")
@@ -204,6 +207,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
     model.start()
     notifier.start()
     phone.checkHooks()
+    phone.watchForPhones()
   }
 
   func applicationWillTerminate(_ notification: Notification) {

@@ -242,7 +242,8 @@ HOME=$H BUDDY_PORT=7338 ./uninstall.sh --purge
     the prompt after `--`, and logs each one to `remote-log.jsonl`. Keep all three.
   - **Every POST under `/api/remote` needs the local key** (`control.js`), and a phone that scanned a
     code gets nothing before someone at the computer says yes. Keep both. Never put the key on a
-    command line: `ps` shows it to every user.
+    command line: `ps` shows it to every user. Before sending it, ask `GET /api/remote/proof`
+    (`proves()` in `control.js`), and talk to `127.0.0.1`, never `localhost`.
   - Both switches also wait for `relay-check.js`: if the relay serves a web app other than the one in
     `bridge/web-app.json`, they're held back.
   - **Away mode** (`away.js`) only ever says no, and keeps a turn going once. Its `Stop` hook's

@@ -15,7 +15,7 @@
 <p align="center">
   <img src="docs/media/hero.webp" width="420" alt="A Claude Code session asks which cache to use and nobody is at the desk. The robot checks its watch, sighs and gathers cobwebs while 47 minutes go by. The answer comes from a phone, and the robot cheers: finally!">
 </p>
-<p align="center"><sub>The real Mac app and phone app, with made-up sessions and a clock in a hurry.</sub></p>
+<p align="center"><sub>The real Mac app and phone app, with made-up sessions, a drawn lock screen and a clock in a hurry.<br>Conversations on the phone are off until you turn them on.</sub></p>
 
 You leave three Claude Code sessions running and go for lunch. Two of them work. The third asked you
 a question eleven seconds after you left.
@@ -25,11 +25,7 @@ the terminal, VS Code and the desktop app, started the way you always start them
 question, finishes a plan or needs permission, your phone buzzes and you answer there. Messages are
 end-to-end encrypted, and go through a small relay on your own Cloudflare account.
 
-If you keep Claude waiting, Blip takes it personally.
-
-<p align="center">
-  <img src="docs/media/impatient.webp" width="420" alt="Blip kept waiting: at 2 minutes it checks its watch, at 5 it drums its fingers, at 15 it sighs, at 30 a spider moves in, at 2 hours it is a skeleton. Then you answer.">
-</p>
+If you keep Claude waiting, [Blip takes it personally](#the-robot).
 
 ## Install
 
@@ -46,17 +42,20 @@ git clone https://github.com/AminAlam/Blip ~/blip && cd ~/blip
 ./install.sh --phone     # or ./install.sh, to leave the phone for later
 ```
 
-It shows you what it will change, and asks first. Then, on your phone:
+It installs the menu bar app, then asks before it touches your Claude Code settings or your Cloudflare
+account. Add `--dry-run` to see everything first. Then, on your phone:
 
 1. Scan the first code, and add Blip to your Home Screen. It's a web app, so there is no app store.
 2. Open it there, and scan the second code.
 3. Check that both screens show the same six digits, and say yes on the computer.
+4. Turn on notifications when Blip offers them.
 
 Sessions that were already open need a restart before Blip can hear them.
 
 **You need** macOS 14 or newer with the Xcode command line tools, Node 22.12 or newer, and a Cloudflare
-account (the free plan is enough). Without the phone, Node 20 will do and there is no account. On Linux
-you get everything but the menu bar app, though it has been tested less. To update later: `./install.sh --update`.
+account (the free plan is enough). Without the phone, Node 20 will do and there is no account. Linux has
+no menu bar app, and nobody has tried the phone or the robot there yet. To update later:
+`./install.sh --update`.
 
 ## From your phone
 
@@ -98,7 +97,13 @@ left, and a number nobody asked for: *Claude waited for you 14 min today.*
 
 ## The robot
 
-Blip would like a body. It's optional: a 3D-printed head with a tiny screen that clips onto your monitor,
+Blip has feelings about being kept waiting.
+
+<p align="center">
+  <img src="docs/media/impatient.webp" width="420" alt="Blip kept waiting: at 2 minutes it checks its watch, at 5 it drums its fingers, at 15 it sighs, at 30 a spider moves in, at 2 hours it is a skeleton. Then you answer.">
+</p>
+
+It would also like a body. That's optional: a 3D-printed head with a tiny screen that clips onto your monitor,
 about €50 in parts, with no soldering and no screws. It runs the same firmware as the one in your menu
 bar and on your phone, so you get the face either way. **[Build one](docs/hardware.md)**.
 
@@ -114,6 +119,9 @@ A phone that can approve commands is remote control of your computer. So:
 - **A new phone needs a yes at the computer.** Until you give it, the phone gets nothing.
 - **You see the real command**, in full, before you can allow it. Risky ones ask twice.
 - **You can lock it** with Face ID or a fingerprint. Your computer then checks every approval.
+- **The relay can't read your messages, but it serves the phone app.** Whoever controls your Cloudflare
+  account could change that app. Use two-factor login there, and the lock.
+- **It can't protect you from a program running as you.** That can already read and change your files.
 
 <p align="center">
   <picture>
@@ -128,18 +136,18 @@ Nobody independent has audited it yet.
 ## Compared
 
 Claude Code has [Remote Control](https://code.claude.com/docs/en/remote-control) built in. It's quicker to
-set up, and it keeps the transcript on Anthropic's servers while you're connected. If that suits you, use
+set up, and it stores the transcript on Anthropic's servers, under their data policy. If that suits you, use
 it. Blip is for you if you'd rather use your own relay, if your account can't use Remote Control, or if you
 want the robot. We understand if it's the robot.
 
 | | Blip | Remote Control | [Happy](https://github.com/slopus/happy) | [HAPI](https://github.com/tiann/hapi) | [Coucou](https://github.com/Louis-CFM/coucou) |
 |---|---|---|---|---|---|
 | Sessions you started as usual | Yes | Yes, with `/rc` or a setting | No, it starts them | No, it starts them | Yes |
-| What's between computer and phone | Your relay, encrypted | Anthropic's servers | Their relay or yours, encrypted | Your hub, or a relay | iPhone: your iCloud, encrypted |
-| Without a claude.ai login | Yes, with an API key or gateway | No | With Bedrock, in its desktop app | Not stated | Not stated |
+| What's between computer and phone | Your relay, encrypted | Anthropic's servers | Their relay or yours, encrypted | Your hub, or a relay | iPhone: your iCloud, encrypted. Android: your Wi-Fi |
+| Without a claude.ai login | Yes, with an API key or gateway | No | Yes, in its newer apps | Not stated | Not stated |
 | Allow button on iPhone notifications | **No**, tap to open | Not stated | Not stated | Yes, in a paid app | Yes |
 | Agents besides Claude Code | **No** | No | Yes | Yes | Yes |
-| Phone setup | Deploy a relay, scan two codes | One command | Install, scan a code | Two commands, scan a code | TestFlight |
+| Phone setup | Deploy a relay, scan two codes | One command | Install, scan a code | Two commands, scan a code | TestFlight, or an Android APK |
 | License | AGPL-3.0 | Part of a paid plan | MIT | AGPL-3.0 | MIT |
 
 <sub>From each project's own pages, 11 December 2026. Something wrong or out of date? Please open an issue.</sub>
@@ -149,8 +157,11 @@ want the robot. We understand if it's the robot.
 **Can I use it at work?** Yes, and it's free there too.
 
 **How long does a request wait for me?** Up to 12 hours, while your computer is awake and online. The
-longest wait we have timed so far is 70 minutes. Your computer can still answer at any time, and the first
-answer wins.
+longest wait we have timed so far is 70 minutes. You can also answer at the computer at any time; the first
+answer wins. If Blip restarts, the phone lets go and you answer at the computer.
+
+**Why Cloudflare?** Your phone and your computer need somewhere to meet, and notifications need a server
+to send them. The relay is one small Worker on your own account. For now it runs only there.
 
 **Does it work without a claude.ai login?** Yes, with an API key or through an LLM gateway. Both were tested
 against a stand-in for the API. Bedrock, Vertex and Foundry haven't been tried.
@@ -161,7 +172,8 @@ proper test on a real phone yet, so tell us how it goes.
 **Windows?** Not supported. Nobody has tried it in WSL.
 
 **What does it change on my computer?** It adds hooks to `~/.claude/settings.json`, after a backup.
-`./uninstall.sh` takes everything out again.
+`./uninstall.sh` removes the app and the hooks, and `--purge` its settings and pairings too. The relay
+stays on your Cloudflare account; the uninstaller says how to delete it.
 
 **Can a Claude Code update break it?** Parts of it, yes. Blip reads a few of Claude Code's files that
 aren't documented.

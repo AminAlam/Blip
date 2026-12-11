@@ -3,6 +3,7 @@
 
 import AppKit
 import Combine
+import CryptoKit
 import SwiftUI
 
 /// The bridge's address; BUDDY_PORT moves it, as it does for the bridge itself.
@@ -408,15 +409,47 @@ final class BuddyModel: ObservableObject {
   /// Why the bridge didn't do it, in words for an alert.
   struct RemoteError: Error { let why: String }
 
+  /// Whether what answers on the bridge's port has the local key, asked without showing it: while the
+  /// bridge is down, any program on this Mac can listen there (bridge/control.js, proves). Throws when
+  /// nothing answers.
+  private func proves(_ key: String) async throws -> Bool {
+    let nonce = (0..<32).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max)) }.joined()
+    var question = URLComponents(url: bridgeURL.appendingPathComponent("api/remote/proof"), resolvingAgainstBaseURL: false)!
+    question.queryItems = [URLQueryItem(name: "nonce", value: nonce)]
+    let (data, res) = try await Self.proofs.data(from: question.url!)
+    guard (res as? HTTPURLResponse)?.statusCode == 200,
+          let hex = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["proof"] as? String, hex.utf8.count == 64 else { return false }
+    let digits = hex.compactMap(\.hexDigitValue)
+    guard digits.count == 64 else { return false }
+    let proof = stride(from: 0, to: 64, by: 2).map { UInt8(digits[$0] * 16 + digits[$0 + 1]) }
+    // compares in constant time
+    return HMAC<SHA256>.isValidAuthenticationCode(proof, authenticating: Data("blip-proof:\(nonce)".utf8), using: SymmetricKey(data: Data(key.utf8)))
+  }
+
+  private static let proofs: URLSession = {
+    let config = URLSessionConfiguration.ephemeral
+    config.timeoutIntervalForResource = 3
+    return URLSession(configuration: config)
+  }()
+
   /// Phone access: POST to /api/remote (or one of its paths), and the bridge's answer. It takes these
-  /// only with the local key, read again each time: the bridge may have made a new one.
+  /// only with the local key, read again each time: the bridge may have made a new one. And each time,
+  /// what answers has to prove that it's the bridge first: it may have gone since, and something else come.
   func remote(_ body: [String: Any], path: String = "api/remote") async -> Result<[String: Any], RemoteError> {
+    guard let key = (try? String(contentsOf: controlKeyFile, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty else {
+      return .failure(RemoteError(why: "Blip's key for changing phone access is missing. Quit Blip and open it again: its bridge makes a new one when it starts. (The file: \(controlKeyFile.path))"))
+    }
+    do {
+      guard try await proves(key) else {
+        return .failure(RemoteError(why: "Something other than your Blip seems to answer on port \(bridgeURL.port ?? 0): it couldn't prove that it has your Blip's key. So it wasn't sent the key, and nothing was changed.\n\nAnother program, maybe another user's, may have taken the port while Blip was off. Or it's a Blip bridge from an earlier version, or one you run by hand with its settings elsewhere. Stop what's there, then quit Blip and open it again."))
+      }
+    } catch {
+      return .failure(RemoteError(why: "The bridge isn't answering."))
+    }
     var req = URLRequest(url: bridgeURL.appendingPathComponent(path))
     req.httpMethod = "POST"
     req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    if let key = try? String(contentsOf: controlKeyFile, encoding: .utf8) {
-      req.setValue(key.trimmingCharacters(in: .whitespacesAndNewlines), forHTTPHeaderField: "X-Blip-Key")
-    }
+    req.setValue(key, forHTTPHeaderField: "X-Blip-Key")
     req.httpBody = try? JSONSerialization.data(withJSONObject: body)
     guard let (data, res) = try? await URLSession.shared.data(for: req) else { return .failure(RemoteError(why: "The bridge isn't answering.")) }
     let answer = try? JSONSerialization.jsonObject(with: data) as? [String: Any]

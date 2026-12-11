@@ -168,22 +168,17 @@ is as good as the code: whoever has it can ask to pair.
 It finds an installed bridge, or one run by hand from this folder. For any other, say which:
 `BUDDY_PORT`, and `BUDDY_STATE_FILE` for its state file.
 
-Everything else in the Phone Access menu is one request to the bridge, with its
-[local key](#the-local-key):
+The rest of the Phone Access menu:
 
 ```bash
-KEYFILE=~/.local/share/claude-buddy/control.key
-# on a Mac: KEYFILE=~/"Library/Application Support/Claude Buddy/control.key"
-# a bridge run by hand: KEYFILE=bridge/control.key
-remote() {   # the key goes in through a file, so it doesn't show in the list of processes
-  curl -s -X POST -H @<(printf 'X-Blip-Key: %s\n' "$(cat "$KEYFILE")") -d "$2" "http://127.0.0.1:7337/api/remote$1"
-}
-
-remote '' '{"conversations":true}'            # or startSessions, or keepAwake; false turns it off
-remote '' '{"enabled":false}'                 # phone access off
-curl -s http://127.0.0.1:7337/api/remote      # the phones ("devices"), each with its id
-remote /devices '{"remove":"<id>"}'           # remove one
+node bridge/pair.js --set '{"conversations":true}'   # or startSessions, or keepAwake; false turns it off
+node bridge/pair.js --set '{"enabled":false}'        # phone access off
+curl -s http://127.0.0.1:7337/api/remote             # the phones ("devices"), each with its id
+node bridge/pair.js --remove <id>                    # remove one
 ```
+
+Each of these sends the bridge its [local key](#the-local-key), and only after the bridge has proved
+that it has the key too. Write your own `curl` with the key, and you skip that check.
 
 ### The stop hook
 
@@ -419,6 +414,13 @@ answer is 403, and nothing changes.
 - The key is 32 random bytes. The bridge makes it when there's none, with mode 0600: only your user
   can read it. If it can't write the file, it refuses every change.
 - The menu bar app and `pair.js` read it there. To change it, delete the file and restart the bridge.
+- **They make the bridge prove itself first.** While Blip is off, any program, another user's too,
+  can listen on its port, and whatever asked for a change would hand it the key. So before each
+  request that carries the key, they send a fresh random nonce to `GET /api/remote/proof`, and only
+  something that has the key can answer it: HMAC-SHA256 with the key, over `blip-proof:` and the
+  nonce. Without the right answer they send nothing, and say that something other than your Blip
+  answers there. The answer tells nothing about the key, and an answer heard once is no good for the
+  next nonce.
 
 **What it stops:** another user of this computer, and a program that can reach the port but not your
 files (a sandboxed app, a container), from setting the relay, turning a switch on, opening a pairing
@@ -436,9 +438,25 @@ code, saying yes to a phone, or removing one.
 - **The rest of the API.** Any user of this computer can still send the bridge events, change what
   the buddy shows, or switch away mode. A made-up event shows up as a session, and a made-up approval
   request can reach your phone; your answer goes to whoever made it up, not to Claude Code.
-- **A bridge that isn't the bridge.** While Blip isn't running, another program could listen on its
-  port, and the menu bar app or `pair.js` would send it the key. If you share the computer with
-  people you don't trust, phone access isn't for that computer.
+- **A go-between.** A program that can reach your bridge can ask it for a proof, and pass the
+  answer on as its own. The proof doesn't say which address it came from, so a program that sits on
+  another address, and asks your bridge for each answer, gets the key from whatever trusts it.
+  While the bridge listens on `127.0.0.1:7337`, nobody else can listen there (measured on macOS 27:
+  a second program, even as the same user and with `SO_REUSEADDR` and `SO_REUSEPORT`, couldn't; one
+  on `0.0.0.0` could, but got nothing for `127.0.0.1`). So it takes one of these:
+  - a caller pointed at another port, while your bridge runs: for example a second bridge of yours
+    with `BUDDY_PORT`, and `pair.js` run without it, at a port somebody else took;
+  - a caller that says `localhost`, which may mean `::1`, where another program can listen beside
+    the bridge. The app and `pair.js` say `127.0.0.1`. Do the same in anything you write.
+- **The moment in between.** The proof is asked for just before each request with the key, not on
+  the same connection. A program that took the port in the milliseconds between the two would get
+  the key. It would have to stop your bridge first, and another user can't.
+- **Older ones.** A bridge from before the proof has no answer, so the app and `pair.js` don't send
+  it the key: they say something else answers, and that an older Blip is one of the reasons. Update
+  the bridge (`./install.sh`, or `make app`). An older app or `pair.js` doesn't ask for proof at
+  all, and sends the key as before.
+
+If you share the computer with people you don't trust, phone access isn't for that computer.
 
 ### Conversations on phones
 
@@ -752,12 +770,18 @@ Claude Code checks `session_id`, so a message can't land in the wrong session.
 - `cd relay && npm test` starts a throwaway bridge and the relay under `wrangler dev`, both on spare
   ports, with a stand-in inbox. A scripted phone then checks:
   - the local key: without it, or with a wrong one, every change is refused and nothing changes;
+  - the bridge's proof that it has the key (the HMAC, worked out apart; 400 for a bad nonce), and
+    what else may sit on its port: a bridge from before the proof, an answer replayed, a made-up or
+    malformed one, a redirect to the real bridge, silence. Each is turned down quickly, `pair.js`
+    says so, and the stand-in never sees the key. Then the bridge stops while two `pair.js` wait to
+    open a code and to say yes, and a stand-in takes its port saying all the bridge said: neither
+    sends it anything;
   - pairing, and the six digits, the same at both ends;
   - the wait for a yes: a waiting phone gets nothing (no state, no push) and every request it makes is
     refused; a yes, a no, no answer in time, a second phone, a new code, phone access turned off, a
     lost connection and a bridge restart; devices paired before still connect;
   - `pair.js`: the QR codes it prints (read back with the app's own reader), a yes, a no, the end of
-    input, and a key that doesn't fit;
+    input, a key that doesn't fit, `--set` and `--remove`;
   - strangers, used codes, and impostors at the relay;
   - the real command, the risky flag, invisible characters and cut commands;
   - allow, deny, "always" (only the rules shown) and answers (long questions included);
@@ -798,7 +822,7 @@ while Blip is on that phone's screen. Its 15 minutes are 3 seconds in the test.
 How long requests wait: the installer's hook and the bridge agree on 12 hours; an older hook and a
 program get ten minutes; a short wait that runs out leaves the session "at the Mac"; Claude Code's list
 saying the dialog is gone; the relay stopped and started again with a request waiting and another
-asked meanwhile; the bridge killed with one waiting; and a hundred at once. That makes 302 checks, in
+asked meanwhile; the bridge killed with one waiting; and a hundred at once. That makes 322 checks, in
 about three minutes. The waits in them are seconds long: the hours were measured by hand, above.
 - `cd relay && node test/shots.mjs` drives the web app's real screens in Chromium (a local Chrome,
   or `--cdp <url>` for one elsewhere). It pairs through the pairing screen, with the waiting screen's

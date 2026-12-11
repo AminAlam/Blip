@@ -5,12 +5,18 @@
 //   node bridge/pair.js --relay <address>  sets the relay and turns phone access on first
 //   node bridge/pair.js --link             prints the pairing link instead of its QR code, to paste in Blip
 //
+// and the rest of the app's Phone Access menu:
+//
+//   node bridge/pair.js --set <json>       changes a switch, as POST /api/remote takes it
+//   node bridge/pair.js --remove <id>      removes a phone
+//
 // It talks to the bridge on 127.0.0.1 (BUDDY_PORT, 7337 unless you say otherwise) with the local key,
 // control.key, which only the user who runs the bridge can read: in an installed Blip's folder, next
-// to BUDDY_STATE_FILE when that's set, or here in bridge/ for a bridge run by hand (control.js).
+// to BUDDY_STATE_FILE when that's set, or here in bridge/ for a bridge run by hand (control.js). Each
+// time, before it sends the key, what answers there has to prove that it has the key itself.
 
 import readline from 'node:readline';
-import { HEADER, keyFile, readKey, stateFiles } from './control.js';
+import { HEADER, keyFile, proves, readKey, stateFiles } from './control.js';
 import { terminal } from './qr.js';
 
 const PORT = Number(process.env.BUDDY_PORT || 7337);
@@ -20,6 +26,8 @@ const USAGE = `Pairs a phone with Blip from a terminal.
   node bridge/pair.js                    show the QR codes, then ask about the phone
   node bridge/pair.js --relay <address>  set the relay and turn phone access on first
   node bridge/pair.js --link             print the pairing link instead of its QR code
+  node bridge/pair.js --set <json>       change a switch: '{"conversations":true}', '{"enabled":false}'
+  node bridge/pair.js --remove <id>      remove a phone (its id is in GET /api/remote)
 
 BUDDY_PORT and BUDDY_STATE_FILE say which bridge, when it isn't the installed one.`;
 
@@ -34,30 +42,53 @@ class Stop extends Error {}   // ends it with a message, not a stack
 
 let key = null;
 
+const NOBODY = `Nothing answers at ${BRIDGE}. Is Blip running? ./install.sh installs and starts it.
+If your bridge uses another port: BUDDY_PORT=<port> node bridge/pair.js`;
+const IMPOSTOR = `Something other than your Blip seems to answer at ${BRIDGE}: it couldn't prove
+that it has your Blip's key. So it wasn't sent the key, and nothing was changed.
+
+Another program, maybe another user's, may have taken the port while Blip was off. See what it is
+(nothing listed means it's another user's), stop it, and start Blip again:
+  lsof -nP -iTCP:${PORT} -sTCP:LISTEN
+Or it's a Blip from before this check: ./install.sh brings it up to date.
+Or it's another bridge of yours, with its settings elsewhere:
+  BUDDY_STATE_FILE=<its state file> node bridge/pair.js`;
+
+// Does anything answer at all? (What it says isn't shown: it could be anybody's words.)
+const somebody = () => fetch(BRIDGE, { redirect: 'manual', signal: AbortSignal.timeout(5000) }).catch(() => { throw new Stop(NOBODY); });
+
+// With a body it's a change, which takes the key: first, proof that the bridge is what answers
 async function call(path, body) {
   let res;
+  if (body !== undefined && !(await proves(BRIDGE, key))) {
+    await somebody();
+    throw new Stop(IMPOSTOR);
+  }
   try {
     res = await fetch(BRIDGE + path, body === undefined ? {} : {
-      method: 'POST', headers: { 'content-type': 'application/json', [HEADER]: key || '' }, body: JSON.stringify(body),
+      method: 'POST', redirect: 'error', headers: { 'content-type': 'application/json', [HEADER]: key || '' }, body: JSON.stringify(body),
     });
   } catch {
-    throw new Stop(`Nothing answers at ${BRIDGE}. Is Blip running? ./install.sh installs and starts it.\nIf your bridge uses another port: BUDDY_PORT=<port> node bridge/pair.js`);
+    throw new Stop(NOBODY);
   }
   const json = await res.json().catch(() => null);
-  if (res.status === 403) return { denied: true };
   if (!res.ok || !json) throw new Stop(json?.error ? `The bridge said: ${plain(json.error).slice(0, 300)}` : `The bridge answered ${res.status}.`);
   return json;
 }
 const status = () => call('/api/remote');
 
-// The key that this bridge takes, from the places one may be
+// The key that this bridge has too, from the places one may be
 async function findKey() {
   const files = stateFiles();
+  let found = false;
   for (const f of files) {
     key = await readKey(f);
-    if (key && !(await call('/api/remote/devices', {})).denied) return;   // asks for nothing: only tries the key
+    if (key && await proves(BRIDGE, key)) return;
+    found ||= Boolean(key);
   }
-  throw new Stop(`This needs the bridge's local key, and couldn't find one that fits. Looked for:\n${files.map((f) => `  ${keyFile(f)}`).join('\n')}\n`
+  await somebody();
+  if (found) throw new Stop(IMPOSTOR);
+  throw new Stop(`This needs the bridge's local key, and couldn't find one. Looked for:\n${files.map((f) => `  ${keyFile(f)}`).join('\n')}\n`
     + 'Run it as the user who runs the bridge. If the bridge keeps its settings elsewhere, say where:\n  BUDDY_STATE_FILE=<its state file> node bridge/pair.js');
 }
 
@@ -103,9 +134,8 @@ const appURL = (relay) => {
 
 // Phone access on, and the relay reached
 async function ready(relay) {
-  let st = await status();
-  if (st.denied || !Array.isArray(st.pending)) throw new Stop(`The bridge at ${BRIDGE} is an older Blip. Update it first: ./install.sh`);
   await findKey();
+  let st = await status();
   if (relay) st = await call('/api/remote', { relay, enabled: true });
   if (!st.relay) throw new Stop('Phone access has no relay yet. Deploy yours (relay/README.md), then:\n  node bridge/pair.js --relay wss://<your relay>');
   if (!st.enabled) {
@@ -167,12 +197,27 @@ async function tidy() {
 
 async function main() {
   const args = process.argv.slice(2);
-  const at = args.indexOf('--relay');
-  const relay = at >= 0 ? args.splice(at, 2)[1] : null;
-  const asLink = args.includes('--link');
-  if (at >= 0 && !relay) throw new Stop(USAGE);
   if (args.some((a) => a === '-h' || a === '--help')) return say(USAGE);
-  if (args.some((a) => a !== '--link')) throw new Stop(USAGE);
+  const value = (name) => {
+    const at = args.indexOf(name);
+    if (at < 0) return null;
+    const v = args.splice(at, 2)[1];
+    if (!v) throw new Stop(USAGE);
+    return v;
+  };
+  const [relay, set, remove] = [value('--relay'), value('--set'), value('--remove')];
+  const asLink = args.includes('--link');
+  if (args.some((a) => a !== '--link') || [relay || asLink, set, remove].filter(Boolean).length > 1) throw new Stop(USAGE);
+
+  if (set || remove) {
+    let body = { remove };
+    try { if (set) body = JSON.parse(set); } catch { throw new Stop(`That isn't JSON: ${set}`); }
+    await findKey();
+    const now = await call(set ? '/api/remote' : '/api/remote/devices', body);
+    const on = (b) => (b ? 'on' : 'off');
+    return say(`Phone access ${on(now.enabled)}, conversations ${on(now.conversations)}, starting sessions ${on(now.startSessions)}, keeping this computer awake ${on(now.keepAwake)}.`,
+      `Phones: ${now.devices.map((d) => `${plain(d.name)} (${d.id})`).join(', ') || 'none'}`);
+  }
 
   const st = await ready(relay);
   const url = appURL(st.relay);
@@ -195,6 +240,7 @@ async function main() {
   const { pending, paired } = await nextPhone(before, expiresAt);
   open = false;
   let name = plain(paired?.name);
+  const { id } = paired || pending;
   if (pending) {
     waiting = pending;
     name = plain(pending.name);
@@ -204,7 +250,7 @@ async function main() {
     if (!yes) throw new Stop(`Not paired. "${name}" got nothing from this computer.`);
   }
   say('', `${bold('Paired.')} "${name}" now sees your sessions and can answer Claude.`,
-    'To remove it later: Blip in the menu bar, then Phone Access; without the app, see "Without the app" in docs/05-phone.md.');
+    `To remove it later: Blip in the menu bar, then Phone Access. Without the app: node bridge/pair.js --remove ${id}`);
 }
 
 async function stop(code) {

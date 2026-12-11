@@ -5,6 +5,9 @@
 // control.key, next to the bridge's state file. Only your own user can read that file (mode 0600).
 // The bridge makes it when it's missing. The menu bar app and pair.js read it.
 //
+// Before either sends the key, it asks for proof that the bridge is what answers (proves): while Blip
+// is down, anybody on this computer can listen on its port, and would be handed the key.
+//
 // What it stops: other users of this computer, and programs that can reach the port but not your
 // files (a sandboxed app, a container on the host's network). What it doesn't: a program running as
 // you can read the key, as it can read and change the rest of Blip's files. See docs/05-phone.md.
@@ -52,6 +55,30 @@ export async function ensureKey(stateFile, log = () => {}) {
 export function keyOk(key, given) {
   const hash = (s) => crypto.createHash('sha256').update(String(s)).digest();
   return typeof given === 'string' && VALID.test(String(key)) && crypto.timingSafeEqual(hash(key), hash(given));
+}
+
+// GET /api/remote/proof?nonce=<64 hex characters>: what only a program that has the key can answer.
+// HMAC-SHA256 over `blip-proof:` and the nonce, both as text; the HMAC's key is the key as it stands
+// in control.key, 64 characters. No answer says anything about the key, so the question needs none.
+export const NONCE = /^[0-9a-f]{64}$/i;
+export const proof = (key, nonce) => crypto.createHmac('sha256', key).update(`blip-proof:${nonce}`).digest('hex');
+
+// Whether what answers at `base` has the key, asked without showing it. Send X-Blip-Key only after
+// true, and ask again before each request that carries it: the bridge may have gone in between, and
+// something else come. False too for a bridge from before this question, and when nothing answers.
+// `base` is http://127.0.0.1:<port>, never localhost: that may mean ::1, where another program can
+// listen beside the bridge and pass the question on (docs/05-phone.md says what this can't stop).
+export async function proves(base, key, ms = 3000) {
+  if (!VALID.test(String(key))) return false;
+  const nonce = crypto.randomBytes(32).toString('hex');   // new each time: an answer overheard earlier is worth nothing
+  try {
+    const res = await fetch(`${base}/api/remote/proof?nonce=${nonce}`, { redirect: 'error', signal: AbortSignal.timeout(ms) });
+    const given = res.ok ? (await res.json()).proof : '';
+    return typeof given === 'string' && /^[0-9a-f]{64}$/.test(given)
+      && crypto.timingSafeEqual(Buffer.from(given, 'hex'), Buffer.from(proof(key, nonce), 'hex'));
+  } catch {
+    return false;
+  }
 }
 
 // Where a bridge on this computer may keep its state file, likeliest first: where BUDDY_STATE_FILE

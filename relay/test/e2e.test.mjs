@@ -24,6 +24,7 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import * as e2e from '../../bridge/e2e.js';
 import { isRisky, isRiskyPath } from '../../bridge/remote.js';
+import { proves } from '../../bridge/control.js';
 import { createMeter, meterLine, span } from '../../bridge/patience.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -168,6 +169,31 @@ function terminalPair(args = [], env = {}) {
   p.done = new Promise((resolve) => { p.on('exit', resolve); });
   p.until = (re) => waitFor(() => re.test(p.out), 15000, `pair.js to say ${re}\n${p.out}`);
   return p;
+}
+
+// Another program on the bridge's port: it keeps everything it's sent, which must never be the key.
+// `proof` is what it does when asked for one; for the rest it looks like a bridge, and worse.
+function standIn(port, proof, remoteState = {}) {
+  const heard = [];
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      heard.push(`${req.method} ${req.url}\n${req.rawHeaders.join('\n')}\n${Buffer.concat(chunks)}`);
+      const json = (code, body) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
+      const url = new URL(req.url, 'http://x');
+      if (url.pathname === '/api/remote/proof') return proof(res, json, url.searchParams.get('nonce'));
+      return json(200, { enabled: true, online: true, relay: `ws://127.0.0.1:${RELAY_PORT}`, pairing: null, pending: [], devices: [], link: 'agentbuddy://pair/x', expiresAt: Date.now() + 60_000, ...remoteState });
+    });
+  });
+  return new Promise((resolve, reject) => {
+    server.on('error', reject).listen(port, '127.0.0.1', () => resolve({
+      heard, port: server.address().port, base: `http://127.0.0.1:${server.address().port}`,
+      sawKey: () => heard.some((x) => x.toLowerCase().includes(KEY) || /x-blip-key/i.test(x)),
+      posts: () => heard.filter((x) => x.startsWith('POST')).length,
+      close: () => { server.closeAllConnections(); return new Promise((done) => { server.close(done); }); },
+    }));
+  });
 }
 
 // A pretend push service (as Apple's, Google's or Mozilla's would be), and a browser's subscription
@@ -508,6 +534,42 @@ try {
   ok(tries.length === 36 && tries.every((x) => x === 403), 'without the local key, or with a wrong one, every POST to the remote API gets 403');
   ok((await fetch(`${B}/api/remote?key=${KEY}`, { method: 'POST', body: JSON.stringify({ ...evil, key: KEY }) })).status === 403, 'and the key counts only in its header');
   ok(JSON.stringify(await remote()) === untouched && !existsSync(path.join(tmp, 'remote.json')), 'and nothing changed');
+
+  // the bridge proves that it has the key, without showing it, to anybody who asks
+  const asked = async (q) => { const x = await fetch(`${B}/api/remote/proof${q}`); return { status: x.status, text: await x.text() }; };
+  const nonce = nodeCrypto.randomBytes(32).toString('hex');
+  const answer = await asked(`?nonce=${nonce}`);
+  ok(answer.status === 200 && answer.text === JSON.stringify({ proof: nodeCrypto.createHmac('sha256', KEY).update(`blip-proof:${nonce}`).digest('hex') }),
+    'the bridge proves that it has the key: the HMAC of the nonce, and nothing else');
+  const badNonces = await Promise.all(['', '?nonce=', `?nonce=${nonce.slice(1)}`, `?nonce=${nonce}0`, `?nonce=${nonce.slice(1)}g`, `?nonce=${nonce}%0a`, `?x=${nonce}`].map(asked));
+  ok(badNonces.every((x) => x.status === 400 && !/proof"/.test(x.text)), 'a missing or badly formed nonce gets 400');
+  ok((await post('/api/remote/proof', { nonce }, '')).status === 403, 'and a POST there needs the key like any other');
+  ok(await proves(B, KEY) && await proves(B, KEY), 'proves(): yes, for the bridge');
+  ok(!(await proves(B, '0'.repeat(64))) && !(await proves(B, '')) && !(await proves(B, null)) && !(await proves(`http://127.0.0.1:${await freePort()}`, KEY)), 'no, for another key, no key, or when nothing answers');
+
+  // what else may be on the port, in the bridge's place: it fails, and never sees the key
+  const impostors = {
+    'a bridge from before the proof': (res, json) => json(404, { error: 'not found' }),
+    'an answer it got from the bridge earlier': (res, json) => json(200, JSON.parse(answer.text)),
+    'the nonce sent back': (res, json, n) => json(200, { proof: n }),
+    'an HMAC with another key': (res, json, n) => json(200, { proof: nodeCrypto.createHmac('sha256', '').update(`blip-proof:${n}`).digest('hex') }),
+    'a proof that isn\'t text': (res, json) => json(200, { proof: { length: 64 } }),
+    'something that isn\'t JSON': (res) => res.end('yes, of course'),
+    'a redirect to the bridge': (res, json, n) => { res.writeHead(307, { location: `${B}/api/remote/proof?nonce=${n}` }); res.end(); },
+    'silence': () => {},
+  };
+  for (const [what, proof] of Object.entries(impostors)) {
+    const fake = await standIn(0, proof);
+    const t0 = Date.now();
+    const believed = await proves(fake.base, KEY, 1000);
+    const took = Date.now() - t0;
+    const tty = terminalPair([], { BUDDY_PORT: String(fake.port) });
+    const code = await tty.done;
+    ok(!believed && took < 2500 && code === 1 && /Something other than your Blip/.test(tty.out) && fake.heard.length >= 2 && fake.posts() === 0 && !fake.sawKey(), `on the port, ${what}: not believed, pair.js says so, and the key stays here`);
+    await fake.close();
+  }
+  const nobody = terminalPair([], { BUDDY_PORT: String(await freePort()) });
+  ok(await nobody.done === 1 && /Nothing answers/.test(nobody.out), 'when nothing answers, pair.js says that instead');
 
   // off by default: the hook answers at once, with no decision
   let t = Date.now();
@@ -1022,6 +1084,40 @@ try {
   await Promise.race([t4.link.paired, sleep(5000)]);
   t4.link.close();
   await post('/api/remote/devices', { remove: await Blip.e2e.deviceId(t4.key.pub) });
+
+  // the rest of the app's menu, from a terminal
+  pj = terminalPair(['--set', '{"keepAwake":true}']);
+  ok(await pj.done === 0 && /computer awake on/.test(pj.out) && (await remote()).keepAwake === true, 'pair.js --set changes a switch');
+  pj = terminalPair(['--set', '{"keepAwake":false}']);
+  ok(await pj.done === 0 && (await remote()).keepAwake === false, 'and back');
+  pj = terminalPair(['--remove', 'AAAAAAAAAAAAAAAA']);
+  ok(await pj.done === 1 && /no such device/.test(pj.out), 'pair.js --remove with an id that nobody has says so');
+
+  // the bridge goes while two of them wait for an answer, and something else takes its port, saying
+  // all that the bridge said
+  const early = terminalPair(['--link']);
+  await early.until(/Press Return/);
+  pj = terminalPair(['--link']);
+  await pj.until(/Press Return/);
+  pj.stdin.write('\n');
+  await pj.until(/Waiting for a phone/);
+  const t5 = await webPhone(/agentbuddy:\S+/.exec(pj.out)[0]);
+  await pj.until(/Pair it\?/);
+  const before5 = await remote();
+  t5.link.close();
+  await stopped(bridge, 'SIGTERM');
+  const taker = await standIn(BRIDGE_PORT, (res, json) => json(200, { proof: nodeCrypto.randomBytes(32).toString('hex') }), before5);
+  early.stdin.write('\n');
+  pj.stdin.write('y\n');
+  const ends = await Promise.all([early.done, pj.done]);
+  ok(before5.pending.length === 1 && ends.join() === '1,1' && [early, pj].every((x) => /Something other than your Blip/.test(x.out)) && !/agentbuddy:/.test(early.out) && !/Paired\./.test(pj.out),
+    "something takes the bridge's port while pair.js runs: it opens no code there, and a yes goes nowhere");
+  ok(taker.heard.filter((x) => x.includes('/api/remote/proof')).length >= 2 && taker.posts() === 0 && !taker.sawKey(), 'and the key stays here');
+  await taker.close();
+  bridge = startBridge();
+  await bridgeUp();
+  await linkUp();
+  ok(readFileSync(keyPath, 'utf8').trim() === KEY && await proves(B, KEY), 'the bridge is back, with the same key, and proves it');
 
   const record = readFileSync(path.join(tmp, 'remote-log.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   ok(record.some((x) => x.what === 'pairing-refused' && x.device === g.id && x.why === 'refused') && record.some((x) => x.what === 'paired' && x.device === g5.id), 'each yes and no is in remote-log.jsonl');

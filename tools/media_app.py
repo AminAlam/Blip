@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""The README's pictures of the menu bar app, from its real views (app/*.swift), rendered offscreen:
+"""Pictures of the menu bar app, from its real views (app/*.swift), rendered offscreen:
 
-  tools/media_app.py [outdir]                      menubar.gif, popover.gif, popover-light.gif, popover-live.png
-  tools/media_app.py [outdir] menubar popover ...  only some of them (menubar, popover, light, live)
+  tools/media_app.py [outdir]                  menubar.gif, popover-live.png
+  tools/media_app.py [outdir] menubar|live     only one of them
 
 tools/media_app.swift is a harness compiled together with the app's sources (swiftc -D HARNESS
 leaves out the app's @main). It records the real menu bar icon acting out each state, and the real
@@ -37,7 +37,7 @@ import media_screens as ms  # noqa: E402
 
 WORK = os.path.join(ROOT, "build", "media", "app")
 HARNESS = os.path.join(WORK, "harness")
-PORT = 7339
+PORT = int(os.environ.get("MEDIA_PORT", 7339))
 KEY = (255, 0, 255)   # outside the pictures' rounded corners (tools/media_app.swift)
 
 
@@ -78,17 +78,18 @@ def menubar(out):
     encode(os.path.join(d, "seq"), 50, out)
 
 
-# ------------------------------------------------------------------ the popover
+# ------------------------------------------------------------------ the bridge and its events
 
 def iso(ms):
     return time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(ms / 1000))
 
 
-def fake_home(home):
+def fake_home(home, now=None):
     """A home folder with what the bridge reads for Plan usage: Claude Code's cached /usage figures
-    in ~/.claude.json and a week of transcripts with output token counts. All made up."""
+    in ~/.claude.json and a week of transcripts with output token counts. All made up. `now` (s):
+    when the story happens, if not now."""
     shutil.rmtree(home, ignore_errors=True)
-    now = time.time() * 1000
+    now = (now or time.time()) * 1000
     plan = {"cachedUsageUtilization": {"fetchedAtMs": now - 24 * 60_000, "utilization": {"limits": [
         {"kind": "five_hour", "group": "five_hour", "percent": 38, "resets_at": iso(now + (2 * 60 + 18) * 60_000),
          "is_active": True, "severity": "normal"},
@@ -188,50 +189,15 @@ def setup_events():
     ]
 
 
-def story():
-    """While recording (s): api asks to run the tests and you allow it; web starts working and
-    finishes, and the buddy celebrates."""
-    ev = [
-        (1.0, hook("api", "PreToolUse", tool_name="Bash", tool_input={"command": "npm test"})),
-        (1.05, hook("api", "PermissionRequest", tool_name="Bash", tool_input={"command": "npm test"})),
-        (3.7, hook("api", "PostToolUse", tool_name="Bash", tool_input={"command": "npm test"})),
-        (4.4, hook("web", "UserPromptSubmit", prompt="add a dark mode toggle")),
-        (5.2, hook("web", "PreToolUse", tool_name="TodoWrite", tool_input=todos(0, WEB_TODOS))),
-        (5.3, hook("web", "PreToolUse", tool_name="Edit", tool_input={"file_path": "/tmp/demo/web/src/theme.css"})),
-        (6.5, hook("web", "PreToolUse", tool_name="TodoWrite", tool_input=todos(1, WEB_TODOS))),
-        (6.6, hook("web", "PreToolUse", tool_name="Edit", tool_input={"file_path": "/tmp/demo/web/src/Settings.tsx"})),
-        (7.7, hook("web", "PreToolUse", tool_name="TodoWrite", tool_input=todos(2, WEB_TODOS))),
-        (7.8, hook("web", "Stop")),
-    ]
-    # the celebration lasts 3.5 s; a moment of "back to work" after it, then the loop starts again
-    return {"events": [{"t": t, "path": "hook", "body": b} for t, b in ev], "end": 12.0}
-
-
-def run_popover(script, name, dark=True):
+def run_popover(script, name):
     """The harness's popover recording, with the bridge already running; returns its folder."""
     path = os.path.join(WORK, name + ".json")
     with open(path, "w") as f:
         json.dump(script, f)
     d = os.path.join(WORK, name)
     env = dict(os.environ, BUDDY_PORT=str(PORT))
-    subprocess.run([HARNESS, "popover", path, d] + ([] if dark else ["light"]), check=True, env=env)
+    subprocess.run([HARNESS, "popover", path, d], check=True, env=env)
     return d
-
-
-def popover(out, dark=True):
-    home = os.path.join(WORK, "home")
-    fake_home(home)
-    bridge = start_bridge(home)
-    try:
-        for e in setup_events():
-            http("/hook", e)
-            time.sleep(0.15)
-        time.sleep(4)   # docs' "done" celebration is over before the recording starts
-        d = run_popover(story(), "popover-dark" if dark else "popover-light", dark)
-    finally:
-        os.killpg(bridge.pid, signal.SIGTERM)
-        bridge.wait(timeout=5)
-    encode(os.path.join(d, "seq"), 20, out)
 
 
 # ------------------------------------------------------------------ the popover with a buddy
@@ -337,20 +303,14 @@ def live(out):
 
 def main():
     args = sys.argv[1:]
-    out = args.pop(0) if args and args[0] not in ("menubar", "popover", "light", "live") else os.path.join(ROOT, "docs", "media")
-    which = args or ["menubar", "popover", "light", "live"]
+    out = args.pop(0) if args and args[0] not in ("menubar", "live") else os.path.join(ROOT, "docs", "media")
+    which = args or ["menubar", "live"]
     os.makedirs(out, exist_ok=True)
     print("==> compiling the harness (app/*.swift + tools/media_app.swift)")
     build()
     if "menubar" in which:
         print("==> menubar.gif")
         menubar(os.path.join(out, "menubar.gif"))
-    if "popover" in which:
-        print("==> popover.gif")
-        popover(os.path.join(out, "popover.gif"))
-    if "light" in which:
-        print("==> popover-light.gif")
-        popover(os.path.join(out, "popover-light.gif"), dark=False)
     if "live" in which:
         print("==> popover-live.png")
         live(os.path.join(out, "popover-live.png"))

@@ -1,4 +1,4 @@
-// Views of the case for the README's animations (tools/media_case.py renders them).
+// Views of the case for the pictures in docs/media (tools/media_case.py renders them).
 //
 // This file only looks at the case: it includes case/buddy_case.scad as it is, with view = "media"
 // (a view the model doesn't know, so it draws nothing itself), and places the real parts. Nothing
@@ -11,7 +11,7 @@
 include <../case/buddy_case.scad>
 include <../build/media/case/screen.scad>
 
-media = "turntable";  // [turntable, assembly]
+media = "whole";      // [whole, assembly]
 lit = true;           // the display is on (false: dark, not powered yet) ...
 screen = 0;           // ... and shows screens[screen]
 
@@ -58,7 +58,7 @@ module antenna_in_place() {
   translate([ant_x, D / 2 + 6, top_z(ant_x) - wall - 1 + ant_up]) antenna();
 }
 
-if (media == "turntable") {
+if (media == "whole") {
   color(M_HEAD) front_shell();
   color(M_HEAD) back_shell();
   color(M_ORANGE) clip();

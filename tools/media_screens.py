@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The README's screen animation: the real firmware, in the simulator, living through a short story,
-then showing its other screens as they are picked from the menu bar app's buttons.
+"""The animation of the buddy's screens: the real firmware, in the simulator, showing a session at
+work, then its other screens as they are picked from the menu bar app's buttons.
 
   tools/media_screens.py [outdir]            docs/media/buddy-modes.gif
   tools/media_screens.py [outdir] --check    also write a few frames as PNGs into build/media/check
@@ -27,11 +27,10 @@ from oledlook import Look, write_png  # noqa: E402
 
 WORK = os.path.join(ROOT, "build", "media")
 SIM = os.path.join(WORK, "sim", "sim")
-BOOT_MS = 1900          # the simulator's clock when setup() is done (it starts at 1000, the splash takes 900)
 FRAME_MS = 33           # the firmware draws a frame every 33 ms
 
 # Friday 4 December 2026, 21:42:05 in a UTC+1 time zone: early in a minute, so the clock in the
-# strip doesn't change while the story plays.
+# strip does not change while the film plays.
 TZ = 3600
 EPOCH = calendar.timegm((2026, 12, 4, 21, 42, 5)) - TZ
 
@@ -73,97 +72,46 @@ def mode(m):
 TIME = {"time": [EPOCH, TZ]}
 
 
-# ------------------------------------------------------------------ the story
-# Three sessions: api (busy with something of its own), web (pinned on the buddy) and docs (idle).
-# You send web a prompt, it thinks and starts editing; api asks for permission meanwhile, and the
-# strip becomes a lamp that names it; you allow it; web finishes, celebrates and shows how it went.
-# A minute later the card leaves and the face grows back: the same picture the story started with.
-# Between the moments shown the turn timer moves on, as if you had looked away for a while.
+# ------------------------------------------------------------------ the Claude screen
+# Three sessions: web (pinned on the buddy) edits its way through a todo list, api runs something, docs
+# is idle. That's all this one shows of them: the README's main animation (tools/media_story.py) has
+# the rest of the story.
 
 PROMPT = "add a dark mode toggle"   # fits the card's line, quotes included: no scrolling
-STORY_REC_AT = 2000                 # the recording starts this long after boot, the face has settled by then
+REC_AT = 2000                       # the recording starts this long after boot, the face has settled by then
 
 
-def story(P, summary, finish=700):
-    """The story with the prompt sent P ms after the recording starts, web's turn ending `finish` ms
-    after you allow api's tool, and the summary card up for `summary` ms. Returns the lines before
-    the recording, the (ms, line) events, and when the card leaves and the face grows back."""
-    ev = []
-    web_idle = dict(verb="", obj="", ic="", tools=11, files=3, res="done", dur=134, todo=[4, 4], task="")
-
-    def at(t, line):
-        ev.append((t, line))
-
-    def world(api="b", web="i", web_secs=900, web_verb="", api_secs=300):
-        return [sess("api", api, False, api_secs, "Run" if api != "i" else ""),
-                sess("web", web, True, web_secs, web_verb),
-                sess("docs", "i", False, 720)]
-
-    def working(t, secs, **kw):
-        return focus("web", "b", pin=True, ic="edit", t=secs, prompt=PROMPT, **kw)
-
-    # before the recording: the idle face, web pinned and resting after an earlier turn
-    pre = [TIME, mode("claude"), hb(world(), focus("web", "i", pin=True, t=900, prompt="fix the flaky login test",
-                                                    **dict(web_idle, dur=96, tools=6, files=1, todo=[3, 3])))]
-
-    # you send web a prompt: it thinks
-    at(P, hb(world(web="b", web_secs=0, web_verb="Thinking"),
-             focus("web", "b", pin=True, verb="Thinking", ic="think", t=0, prompt=PROMPT), prompts=13))
-    # ... and edits, a todo list on the go
-    edit1 = P + 1300
-    css = dict(verb="Edit", obj="theme.css", tools=4, files=1, todo=[1, 4], task="Adding the dark palette")
-    at(edit1, hb(world(web="b", web_secs=72, web_verb="Edit"), working(edit1, 72, **css), prompts=13, tools=91))
-    # api needs you: lined up with the lamp's 1.4 s beat, so the lamp lights at once
-    ask = align(P + 3000, 1400)
-    secs = 72 + (ask - edit1) // 1000
-    at(ask, hb(world(api="w", api_secs=0, web="b", web_secs=secs, web_verb="Edit"), working(ask, secs, **css),
-               prompts=13, tools=92))
-    tsx = dict(verb="Edit", obj="Settings.tsx", tools=7, files=2, todo=[2, 4], task="Wiring up the toggle")
-    at(ask + 1250, hb(world(api="w", api_secs=1, web="b", web_secs=98, web_verb="Edit"), working(ask, 98, **tsx),
-                      prompts=13, tools=95))
-    # two full beats of the lamp, then you allow it
-    allow = ask + 2800
-    at(allow, hb(world(api="b", api_secs=304, web="b", web_secs=100, web_verb="Edit"), working(allow, 100, **tsx),
-                 prompts=13, tools=96))
-    # web's turn ends: the bridge says "done" at once and sends the heartbeat a moment later
-    done = allow + finish
-    at(done, {"evt": "done", "name": "web"})
-    at(done + 40, hb(world(web="i", web_secs=0, api_secs=305),
-                     focus("web", "i", pin=True, t=0, prompt=PROMPT, **web_idle), prompts=13, tools=99, work=6254))
-    # the celebration takes 3.5 s, then the summary; "a minute later" the card leaves
-    later = done + 3500 + summary
-    at(later, hb(world(web="i", web_secs=61, api_secs=366),
-                 focus("web", "i", pin=True, t=61, prompt=PROMPT, **web_idle), prompts=13, tools=99, work=6254))
-    return pre, ev, later
+def working(secs, **kw):
+    """The heartbeat while web works, `secs` into its turn."""
+    sessions = [sess("api", "b", False, 200 + secs, "Run"), sess("web", "b", True, secs, "Edit"), sess("docs", "i", False, 720)]
+    return hb(sessions, focus("web", "b", pin=True, ic="edit", t=secs, prompt=PROMPT, verb="Edit", **kw), prompts=13, tools=91 + kw["tools"])
 
 
-def align(t, period):
-    """The moment nearest to t (ms after the recording starts) at which millis() starts a new
-    `period` beat (the lamp's is 1.4 s), give or take the simulator's 11 ms steps."""
-    a = BOOT_MS + STORY_REC_AT + t
-    late = (-a) % period
-    return (t + late if late <= period // 2 else t + late - period) + 20
+def claude():
+    """The lines before the recording, and the events while the Claude screen shows, [(ms, line)]."""
+    pre = [TIME, mode("claude"), working(72, obj="theme.css", tools=4, files=1, todo=[1, 4], task="Adding the dark palette")]
+    return pre, [(1300, working(98, obj="Settings.tsx", tools=7, files=2, todo=[2, 4], task="Wiring up the toggle"))]
 
 
 # ------------------------------------------------------------------ the other screens
-# After the story you pick the other screens one by one from the popover, as the bridge passes on:
+# You pick the other screens one by one from the popover, as the bridge passes on:
 # the sessions, today, plan usage, the clock and a timer; then Claude again, where the loop starts.
 
 USAGE = {"usage": {"as": "as of 21:40", "stale": 0,
                    "lim": [["week", 11.7, 14, "resets Fri 03:00", 1, "left this week"],
                            ["Fable", 3.6, 14, "resets Fri 03:00", 0, "left: Fable week"]],
                    "days": [0, 855, 443, 274, 504, 2249, 3933], "wd": 5, "wk": 1}}
-TOUR = [("sessions", 2100), ("stats", 2100), ("usage", 2500), ("clock", 2000), ("timer", 2300), ("claude", 0)]
+TOUR = [("sessions", 1500), ("stats", 1500), ("usage", 1700), ("clock", 1300), ("timer", 1500), ("claude", 0)]
 GLIDE = 480     # the pointer's trip from one button to the next, ms
 HOVER = 140     # it rests on the button this long before the click
 
 
-def hero():
-    """The story, then the tour. Returns the lines before the recording, the events, the end, and
-    the clicks [(ms, mode)]; the end is the click on Claude."""
-    pre, ev, back = story(1500, 2300)
+def tour():
+    """Claude, then the other screens. Returns the lines before the recording, the events, the end,
+    and the clicks [(ms, mode)]; the end is the click on Claude."""
+    pre, ev = claude()
     pre.append(USAGE)
-    t = back + 1800                          # a moment of the face, back from the summary
+    t = 2700
     clicks = []
     for m, dwell in TOUR:
         t += GLIDE + HOVER
@@ -331,8 +279,8 @@ def main():
     # twice the size it is shown at, for screens with 2x pixels: the frame around the panel doubled too
     look = Look(scale=8, glass=36, bevel=16, face=44, radius=52, key=KEY)
     panel = Panel(look.width)
-    pre, ev, end, clicks = hero()
-    frames = record("hero", pre, ev, end, STORY_REC_AT)
+    pre, ev, end, clicks = tour()
+    frames = record("modes", pre, ev, end, REC_AT)
     pics = (compose(look, panel, fb, contrast, picked_at(ms, clicks), pointer_at(ms, clicks, panel))
             for ms, contrast, fb in frames)
     print(f"  {len(frames)} frames, {frames[-1][0] / 1000:.1f} s")

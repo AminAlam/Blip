@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 668" role="img" aria-labelledby="t d">
+  <title id="t">How a question gets from Claude Code to your phone</title>
+  <desc id="d">Blip runs next to Claude Code on your computer. It encrypts what it sends to your phone. The messages go through your own relay, on your own Cloudflare account. The relay can see when your devices connect, how much they send and where to send notifications. It can't see sessions, commands, code, prompts or answers.</desc>
+  <!-- how-it-works-dark.svg is this file with other colours: change them together -->
+  <style>
+    svg {
+      --card: #fffdfa; --edge: #e6dacd; --ink: #241c16; --soft: #6f6258; --lit: #f58538;
+      --head: #f58538; --eye: #fffdfa; --green: #1f8a4c; --red: #c2432f;
+    }
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; fill: var(--ink); }
+    .name { font-size: 29px; font-weight: 700; text-anchor: middle; }
+    .what { font-size: 23px; fill: var(--soft); text-anchor: middle; }
+    .say { font-size: 25px; font-weight: 600; text-anchor: middle; }
+    .h { font-size: 26px; font-weight: 700; }
+    .li { font-size: 24px; }
+    .card { fill: var(--card); stroke: var(--edge); stroke-width: 2; }
+    .line { fill: none; stroke: var(--ink); stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; }
+    .way { fill: none; stroke: var(--lit); stroke-width: 5; stroke-linecap: round; stroke-dasharray: 1 13; }
+    .lock { fill: none; stroke: #fff; stroke-width: 4; stroke-linecap: round; }
+  </style>
+
+  <!-- the three places -->
+  <rect class="card" x="2" y="2" width="244" height="270" rx="26"/>
+  <rect class="card" x="298" y="2" width="244" height="270" rx="26"/>
+  <rect class="card" x="594" y="2" width="244" height="270" rx="26"/>
+
+  <!-- your computer: a laptop with Blip on it -->
+  <g transform="translate(124 78)">
+    <path class="line" d="M-58 34V-34a12 12 0 0 1 12-12h92a12 12 0 0 1 12 12v68M-76 46h152"/>
+    <g transform="translate(-31 -38) scale(3.45)">
+      <path d="M12.2 4.4v-2" stroke="var(--head)" stroke-width="1.1" stroke-linecap="round"/>
+      <circle cx="12.2" cy="1.9" r="1.4" fill="var(--head)"/>
+      <rect x="1.7" y="4.4" width="14.6" height="12.4" rx="4.2" fill="var(--head)"/>
+      <ellipse cx="6.4" cy="9.7" rx="1.5" ry="1.9" fill="var(--eye)"/>
+      <ellipse cx="11.6" cy="9.7" rx="1.5" ry="1.9" fill="var(--eye)"/>
+      <ellipse cx="9" cy="13.65" rx=".9" ry="1.05" fill="var(--eye)"/>
+    </g>
+  </g>
+  <text class="name" x="124" y="176">Your computer</text>
+  <text class="what" x="124" y="212">Claude Code</text>
+  <text class="what" x="124" y="242">and Blip</text>
+
+  <!-- your relay: a cloud -->
+  <path class="line" transform="translate(420 78)" d="M-44 38a27 27 0 0 1-4-53.7a42 42 0 0 1 81-9.5a32 32 0 0 1 13 63.2z"/>
+  <text class="name" x="420" y="176">Your relay</text>
+  <text class="what" x="420" y="212">on your own</text>
+  <text class="what" x="420" y="242">Cloudflare account</text>
+
+  <!-- your phone, with a question on it -->
+  <g transform="translate(716 78)">
+    <rect class="line" x="-33" y="-56" width="66" height="112" rx="15"/>
+    <path class="line" d="M-7 -44h14" stroke-width="4"/>
+    <rect x="-21" y="-26" width="42" height="9" rx="4.5" fill="var(--edge)"/>
+    <rect x="-21" y="-10" width="30" height="9" rx="4.5" fill="var(--edge)"/>
+    <rect x="-21" y="14" width="42" height="20" rx="8" fill="var(--lit)"/>
+  </g>
+  <text class="name" x="716" y="176">Your phone</text>
+  <text class="what" x="716" y="212">you read it,</text>
+  <text class="what" x="716" y="242">you answer</text>
+
+  <!-- between them, always locked -->
+  <g transform="translate(272 78)">
+    <circle r="25" fill="var(--lit)" stroke="var(--card)" stroke-width="5"/>
+    <rect x="-10" y="-3" width="20" height="15" rx="4" fill="#fff"/>
+    <path class="lock" d="M-6 -3v-4a6 6 0 0 1 12 0v4"/>
+  </g>
+  <g transform="translate(568 78)">
+    <circle r="25" fill="var(--lit)" stroke="var(--card)" stroke-width="5"/>
+    <rect x="-10" y="-3" width="20" height="15" rx="4" fill="#fff"/>
+    <path class="lock" d="M-6 -3v-4a6 6 0 0 1 12 0v4"/>
+  </g>
+
+  <!-- who has the keys -->
+  <path class="way" d="M124 284v22a24 24 0 0 0 24 24h544a24 24 0 0 0 24-24v-22"/>
+  <text class="say" x="420" y="372">Only your computer and your phone have the keys.</text>
+
+  <!-- what the relay sees -->
+  <rect class="card" x="2" y="402" width="836" height="264" rx="26"/>
+  <text class="h" x="36" y="450">Your relay sees</text>
+  <g fill="none" stroke="var(--green)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M38 485l7 7 12-14M38 527l7 7 12-14M38 569l7 7 12-14"/>
+  </g>
+  <text class="li" x="72" y="494">when your devices connect</text>
+  <text class="li" x="72" y="536">how much they send</text>
+  <text class="li" x="72" y="578">where to send notifications</text>
+  <path d="M446 428v160" stroke="var(--edge)" stroke-width="2"/>
+  <text class="h" x="480" y="450">It can't see</text>
+  <g fill="none" stroke="var(--red)" stroke-width="5" stroke-linecap="round">
+    <path d="M484 479l13 13m0-13l-13 13M484 521l13 13m0-13l-13 13M484 563l13 13m0-13l-13 13"/>
+  </g>
+  <text class="li" x="518" y="494">your sessions</text>
+  <text class="li" x="518" y="536">commands and code</text>
+  <text class="li" x="518" y="578">prompts and answers</text>
+  <text class="what" x="420" y="636">It also serves the phone app, so it should be yours.</text>
+</svg>

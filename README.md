@@ -1,220 +1,188 @@
-# Blip
-
-**A little face that shows what Claude Code is doing.** Use it in your Mac's menu bar or, if you
-build one, on a tiny robot head on top of your monitor.
+<h1 align="center">Blip</h1>
 
 <p align="center">
-  <img src="docs/media/buddy-modes.gif" width="607" alt="The buddy's screen: Claude edits theme.css, another session needs you, the turn finishes and the buddy celebrates. Then the menu bar app's buttons switch the screen to the sessions, today's numbers, plan usage, the clock and a timer">
+  <b>Know which Claude Code session needs you. Answer it from your phone.</b>
 </p>
-<p align="center"><sub>Pick what the screen shows from the menu bar or your phone: what Claude is doing, every session, today, your plan, a clock or a timer.</sub></p>
 
-<p align="center"><b>Give this to your coding agent</b> (Claude Code, or any agent that can run commands):</p>
+<p align="center">
+  <a href="https://aminalam.github.io/Blip/">Try it in your browser</a> &nbsp;·&nbsp;
+  <a href="#install">Install</a> &nbsp;·&nbsp;
+  <a href="#security">Security</a> &nbsp;·&nbsp;
+  <a href="#compared">Compared</a> &nbsp;·&nbsp;
+  <a href="#the-robot">The robot</a>
+</p>
+
+<p align="center">
+  <img src="docs/media/hero.webp" width="420" alt="A Claude Code session asks which cache to use and nobody is at the desk. The robot checks its watch, sighs and gathers cobwebs while 47 minutes go by. The answer comes from a phone, and the robot cheers: finally!">
+</p>
+<p align="center"><sub>The real Mac app and phone app, with made-up sessions and a clock in a hurry.</sub></p>
+
+You leave three Claude Code sessions running and go for lunch. Two of them work. The third asked you
+a question eleven seconds after you left.
+
+Blip is a small robot in your Mac's menu bar that watches your sessions: the ones you already run in
+the terminal, VS Code and the desktop app, started the way you always start them. When one asks a
+question, finishes a plan or needs permission, your phone buzzes and you answer there. Messages are
+end-to-end encrypted, and go through a small relay on your own Cloudflare account.
+
+If you keep Claude waiting, Blip takes it personally.
+
+<p align="center">
+  <img src="docs/media/impatient.webp" width="420" alt="Blip kept waiting: at 2 minutes it checks its watch, at 5 it drums its fingers, at 15 it sighs, at 30 a spider moves in, at 2 hours it is a skeleton. Then you answer.">
+</p>
+
+## Install
+
+**Give this to your coding agent:**
 
 ```text
 Install Blip for me: git clone https://github.com/AminAlam/Blip and follow its INSTALL.md step by step, asking me where it says to.
 ```
 
-<p align="center">
-  <img src="docs/media/popover.gif" width="396" alt="The menu bar popover: the buddy's screen, the session in focus, all sessions, and how much of the plan is left">
-  <img src="docs/media/case-turntable.gif" width="320" alt="The buddy: the 3D-printed head turning on its monitor clip">
-</p>
-<p align="center"><sub>In the menu bar, no hardware needed &nbsp;·&nbsp; On your desk, if you build one</sub></p>
-
-## What it does
-
-Blip watches your Claude Code sessions in the terminal, VS Code or the desktop app, and
-shows you at a glance:
-
-- **What Claude is doing:** asleep, thinking, working, *needs you*, or done. The face acts it out.
-- **What it's working on:** the tool and file ("Edit theme.css"), your prompt, todo progress, the
-  turn timer, and how many tools and files the turn touched.
-- **Who needs you:** when a session waits for your approval, the face flashes and names it, even if
-  you're following another session. Without a buddy on the desk, the menu bar app also sends a
-  notification, unless you answer within a few seconds.
-- **Every session at once:** follow the active one automatically, or pin the one you care about.
-  Sessions left open but quiet for 12 hours move to an archive, out of the way, and come back as
-  soon as you use them again.
-- **How much of your plan is left:** the limit closest to running out, when it resets, and a chart
-  of the last seven days.
-- **Away mode:** when nobody will answer for a while, Claude doesn't wait. Each approval, question
-  and plan gets a "no" with a note to carry on with what it can do without you, and a session that
-  ends its turn is asked once to keep going. Turn it on from the menu bar, the control panel or your
-  phone, and see what happened when you're back.
-- **From your phone (early, optional):** approve commands, answer Claude's questions, send
-  messages and pictures to your sessions and stop them, from anywhere, with notifications when a
-  session needs you or a long task finishes. Turn on more on the Mac, and the phone also shows each
-  conversation live, what changed in `git`, a summary of what happened while you were away, and
-  starts new sessions. The buddy's screen sits at the top, its own firmware running in the phone,
-  and you can switch what it shows (the buddy on your desk follows).
-  The app is a web app you add to your Home Screen, on an iPhone or an Android phone, and it can
-  lock with Face ID or a fingerprint. The messages are end-to-end encrypted and go through a relay
-  that you run for free on Cloudflare, which also serves the app. See
-  [docs/05-phone.md](docs/05-phone.md).
-
-There are four pieces. Only the first is required:
-
-| Piece | What it is | Runs on |
-|---|---|---|
-| **Bridge** | A small Node program. Claude Code's hooks report to it. It keeps track of your sessions and serves a control panel at http://127.0.0.1:7337. | macOS, Linux, Windows (WSL) |
-| **Menu bar app** | The animated face in your menu bar, with a popover that shows the buddy's screen and the details. It runs the bridge for you. **No hardware needed:** without a buddy, the bridge runs the buddy's firmware itself. | macOS 14+ |
-| **The buddy** | A desk gadget: an Arduino Nano ESP32, a 0.96" yellow/blue OLED, and a 3D-printed head that clips onto your monitor. About €50 in parts, with no soldering and no screws. | USB, on the computer that runs the bridge. Tested on macOS; Linux and WSL not tried yet |
-| **Phone app** (early) | A web app for your Home Screen, served by the small relay it talks through. Off until you turn it on in the menu bar. (There's also a native iPhone app, Agent Buddy, that you build with Xcode.) | iPhone (iOS 16.4+ for notifications) and Android; the relay runs on Cloudflare's free plan |
-
-<p align="center">
-  <img src="docs/media/menubar.gif" width="300" alt="The menu bar icon going from asleep to working to needs you to done">
-</p>
-
-## Install
-
-The easiest way is to paste the sentence above into your coding agent. It follows
-[INSTALL.md](INSTALL.md), asks which setup you want, and asks before it changes your Claude Code
-settings.
-
-To do it yourself:
+**Or do it yourself:**
 
 ```bash
-git clone https://github.com/AminAlam/Blip ~/blip
-cd ~/blip
-./install.sh            # macOS: the menu bar app. Linux: the bridge as a service.
+git clone https://github.com/AminAlam/Blip ~/blip && cd ~/blip
+./install.sh --phone     # or ./install.sh, to leave the phone for later
 ```
 
-Then start a new Claude Code session; the face follows it.
+It shows you what it will change, and asks first. Then, on your phone:
 
-- `./install.sh --dry-run` shows everything it would do, including the exact change to
-  `~/.claude/settings.json`.
-- `./install.sh --help` lists the options (`--bridge-only`, `--no-hooks`, `--no-hardware`, …).
-- `./uninstall.sh` removes it all again (`--purge` also deletes its settings).
+1. Scan the first code, and add Blip to your Home Screen. It's a web app, so there is no app store.
+2. Open it there, and scan the second code.
+3. Check that both screens show the same six digits, and say yes on the computer.
 
-**Needs:** Claude Code, and Node 20+ on macOS or Linux (on Windows: inside WSL). For the menu bar
-app also macOS 14 or newer and the Xcode command line tools (`xcode-select --install`). The
-installer checks for them and says how to get anything missing.
+Sessions that were already open need a restart before Blip can hear them.
 
-### Pick your setup
+**You need** macOS 14 or newer with the Xcode command line tools, Node 22.12 or newer, and a Cloudflare
+account (the free plan is enough). Without the phone, Node 20 will do and there is no account. On Linux
+you get everything but the menu bar app, with fewer miles on it. To update later: `./install.sh --update`.
 
-| Setup | Command | What you get |
-|---|---|---|
-| **Menu bar only** (most people) | `./install.sh` | The face in the menu bar, the popover with the buddy's screen and its animations (and what it shows: Claude, clock, usage, timer…), the control panel. No hardware controls anywhere until a buddy is plugged in. |
-| **Menu bar and the buddy** | `./install.sh`, then plug the buddy in once it is built and flashed | All of the above. When the buddy is plugged in, the popover mirrors it and shows the controls for it. |
-| **The buddy without the Mac app** (Linux, WSL, or a Mac without the menu bar icon) | `./install.sh --bridge-only` | The bridge runs as a background service, and you control the buddy from the web control panel. |
-
-### What the installer changes
-
-- It adds a few **hooks** to `~/.claude/settings.json`, after showing you the change and making a
-  backup. Each hook sends Claude Code's event to the bridge on `127.0.0.1`, in the background, and
-  never slows Claude down.
-  - One more hook lets the phone answer permission prompts. Claude Code shows its own dialog at the
-    same time, and the first answer wins.
-  - While phone access is off, the bridge answers that hook at once, with "no opinion".
-- On macOS it installs **Blip.app** in `~/Applications` with a login item. With
-  `--bridge-only` it sets up a **launchd agent** (macOS) or a **systemd user service** (Linux).
-  Without systemd, it starts the bridge in the background instead.
-- It never uses `sudo`.
-
-Every file it writes, and where, is listed in
-[INSTALL.md](INSTALL.md#what-the-installer-puts-where).
-
-## Build the buddy
+## From your phone
 
 <p align="center">
-  <img src="docs/media/case-assembly.gif" width="640" alt="The case assembling itself: display, frame, Nano, clip, cover, ears and antenna">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/phone-answer-dark.png">
+    <img src="docs/media/phone-answer.png" width="560" alt="Two phone screens: a question with two answers, and a plan to approve">
+  </picture>
 </p>
 
-| You need | About |
-|---|---|
-| Arduino Nano ESP32 **with headers** (ABX00083) | €22 / $19 |
-| Midas MDOB128064WV-YBI 0.96" OLED (yellow/blue, SSD1306, I²C) | €14 |
-| 4 female-to-female jumper wires, a USB-C data cable | a few € |
-| ~60 g of PLA in two colours (any FDM printer with a 0.4 mm nozzle) | €1–2 |
+- **Answer** questions, approve plans, and allow or deny a command, with the real command on screen.
+- **Steer:** send a message to any session, or stop it.
+- **See who's waiting:** every session in one list, the ones that need you first. If you miss one for 15
+  minutes, Blip reminds you. Once.
+- **Leave properly:** away mode says no to whatever comes up, tells Claude to carry on with what it
+  can, and keeps a list of what it turned down.
 
-The full guide is **[docs/hardware.md](docs/hardware.md)**. It covers:
+Two switches on your computer add more. Both are off until you turn them on.
 
-1. the parts list and where to buy, and whether a generic 0.96" OLED fits;
-2. wiring;
-3. flashing the firmware on macOS, Linux or Windows;
-4. printing (the files to print are in [`case/print/`](case/print), with a ready-made Bambu Studio project);
-5. assembly.
+- **See Conversations:** read along live, see what changed in `git`, send pictures, search, and catch
+  up on what happened while you were out.
+- **Start Sessions:** start a new session or pick up an old one, in a folder you already use.
 
-Print the fit tests first: four short plates (about 20 minutes each) check every snap fit on your printer.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/phone-work-dark.png">
+    <img src="docs/media/phone-work.png" width="560" alt="Two phone screens: a conversation with the code that changed, and starting a new session">
+  </picture>
+</p>
 
-The buddy has no buttons. You pick its screen from the menu bar or the control panel:
+## On your Mac
 
-- **Auto** (the default): the session in focus while Claude works or waits, the clock otherwise.
-- **Claude:** always the session in focus.
-- **Sessions:** all sessions at a glance.
-- **Clock**, with the buddy peeking up now and then.
-- **Today:** your prompts, tool calls and working time.
-- **Usage:** how much of your plan is left.
-- **Timer** and **Message**.
+The menu bar shows the face. Click it for every session, what each one is doing, how much of your plan is
+left, and a number nobody asked for: *Claude waited for you 14 min today.*
 
-In every mode except Message, the yellow strip lights up when a session needs you.
+<p align="center">
+  <img src="docs/media/popover-live.png" width="300" alt="The menu bar popover: the robot's screen, the session in focus, all sessions, and how much of the plan is left">
+</p>
 
-The design of every screen is in [docs/04-screens.md](docs/04-screens.md).
+## The robot
 
-## How it works
+Blip would like a body. It's optional: a 3D-printed head with a tiny screen that clips onto your monitor,
+about €50 in parts, with no soldering and no screws. It runs the same firmware as the one in your menu
+bar and on your phone, so you get the face either way. **[Build one](docs/hardware.md)**.
 
-```
-Claude Code ──hooks──▶ bridge (127.0.0.1:7337) ──▶ menu bar app (macOS)
- (CLI, VS Code,          │  sessions, focus,    ──▶ control panel (any browser)
-  desktop app)           │  usage, today        ──▶ the buddy (USB serial, JSON lines)
-                         │                         or, without one, the virtual buddy: its firmware, in WebAssembly
-                         ├─ reads Claude Code's local files for plan usage and the week's chart
-                         └─ only if you turn it on: ◀──end-to-end encrypted──▶ your relay ◀──▶ the phone app
-```
+<p align="center">
+  <img src="docs/media/case-assembly.gif" width="480" alt="The robot's head assembling itself: display, frame, board, clip, cover, ears and antenna">
+</p>
 
-- **Everything stays on your machine.** The bridge listens on `127.0.0.1` only and makes no network
-  calls of its own. Requests from web pages are refused.
-- **Phone access** is the one exception, and it is off until you turn it on. With it on, the bridge
-  connects to your own relay. Everything it sends is end-to-end encrypted to the phones you paired,
-  so the relay can't read it. Conversations and starting sessions are two more switches, each off
-  until you turn it on.
-- **Plan usage** comes from the usage figures Claude Code caches on disk. Claude Code refreshes
-  them rarely (around when a session starts), so every 10 minutes while it works the bridge asks it
-  to. It runs `claude` in the background, which fetches them as `/usage` does: no prompt, no
-  tokens. You can turn this off in the control panel. The cache is undocumented, so a Claude Code
-  update could change it; the buddy then just says it has no plan data.
-- **The week's chart** counts output tokens in your local session transcripts, and each session is
-  called by the name Claude Code gives it there: only those, never your messages.
-- **No buddy?** The bridge runs the buddy's firmware itself, compiled to WebAssembly, and the popover
-  and the control panel show its screen: the same faces and animations as on the desk.
-- **The buddy** counts as one only after its firmware answers the bridge's hello, so other Arduino
-  boards on your desk are left alone. You can switch USB scanning off entirely (`--no-hardware`,
-  or Settings in the control panel).
+## Security
 
-## Documentation
+A phone that can approve commands is remote control of your computer. So:
+
+- **It's off until you turn it on.** Until then, Blip itself connects to nothing outside your computer.
+- **A new phone needs a yes at the computer.** Until you give it, the phone gets nothing.
+- **You see the real command**, in full, before you can allow it. Risky ones ask twice.
+- **You can lock it** with Face ID or a fingerprint. Your computer then checks every approval.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/how-it-works-dark.svg">
+    <img src="docs/media/how-it-works.svg" width="480" alt="Your computer, your own relay and your phone: only the computer and the phone have the keys. The relay sees when they connect, how much they send and where to send notifications. It can't see your sessions, commands, code, prompts or answers. It also serves the phone app.">
+  </picture>
+</p>
+
+What it doesn't protect against, and the protocol: [docs/05-phone.md](docs/05-phone.md#security).
+Nobody independent has audited it yet.
+
+## Compared
+
+Claude Code has [Remote Control](https://code.claude.com/docs/en/remote-control) built in. It's quicker to
+set up, and it keeps the transcript on Anthropic's servers while you're connected. If that suits you, use
+it. Blip is for you if you'd rather use your own relay, if your account can't use Remote Control, or if you
+want the robot. We understand if it's the robot.
+
+| | Blip | Remote Control | [Happy](https://github.com/slopus/happy) | [HAPI](https://github.com/tiann/hapi) | [Coucou](https://github.com/Louis-CFM/coucou) |
+|---|---|---|---|---|---|
+| Sessions you started as usual | Yes | Yes, with `/rc` or a setting | No, it starts them | No, it starts them | Yes |
+| What's between computer and phone | Your relay, encrypted | Anthropic's servers | Their relay or yours, encrypted | Your hub, or a relay | iPhone: your iCloud, encrypted |
+| With an API key instead of a claude.ai login | Yes | No | Not stated | Not stated | Not stated |
+| Allow button on iPhone notifications | **No**, tap to open | Not stated | Not stated | Yes, in a paid app | Yes |
+| Agents besides Claude Code | **No** | No | Yes | Yes | Yes |
+| Phone setup | Deploy a relay, scan two codes | One command | Install, scan a code | Two commands, scan a code | TestFlight |
+| License | AGPL-3.0 | Part of a paid plan | MIT | AGPL-3.0 | MIT |
+
+<sub>From each project's own pages, 11 December 2026. Something wrong or out of date? Please open an issue.</sub>
+
+## Questions
+
+**Can I use it at work?** Yes, and it's free there too.
+
+**How long does a request wait for me?** Up to 12 hours, while your computer is awake and online. The
+longest wait we have timed so far is 70 minutes. Your computer can still answer at any time, and the first
+answer wins.
+
+**Does it work without a claude.ai login?** Yes, with an API key or through an LLM gateway. Both were tested
+against a stand-in for the API. Bedrock, Vertex and Foundry haven't been tried.
+
+**iPhone or Android?** It's built for both. On an iPhone, notifications need iOS 16.4. Android hasn't had a
+proper test on a real phone yet, so tell us how it goes.
+
+**Windows?** Not supported. Nobody has tried it in WSL.
+
+**What does it change on my computer?** It adds hooks to `~/.claude/settings.json`, after a backup.
+`./uninstall.sh` takes everything out again.
+
+**Can a Claude Code update break it?** Parts of it, yes. Blip reads a few of Claude Code's files that
+aren't documented.
+
+## More
 
 | | |
 |---|---|
-| [INSTALL.md](INSTALL.md) | Installing, step by step (what your agent follows), troubleshooting, uninstalling |
-| [docs/hardware.md](docs/hardware.md) | Building the buddy: parts, wiring, flashing, printing, assembly |
-| [docs/02-bridge.md](docs/02-bridge.md) | The bridge, the menu bar app, the control panel, hooks, usage, the wire protocol, running as a service |
-| [docs/04-screens.md](docs/04-screens.md) | The screen design, state by state |
-| [docs/03-case.md](docs/03-case.md) | The case design: mechanisms, the model checks, every parameter |
-| [docs/01-wiring.md](docs/01-wiring.md) | The hardware test: a separate firmware that checks the wiring and the display |
-| [docs/05-phone.md](docs/05-phone.md) | Phone access: the phone app, what it can do, setup, security, the protocol |
-| [relay/README.md](relay/README.md) | Deploying the relay (and with it the web app) on Cloudflare, push notifications, costs |
-| [ios/README.md](ios/README.md) | Building the optional native iPhone app with Xcode |
-| [AGENTS.md](AGENTS.md) | For agents (and people) working on the code: layout, builds, tests, rules |
+| [INSTALL.md](INSTALL.md) | Installing step by step, troubleshooting, updating, uninstalling |
+| [docs/05-phone.md](docs/05-phone.md) | The phone: what it can do, its limits, security, the protocol |
+| [relay/README.md](relay/README.md) | The relay on Cloudflare: deploying by hand, notifications, costs |
+| [docs/02-bridge.md](docs/02-bridge.md) | How it works: the bridge, hooks, the menu bar app, the API |
+| [docs/hardware.md](docs/hardware.md) | Building the robot: parts, wiring, flashing, printing, assembly |
+| [docs/04-screens.md](docs/04-screens.md) | Every face and screen, and when Blip loses its patience |
+| [AGENTS.md](AGENTS.md) | Working on the code, for agents and people |
 
-## Working on it
+## License
 
-```bash
-make bridge        # run the bridge by hand (quit the menu bar app first: one port, one owner)
-make app           # build and install the menu bar app
-make upload        # flash the buddy (arduino-cli)
-make screens       # draw every screen with the firmware compiled for the Mac: no buddy needed
-make wasm          # rebuild the virtual buddy (bridge/buddy.wasm) after changing the firmware
-make case          # render the case, export STLs and the Bambu Studio projects (OpenSCAD)
-make media         # rebuild the animations in this README
-```
+[AGPL-3.0](LICENSE): free and open source. Use it, change it, share it. If you give people a changed
+version, or run one for them as a service, share its source too. Parts from other projects keep their own
+licenses: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-The layout, the requirements of each piece and the house rules are in [AGENTS.md](AGENTS.md).
-
-## License and credits
-
-[AGPL-3.0](LICENSE). Blip is open source and free, also at work. You can use it, change it and share
-it. If you give people a changed version, or run one for them as a service, you share its source
-under the same license.
-
-The virtual buddy (`bridge/buddy.wasm`) also contains U8g2, its fonts, ArduinoJson and parts of the
-WASI C library, which keep their own licenses: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). This is an unofficial fan project. It is not affiliated with, endorsed by or
-supported by Anthropic. Claude and Claude Code are trademarks of Anthropic.
+Blip is an unofficial fan project. Anthropic didn't make it and doesn't endorse it. Claude and Claude Code are
+trademarks of Anthropic.

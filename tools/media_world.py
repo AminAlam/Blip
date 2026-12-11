@@ -55,12 +55,12 @@ HOLD = hold_path()
 # tools/media_phone.swift): the shift is read from the file when the process gets SIGUSR2. Its timers
 # move with it: one that comes due in the time skipped goes off, so what the bridge does after ten
 # minutes, or an hour, it does here too. And where it picks one of a few lines at random (Blip's words
-# on a reminder), it is always the last of them, so every recording has the same one.
+# on a reminder), it is always the third, so every recording has the same one.
 PRELOAD = """
 import { readFileSync } from 'node:fs';
 import crypto from 'node:crypto';
 const pick = crypto.randomInt;
-crypto.randomInt = (...a) => (a.length === 1 && a[0] < 10 ? a[0] - 1 : pick(...a));
+crypto.randomInt = (...a) => (a.length === 1 && a[0] === 4 ? 2 : pick(...a));
 const Real = Date, arm = setTimeout, disarm = clearTimeout;
 const live = new Set();
 let shift = 0;

@@ -628,6 +628,56 @@ button.act { font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; 
 .st-D { color: var(--red); }
 .pad { padding: 8px 14px; }
 
+.frow, .fopen { scroll-margin-top: calc(var(--top) + 112px); }
+
+/* a project's files */
+.files .iconbtn.mini { flex: none; }
+.crumbs { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; overflow-x: auto; white-space: nowrap; scrollbar-width: none; font-size: 14px; }
+.crumbs::-webkit-scrollbar { display: none; }
+.crumbs.cut { -webkit-mask-image: linear-gradient(to right, transparent, #000 28px); mask-image: linear-gradient(to right, transparent, #000 28px); }
+.crumb { display: inline-flex; align-items: center; gap: 5px; padding: 4px 2px; color: var(--orange); text-decoration: none; font-weight: 600; }
+.crumb.here { color: var(--ink); }
+.crumbs .sep { color: var(--faint); }
+.erow { position: relative; display: flex; align-items: center; min-width: 0; padding-right: 14px; gap: 10px; }
+.erow[hidden] { display: none; }
+.emain { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 10px 0 10px 14px; color: var(--ink); text-decoration: none; }
+a.emain::after { content: ''; position: absolute; inset: 0; }   /* the whole row is the link */
+a.emain:active::after { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.erow > .icon.go { width: 16px; height: 16px; pointer-events: none; }
+.emain.off { color: var(--dim); }
+.emain > .icon { width: 20px; height: 20px; }
+.emain > .icon.dir { color: var(--orange); }
+.ename { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.erow > .st { position: relative; z-index: 1; text-decoration: none; }
+.row > .st { text-decoration: none; }
+.ftools { flex-wrap: wrap; gap: 6px; }
+.segs { display: inline-flex; padding: 3px; border-radius: 12px; background: var(--quiet); }
+.seg { border: 0; background: none; padding: 6px 12px; border-radius: 9px; font: 600 13px var(--sans); color: var(--dim); }
+.seg[aria-pressed="true"] { background: var(--card); color: var(--ink); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); }
+.chip-btn[aria-pressed="true"] { border-color: var(--orange); color: var(--orange); }
+.fmd { font-size: 15px; line-height: 1.5; }
+.fcode { display: flex; overflow-x: auto; background: var(--sunken); border-radius: 14px; font: 12.5px/1.5 var(--mono); -webkit-user-select: text; user-select: text; }
+.fcode pre { margin: 0; font: inherit; }
+.fcode .gutter {
+  position: sticky; left: 0; flex: none; padding: 10px 8px 10px 10px; text-align: right; color: var(--faint);
+  background: var(--sunken); border-right: 1px solid var(--line); -webkit-user-select: none; user-select: none;
+}
+.fcode .ftext { flex: 1; padding: 10px 12px; white-space: pre; min-width: max-content; }
+.fcode.wrap .gutter { display: none; }
+.fcode.wrap .ftext { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
+button.picture {
+  display: block; width: 100%; padding: 0; border: 0; border-radius: 12px; overflow: hidden; cursor: zoom-in;
+  background: repeating-conic-gradient(var(--quiet) 0 25%, transparent 0 50%) 0 0 / 16px 16px;
+}
+.fpic { display: block; max-width: 100%; max-height: 70vh; margin: 0 auto; }
+dialog.zoom { margin: 0; padding: 0; border: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; background: rgba(10, 8, 6, 0.94); }
+dialog.zoom::backdrop { background: rgba(10, 8, 6, 0.94); }
+dialog.zoom .zoom-in { width: 100%; height: 100%; overflow: auto; display: flex; align-items: center; justify-content: center; }
+dialog.zoom img { max-width: 100%; max-height: 100%; object-fit: contain; cursor: zoom-in; }
+dialog.zoom.actual .zoom-in { display: block; }
+dialog.zoom.actual img { max-width: none; max-height: none; cursor: zoom-out; }
+dialog.zoom .close { position: fixed; top: calc(env(safe-area-inset-top) + 10px); right: 12px; z-index: 1; color: #fff; background: rgba(255, 255, 255, 0.16); border-radius: 50%; }
+
 /* lists to pick from, search, the summary */
 button.li[role="radio"] { color: var(--ink); }
 .li .mark { width: 20px; height: 20px; color: var(--dim); }

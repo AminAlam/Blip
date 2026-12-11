@@ -191,6 +191,26 @@ export async function gitChanges(cwd, { redact = (t) => t } = {}) {
   return { git: true, branch, root: top.top, files: list, cut: cut || files.size > 300 };
 }
 
+// What git says of each changed path under a folder, for the files a phone looks at:
+// { branch, prefix, files: [{ path, st }] }, paths from that folder (a folder git doesn't track yet
+// ends in "/"), or null when the folder isn't in a repository
+export async function gitStatus(cwd) {
+  const top = await gitTop(cwd);
+  if (!top.ok) return null;
+  const r = await run(top.bin, [...GIT_SAFE, '-C', cwd, 'status', '--porcelain=v1', '-z', '--no-renames', '-b'], { env: gitEnv(), timeout: 12_000, max: 1024 * 1024 });
+  if (r.code !== 0) return null;
+  let branch = '';
+  const files = [];
+  for (const e of r.out.split('\0').filter(Boolean)) {
+    // "## main...origin/main [ahead 1]", "## No commits yet on main", "## HEAD (no branch)"
+    if (e.startsWith('## ')) { branch = /^## (?:No commits yet on |Initial commit on )?(.*?)(?:\.\.\.| \[|$)/.exec(e)?.[1] || ''; continue; }
+    const p = e.slice(3);
+    if (!p.startsWith(top.prefix) || p.length === top.prefix.length) continue;
+    files.push({ path: p.slice(top.prefix.length), st: e.slice(0, 2).trim() || 'M' });
+  }
+  return { branch, prefix: top.prefix, files };
+}
+
 // ---------------------------------------------------------------- photos
 
 // per user: /tmp is shared on Linux

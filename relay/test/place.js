@@ -75,6 +75,35 @@ diff.scrollLeft = 40;
 await news(() => { session('oled').files++; });
 check($('.diff') !== diff && $('.diff').scrollLeft === 40, 'a diff stays scrolled sideways');
 
+// a project's file, scrolled sideways and down: kept through news from the Mac
+location.hash = '#/s/demo/oled/file/firmware/buddy/display.cpp';
+const code = (await until(() => $('.fcode .ftext'), 'a file')).parentNode;
+css('.fcode .ftext { padding-bottom: 1500px }');   // long enough to scroll down in
+await sleep(250);
+code.scrollLeft = 50;
+scrollTo(0, 300);
+await sleep(250);
+const fileY = scrollY;
+await news(() => { session('oled').files++; });
+check($('.fcode') === code && code.scrollLeft === 50 && fileY > 100 && scrollY === fileY, `a file stays where you were reading (50 sideways, then ${$('.fcode')?.scrollLeft}; ${fileY} down, then ${scrollY})`);
+document.head.lastChild.remove();
+
+// back up a folder: where you were in it
+location.hash = '#/s/demo/oled/files/firmware/buddy';
+await until(() => $('.erow'), 'a folder');
+css('.elist .erow { min-height: 400px }');   // tall enough to scroll in
+await sleep(250);
+scrollTo(0, 500);
+await sleep(250);
+const folderY = scrollY;
+location.hash = '#/s/demo/oled/file/firmware/buddy/display.h';
+await until(() => $('.fcode'), 'another file');
+location.hash = '#/s/demo/oled/files/firmware/buddy';
+await until(() => $('.erow'), 'the folder again');
+await sleep(250);
+check(folderY > 100 && scrollY === folderY, `back in a folder, where you were in it (${folderY}, then ${scrollY})`);
+document.head.lastChild.remove();
+
 // a message being written while the session finishes: the new composer waits
 location.hash = '#/s/demo/oled';
 const box = await until(() => $('.dock textarea'), 'the composer');

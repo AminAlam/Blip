@@ -14,6 +14,7 @@ With **conversations on phones** turned on, on the Mac, the web app also:
 - shows each session's conversation, live: your prompts, Claude's replies, the commands it ran
   and their output, the files it edited;
 - shows what changed in the session's folder, from `git`;
+- shows the session's project files, read-only: folders, text and code, Markdown, pictures;
 - sends a picture from the phone into a session;
 - searches past conversations, and sums up what happened while you were away;
 - starts a new session, or picks up an old one, in a folder Claude Code has worked in (a second
@@ -57,6 +58,7 @@ Phone access is off until you turn it on.
 | Stop a session | A background session: `claude stop`. Any other: a request it's waiting on is denied with `interrupt`; a busy one gets a message asking it to stop, and the next permission request it makes is denied and interrupted. With the optional stop hook, its next tool call is refused and the turn ends | Without the stop hook, a session that needs no permission keeps going until it reads the message |
 | See the conversation | The session's transcript, read on the Mac when the phone asks (`conversation.js`) | Needs **See Conversations**. Thinking shows only where the transcript has its text |
 | What changed | `git status` and `git diff` in the session's folder (`workspace.js`) | Needs **See Conversations**. Hooks, pagers and the fsmonitor are off for these runs |
+| See the project's files | A folder at a time, a file at a time, read on the Mac when the phone asks (`files.js`) | Needs **See Conversations**. Read-only, in the project folder only. Files that may hold secrets are listed with a lock and never sent. Text up to 200 KB, pictures up to 2 MB (a bigger one is made smaller on a Mac with `sips`) |
 | Send a picture | Saved on the Mac (a private temporary folder, deleted after a day), then the session is told where | At most 6 MB; JPEG, PNG, WebP or GIF only. The app turns it into a JPEG of at most 1600 pixels first, which also drops its location data |
 | Start a session | `claude --bg` in the folder, with "ask first", "accept edits" or "plan first" | Needs **Start Sessions**, and the passkey when the phone has one. Never with permissions skipped. Only in a folder Claude Code has worked in, and has been trusted in (Claude Code refuses others). 6 per 10 minutes |
 | Pick a session up again | `claude --bg --resume <id>` | The same as starting one. Not while it's still open |
@@ -117,7 +119,7 @@ Step by step:
    or `node bridge/pair.js --relay wss://…`, which does this step and pairs a phone
    ([without the app](#without-the-app)).
    Under **What Phones Can Do**, the same menu has three more switches, all off at first:
-   - **See Conversations**: the conversations, what changed, pictures, search and the summary;
+   - **See Conversations**: the conversations, what changed, the project's files, pictures, search and the summary;
    - **Start Sessions**: new sessions, and old ones picked up again;
    - **Keep This Mac Awake While Claude Works**: `caffeinate -i` while any session works, so the
      Mac doesn't sleep under a long task (macOS only).
@@ -367,7 +369,8 @@ This is remote control of your Mac, so:
 - **Limits.** At most 20 messages (and pictures) per phone per 10 minutes, and at most 30 pushes a
   minute per relay room (both kinds together). With conversations on: what reads transcripts, runs
   `git` or starts `claude` runs one request at a time per phone, with 16 at most waiting; 120 diffs,
-  searches and summaries, 6 new sessions and 20 notes on the buddy per phone per 10 minutes.
+  searches, summaries, folders and files, 6 new sessions and 20 notes on the buddy per phone per 10
+  minutes.
 - **Relay credentials.** Knowing the room's secret gets you to the room's door, not in.
   - The relay remembers the first credential that the Mac, and each phone ID, show it. After that
     it refuses any other for that name. So a removed phone, or anyone who once saw a QR code,
@@ -482,6 +485,58 @@ off until you turn it on.
   too long, git missing, the Mac refusing the folder, or the first line git wrote.
 - **Pictures** are checked to be pictures by their first bytes, and saved in a folder of the Mac's
   temporary space that only you can open (`blip-photos-<your user id>`), for a day, 200 MB at most.
+- **The project's files** (`files.js`) are read-only, and come from the same project folder as what
+  changed. Nothing on the phone can write, rename or delete a file, and no path from a phone reaches
+  a shell.
+  - **Inside the project folder only.** A phone sends a path relative to it: names joined by `/`.
+    An absolute path, `.` and `..` are refused before anything is looked up. The path's real path
+    (links followed) must be inside the folder's real path. A link that leads out is listed as a
+    link, with no word of where it leads, and never followed; one that leads inside says to a file
+    or a folder.
+  - **Never `.git`.** It isn't listed, and nothing in it is read.
+  - **Locked, never sent.** What may hold secrets is listed with a lock ("may hold secrets: open it
+    on the Mac"), and refused if a phone asks for it, by name or through a link to it: `.env` and
+    its kind (`.env.local`, `prod.env`), keys and certificates (`*.pem`, `*.key`, `*.p12`, `*.pfx`,
+    `*.p8`, `*.jks`, `*.keystore`, `*.ppk`), `id_rsa`, `id_ed25519` and the other SSH keys,
+    `.netrc`, `.npmrc`, `.pypirc`, `.pgpass`, `.git-credentials`, `.htpasswd`, `.dockercfg`,
+    `.vault-token`, `.s3cfg`, `.boto`, `.my.cnf`, `.terraformrc`, `credentials*`, `client_secret*`,
+    a service account's key, `kubeconfig`, `*.keychain*`, `*.kdbx`, Terraform state and variables,
+    `secret.*` and `secrets.*`, and everything in `.ssh`, `.aws`, `.gnupg`, `.kube`, `.docker`,
+    `.azure` and `.password-store`. Blip's own files (its state, `remote.json`, the log, the local
+    key) are locked wherever they are, by their real path.
+  - **Text** is known by its bytes (no NUL, few control characters). It goes through `redact()`,
+    then is cut at 200 KB, at the end of a line: a cut can't leave half a secret showing. UTF-8, or
+    UTF-16 with its mark; anything else is read as Windows-1252, and the app says so.
+  - **Pictures** are known by their first bytes: PNG, JPEG, GIF and WebP, nothing else. Up to 1 MB
+    and 16 megapixels, one goes as it is. A bigger one is made smaller on a Mac, to 1600 pixels a
+    side, by `/usr/bin/sips`, run directly (never through a shell) with fixed arguments, the
+    picture's real path and an output file in a new folder of the Mac's temporary space that only
+    you can open, deleted at once. Without `sips` (Linux), a picture up to 2 MB goes as it is, and a
+    bigger one isn't sent. An SVG is text: the app shows its source and never draws it.
+  - **Anything else** (a PDF, an archive, a program): its name, size, age and what kind of file it
+    is, from its first bytes. None of its content.
+  - **Caps.** A folder shows its first 400 entries (folders first); a filter looks through all of
+    them, on the Mac. A file goes in parts of 96 KB, which the Mac keeps for 3 minutes for the
+    phone that asked, and reads once. Folders and files count toward the 120 reads a phone may make
+    in 10 minutes, with diffs, searches and summaries.
+  - **Not in your home folder.** A session whose folder is your home folder, or above it, shows no
+    files at all.
+  - **Not logged.** Like reading a conversation, reading a file isn't written to
+    `remote-log.jsonl`.
+
+  What this doesn't stop:
+  - **Locks go by name.** A secret in `config.json` or `notes.txt` isn't locked: only `redact()`
+    stands in front of it, and it's a net, not a guarantee. Keep secrets in files named like
+    secrets, or out of the project folder.
+  - **A changed web app** (from whoever controls the relay's Cloudflare account) could read any
+    file a phone can: everything not locked in the project folder of every open session. The relay
+    check holds files back with conversations when the relay serves another app.
+  - **Something already on the Mac.** A program that swaps a file for a link between Blip's check
+    and its read could get one file read outside the project. Blip opens the file without following
+    links and checks it's the one it looked at, which closes this for text; `sips` reads by path, so
+    a picture still has the small window. A hard link in the project to a file elsewhere is that
+    file, under the link's name. Either takes a program already running as you on the Mac, which
+    could read the file itself.
 - **Markdown becomes elements, never HTML.** Claude's replies are Markdown. The app turns them into
   elements with text nodes (`chat.js`): headings, lists, tables, code, bold, italics, links. A
   link opens only if it's `http` or `https`, in a new tab, without a referrer.
@@ -560,8 +615,12 @@ any phone, with nothing to build. What that means:
 
   The QR reader ([jsQR](https://github.com/cozmo/jsQR) 1.4.0, Apache-2.0) is vendored in
   `relay/app/vendor`, and loads only when the browser has no built-in one.
-- **Nothing a Mac sends becomes markup.** Commands, file names, plans, questions and
-  conversations go on screen as text, never as HTML.
+- **Nothing a Mac sends becomes markup.** Commands, file names, plans, questions,
+  conversations and the project's files go on screen as text, never as HTML. A Markdown file is
+  drawn with the same elements as Claude's replies. A picture from the Mac is shown from a `blob:`
+  URL the page makes, only after its first bytes say PNG, JPEG, GIF or WebP; an SVG is shown as its
+  text. Characters in a file's name that hide or turn the text around are spelled out, like
+  `⟨U+202E⟩`, and so are those in a file's text (tabs and new lines aside).
 - **The key** is a P-256 WebCrypto key, made with `extractable: false` and kept in IndexedDB for
   the app's address. The page and its service worker can use it, and nothing can read it out. It
   isn't hardware-backed like the Secure Enclave. Removing Blip from the Home Screen, or clearing the
@@ -655,6 +714,8 @@ With **See Conversations** on (and the relay check passing):
 | `{"t":"unwatch"}` | stop |
 | `{"t":"full","session":"…","id":"…","kind":"…"}` | one cut item, whole (150,000 characters at most) |
 | `{"t":"diff","session":"…"}` | `{"git","branch","root","files":[{"path","st","add","del","diff","cut"}],"cut"}` from `git` in the session's folder (`st`: `git status` letters), or `{"git":false,"reason","why","folder"}` (`reason`: `gone`, `not-folder`, `denied`, `no-git`, `timeout`, `not-repo` or `git`) |
+| `{"t":"files","session":"…","path":"src/lib","q":"…"}` | a folder of the session's project (`""`, the project folder): `{"root","path","entries":[{"name","type","size","at","st","via","changes","lock","to","outside","broken"}],"total","more","git":{"branch","prefix"}}`. `type`: `dir`, `file`, `link` (`to`: `dir` or `file`; `outside`: it leads out; `broken`) or `other`. `st`: git's letters for it, `via`: the change's own path when it's a folder git doesn't track yet, `changes`: how many in a folder. 400 entries at most, `more` says how many weren't sent; `q` keeps only the names with those letters, from all of them |
+| `{"t":"file","session":"…","path":"src/app.js"}` | a file: `{"root","path","name","size","at","kind","st","bytes","of","v","i":0,"data":"<base64>"}`. `kind`: `text` (`cut`, `encoding`), `picture` (`mime`, `w`, `h`, `scaled`, `big`) or `binary` (`what`). `data` is the first 96 KB of what's sent (text as UTF-8); when `of` is more than 1, ask for the rest with `{"t":"file","session","path","v","i":1…}`, within 3 minutes |
 | `{"t":"search","q":"…"}` | `{"hits":[{"session","id","who","at","snippet","title","folder"}]}`, from the last 30 days |
 | `{"t":"recent"}` | sessions of the last 14 days, to pick up again |
 | `{"t":"upload","session":"…","id":"…","i":0,"of":n,"data":"<base64>","text":"…"}` | a picture in parts of 60 KB; after the last one the Mac saves it and tells the session |
@@ -806,7 +867,12 @@ Claude Code checks `session_id`, so a message can't land in the wrong session.
   Then, with a sample transcript, a `git` folder and a stand-in `claude`: the switches (off, on,
   held back by a changed web app), the conversation's items, secrets hidden in output and in diffs,
   live items, cut and whole texts, what changed (in the folder a session started in, after a `cd` out of
-  it, and why not, for a folder that isn't a repository or isn't there), search, the summary, the buddy's lines and notes, every way to
+  it, and why not, for a folder that isn't a repository or isn't there), the project's files (a
+  listing with git's letters, locks and links; text with a token hidden; Markdown; a picture as it
+  is; an SVG as text; a binary file; a big text cut in parts at 200 KB; a big picture made smaller;
+  a folder of 650 files and a filter; and refused: `..`, an absolute path, a link out, a locked
+  file and a link to it, `.ssh`, `.git`, the home folder, a deleted folder, the switch off, the
+  relay check failing), search, the summary, the buddy's lines and notes, every way to
   stop, the stop hook, "finished" notifications, pictures (and things that aren't), starting only in
   known folders and never with skipped permissions, resuming, keep-awake, and passkeys (a missing,
   wrong or reused signature refused, and every approval needing it), the stop hook as the installer
@@ -828,7 +894,7 @@ while Blip is on that phone's screen. Its 15 minutes are 3 seconds in the test.
 How long requests wait: the installer's hook and the bridge agree on 12 hours; an older hook and a
 program get ten minutes; a short wait that runs out leaves the session "at the Mac"; Claude Code's list
 saying the dialog is gone; the relay stopped and started again with a request waiting and another
-asked meanwhile; the bridge killed with one waiting; and a hundred at once. That makes 328 checks, in
+asked meanwhile; the bridge killed with one waiting; and a hundred at once. That makes 358 checks, in
 about three minutes. The waits in them are seconds long: the hours were measured by hand, above.
 - `cd relay && node test/shots.mjs` drives the web app's real screens in Chromium (a local Chrome,
   or `--cdp <url>` for one elsewhere). It pairs through the pairing screen, with the waiting screen's
@@ -838,7 +904,10 @@ about three minutes. The waits in them are seconds long: the hours were measured
   worker three sealed pushes, and saves phone-sized screenshots, light and dark, to
   `build/web/shots`. It also checks that the buddy's firmware draws in the page, that a
   conversation loads and updates live, that a message shows as sent until Claude reads it, and,
-  with Chromium's virtual authenticator, that the passkey lock works end to end. Away mode is turned
+  with Chromium's virtual authenticator, that the passkey lock works end to end. The project's
+  files: a folder from the Mac, a file, a picture (from a `blob:` URL), a filter in a folder of 450
+  that finds the names past the first 400 on the Mac, and, in the demo, Markdown, code, a picture
+  made bigger, a locked `.env`, and a git badge that opens its change in Changes. Away mode is turned
 on from the home screen, answers a request at once, shows its card and what happened, and goes off
 with **I'm back**. The screen picker changes the buddy to the clock, starts a 25 minute timer and
 stops it, each checked at the bridge. A request with 20 minutes left says so; with the bridge stopped it

@@ -15,12 +15,13 @@
 import { spawn, execFileSync } from 'node:child_process';
 import nodeCrypto from 'node:crypto';
 import { readFileSync, existsSync, statSync } from 'node:fs';
-import { mkdtemp, mkdir, writeFile, rm, appendFile, readFile, copyFile, chmod } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, rm, appendFile, readFile, copyFile, chmod, symlink } from 'node:fs/promises';
 import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import * as e2e from '../../bridge/e2e.js';
 import { isRisky, isRiskyPath } from '../../bridge/remote.js';
@@ -42,6 +43,18 @@ const B = `http://127.0.0.1:${BRIDGE_PORT}`;
 // --swift <binary>: also run the app's own Swift core (ios/Tools/InteropTest.swift) as a second phone
 const SWIFT = process.argv.includes('--swift') ? process.argv[process.argv.indexOf('--swift') + 1] : null;
 const spacedCode = (c) => `${c.slice(0, 3)} ${c.slice(3)}`;
+// A PNG of w × h, its rows all the same (so a big one takes a few KB)
+function pngOf(w, h) {
+  const crc = (b) => { let c = ~0; for (const x of b) { c ^= x; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1)); } return ~c >>> 0; };
+  const chunk = (t, d) => { const td = Buffer.concat([Buffer.from(t), d]); const n = Buffer.alloc(4); n.writeUInt32BE(d.length); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([n, td, c]); };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(w, 0); head.writeUInt32BE(h, 4); head[8] = 8; head[9] = 2;
+  const row = w * 3 + 1;
+  const raw = Buffer.alloc(row * h);
+  for (let x = 0; x < w; x++) { raw[1 + x * 3] = x % 256; raw[2 + x * 3] = 120; raw[3 + x * 3] = 200; }
+  for (let y = 1; y < h; y++) raw[y * row] = 2;   // the same as the row above
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let failures = 0;
@@ -1241,6 +1254,81 @@ try {
     git('mv', 'c.txt', 'b.txt');
   } else console.log('skip  what changed: no git here');
 
+  // ---- the project's files: a folder at a time, a file at a time, read-only
+  const outside = path.join(tmp, 'outside');
+  await mkdir(outside);
+  await writeFile(path.join(outside, 'x.txt'), 'not in the project\n');
+  for (const d of ['src', 'docs', '.ssh', 'many']) await mkdir(path.join(proj, d));
+  await writeFile(path.join(proj, 'README.md'), '# Faster tests\n\nRun **npm test**, then [read this](https://example.com).\n');
+  await writeFile(path.join(proj, 'src', 'app.js'), `const token = '${SECRET}';\nexport default token;\n`);
+  await writeFile(path.join(proj, '.env'), `GITHUB_TOKEN=${SECRET}\n`);
+  await writeFile(path.join(proj, '.ssh', 'id_ed25519'), 'a key\n');
+  const pic = pngOf(64, 32);
+  await writeFile(path.join(proj, 'docs', 'pic.png'), pic);
+  await writeFile(path.join(proj, 'docs', 'huge.png'), pngOf(5000, 4000));
+  await writeFile(path.join(proj, 'docs', 'logo.svg'), '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>\n');
+  await writeFile(path.join(proj, 'data.bin'), Buffer.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0, 1, 2, 0xff]));
+  await symlink(outside, path.join(proj, 'escape'));
+  await symlink('.env', path.join(proj, 'notes.txt'));
+  await symlink('src', path.join(proj, 'code'));
+  for (let i = 0; i < 650; i++) await writeFile(path.join(proj, 'many', `f${i}.txt`), '');
+  // 300 KB of text, with a token across the 200 KB cut
+  const lineOf = (i) => `line ${String(i).padStart(5, '0')}: the quick brown fox jumps over the lazy dog, again and again\n`;
+  let bigText = Array.from({ length: 4000 }, (_, i) => lineOf(i)).join('');
+  bigText = `${bigText.slice(0, 200 * 1024 - 20)} ${SECRET} ${bigText.slice(200 * 1024 - 20)}`;
+  await writeFile(path.join(proj, 'big.txt'), bigText);
+  const opened = async (p) => { const f = await L.openFile(SID, p); return { ...f, text: new TextDecoder().decode(f.bytes) }; };
+
+  const top = await L.files(SID);
+  const names = top.entries.map((x) => x.name);
+  const entry = (n) => top.entries.find((x) => x.name === n);
+  ok(top.root === 'proj' && top.path === '' && names.indexOf('src') < names.indexOf('a.js') && !names.includes('.git'), `the project's folder, folders first, never .git (${names.join(' ')})`);
+  ok(entry('a.js')?.type === 'file' && entry('a.js').size > 0 && entry('a.js').at > 0 && entry('src')?.type === 'dir', 'each with its kind, size and age');
+  if (haveGit) ok(entry('a.js')?.st === 'M' && entry('README.md')?.st === '??' && entry('src')?.st === '??' && top.git?.branch && top.git.prefix === '', `and what git says of it (${entry('a.js')?.st}, ${entry('README.md')?.st}, on ${top.git?.branch})`);
+  ok(entry('.env')?.lock && entry('.ssh')?.lock && entry('notes.txt')?.lock && !entry('README.md').lock, 'what may hold secrets is listed with a lock, and so is a link to it');
+  ok(entry('escape')?.type === 'link' && entry('escape').outside && !JSON.stringify(top).includes(outside), 'a link out of the project says so, and not where it leads');
+  ok(entry('code')?.type === 'link' && entry('code').to === 'dir', 'a link in the project says to what');
+  const app = await opened('src/app.js');
+  ok(app.kind === 'text' && !app.text.includes(SECRET) && /hidden GitHub token/.test(app.text) && app.of === 1, 'a file, with the token hidden');
+  ok((await opened('code/app.js')).text === app.text && (await L.files(SID, 'code')).entries.some((x) => x.name === 'app.js'), 'and through a link in the project');
+  const readme = await opened('README.md');
+  ok(readme.kind === 'text' && readme.text.startsWith('# Faster tests') && readme.st === '??', 'Markdown comes as text, with what git says of it (the app draws it)');
+  const shot = await L.openFile(SID, 'docs/pic.png');
+  ok(shot.kind === 'picture' && shot.mime === 'image/png' && shot.w === 64 && shot.h === 32 && Buffer.from(shot.bytes).equals(pic), 'a picture, as it is');
+  const svg = await opened('docs/logo.svg');
+  ok(svg.kind === 'text' && svg.text.includes('<script>') && !svg.mime, 'an SVG is text, never a picture');
+  const bin = await L.openFile(SID, 'data.bin');
+  ok(bin.kind === 'binary' && bin.bytes.length === 0 && bin.size === 9, `anything else: what it is (${bin.what}), and none of it`);
+  const bigFile = await opened('big.txt');
+  ok(bigFile.cut && bigFile.of > 1 && bigFile.bytes.length <= 200 * 1024 && bigFile.bytes.length > 190 * 1024 && bigFile.text.endsWith('again\n') && !bigFile.text.includes(SECRET.slice(0, 12)),
+    `a big file: its first 200 KB, in ${bigFile.of} parts, cut at the end of a line, with no half of a token`);
+  ok(/open it again/.test(await fails(L.ask({ t: 'file', session: SID, path: 'big.txt', i: 1, v: 'made-up' }))), 'a part of something else is refused');
+  const huge = await L.openFile(SID, 'docs/huge.png');
+  if (process.platform === 'darwin' && existsSync('/usr/bin/sips')) {
+    ok(huge.kind === 'picture' && huge.w === 5000 && huge.scaled?.w === 1600 && huge.bytes.length > 0 && huge.bytes.length <= 1024 * 1024, `a big picture is made smaller on the Mac (5000 × 4000 to ${huge.scaled?.w} × ${huge.scaled?.h}, ${huge.bytes.length} bytes)`);
+  } else ok(huge.kind === 'picture' && huge.big && !huge.bytes.length, 'a big picture is too big to send without sips');
+  const manyFiles = await L.files(SID, 'many');
+  ok(manyFiles.entries.length === 400 && manyFiles.total === 650 && manyFiles.more === 250, `a folder of 650 files: the first 400 (${manyFiles.entries.length}, ${manyFiles.more} more)`);
+  ok((await L.files(SID, 'many', 'F649')).entries.map((x) => x.name).join() === 'f649.txt', 'and a filter looks through all of them');
+  for (const [p, re, what] of [['../a.js', /without/, '“..”'], ['src/../.env', /without/, '“..” in the middle'], [path.join(proj, 'a.js'), /top of the disk/, 'an absolute path'],
+    ['escape/x.txt', /leads out/, 'a link out of the project'], ['.env', /secrets/, 'a file that may hold secrets'], ['notes.txt', /secrets/, 'a link to it'],
+    ['.ssh/id_ed25519', /secrets/, 'a file in .ssh'], ['.git/config', /\.git/, 'anything in .git']]) {
+    ok(re.test(await fails(L.openFile(SID, p))), `refused: ${what}`);
+  }
+  ok(/\.git/.test(await fails(L.files(SID, '.git'))) && /leads out/.test(await fails(L.files(SID, 'escape'))) && /secrets/.test(await fails(L.files(SID, '.ssh'))), 'and no listing of .git, .ssh, or a folder out of the project');
+  // a session in the home folder (the bridge's, here): no files at all
+  const SID5 = 'b1b2c3d4-0000-4000-8000-000000000005';
+  await mkdir(path.join(claudeDir, 'projects', folderOf(tmp)), { recursive: true });
+  await writeFile(path.join(claudeDir, 'projects', folderOf(tmp), `${SID5}.jsonl`), `${JSON.stringify({ type: 'user', message: { role: 'user', content: 'hi' }, uuid: 'w0000005', timestamp: at(60), cwd: tmp, sessionId: SID5 })}\n`);
+  ok(/home folder/.test(await fails(L.files(SID5))), 'a session in the home folder shows no files');
+  await rm(path.join(claudeDir, 'projects', folderOf(tmp)), { recursive: true });   // not a folder to start sessions in, below
+  ok(/isn't there any more/.test(await fails(L.files('b1b2c3d4-0000-4000-8000-000000000004'))), 'and one whose folder was deleted says so');
+  r = await post('/api/remote', { conversations: false });
+  await waitFor(() => L.state?.features?.conversations === false, 5000, 'conversations off');
+  ok(/off on this Mac/.test(await fails(L.files(SID))) && /off on this Mac/.test(await fails(L.openFile(SID, 'README.md'))), 'with conversations off, no files');
+  r = await post('/api/remote', { conversations: true });
+  await waitFor(() => L.state?.features?.conversations === true, 5000, 'conversations on');
+
   // the buddy's screen, and a note on it
   await L.screen(true);
   const first = await waitFor(() => buddyMsgs.find((m) => m.full), 3000, "the buddy's lines");
@@ -1533,6 +1621,7 @@ try {
   ok(r.body.check?.ok === false && r.body.check.changed?.includes('/app.js'), 'a relay serving another web app is caught');
   await waitFor(() => L.state?.features?.held === true, 5000, 'held back');
   ok(/held back/.test(await fails(L.history(SID))) && L.state.features.conversations === false && /held back/.test(await fails(L.start({ cwd: proj, prompt: 'x' }))), 'and conversations and new sessions are held back');
+  ok(/held back/.test(await fails(L.files(SID))) && /held back/.test(await fails(L.openFile(SID, 'README.md'))), 'and so are the files');
   await copyFile(path.join(BRIDGE_DIR, 'web-app.json'), webApp);
   r = await post('/api/remote/check', {});
   ok(r.body.check?.ok === true, 'until it serves the right one again');

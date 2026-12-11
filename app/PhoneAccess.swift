@@ -166,7 +166,7 @@ final class PhoneAccess: NSObject {
 
   private static let warnings: [String: (String, String)] = [
     "conversations": ("Show your conversations on your phones?",
-      "Paired phones will see what you and Claude write, the commands Claude runs and what they print, and the code changes in each session's folder. Keys and passwords are hidden before anything leaves this Mac, and it all stays end-to-end encrypted: the relay can't read it."),
+      "Paired phones will see what you and Claude write, the commands Claude runs and what they print, the code changes in each session's folder, and the files in it (not .env files, keys and the like: those stay here). Keys and passwords are hidden before anything leaves this Mac, and it all stays end-to-end encrypted: the relay can't read it."),
     "startSessions": ("Let your phones start sessions?",
       "A paired phone can start a new Claude Code session, or pick up an old one, in a folder Claude Code has worked in before. Never with permissions skipped: Claude still asks before it edits or runs anything, unless you choose Accept Edits. A phone with a passkey has to use it first."),
   ]

@@ -931,8 +931,10 @@ transcript for the tool call's result, by its ID alone, to see it answered at th
 ([Connecting Claude Code](#connecting-claude-code-hooks)). Nothing else in those lines is read.
 
 With phone access on, two switches go further, each off until you turn it on: **See Conversations**
-reads a session's transcript (and runs `git` in its folder) when a paired phone asks, and **Start
-Sessions** runs `claude --bg` for one. Neither keeps anything.
+reads a session's transcript (and runs `git` in its folder, and reads the files in its project
+folder, read-only, never those that may hold secrets) when a paired phone asks, and **Start
+Sessions** runs `claude --bg` for one. Neither keeps anything. On a Mac, a big picture a phone asks
+for is made smaller by `sips`, in a private temporary folder that is deleted at once.
 
 **Phone access** is the one thing that makes the bridge talk to anything outside the machine. It is
 off until you turn it on.

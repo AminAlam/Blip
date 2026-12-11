@@ -136,6 +136,7 @@
     gauge: 'M4.5 17a8 8 0 1 1 15 0M12 13l3.5-4',
     timer: 'M12 6.5a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM12 10v3.5M10 3.5h4',
     face: 'M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM9 10v.01M15 10v.01M8.5 14.5c2 1.8 5 1.8 7 0',
+    link: 'M10.5 13.5a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.2 1.2M13.5 10.5a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.2-1.2',
   };
   const icon = (name, cls = 'icon') => s('svg', { viewBox: '0 0 24 24', class: cls, 'aria-hidden': 'true', fill: 'none', stroke: 'currentColor',
     'stroke-width': name === 'more' ? 3.2 : 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, s('path', { d: ICONS[name] || ICONS.circle }));
@@ -237,8 +238,15 @@
 
   function route() {
     const p = location.hash.replace(/^#/, '') || '/';
-    const m = /^\/s\/([^/]+)\/([^/]+)(?:\/(changes))?$/.exec(p);
-    if (m) return { name: 'session', mac: decodeURIComponent(m[1]), id: decodeURIComponent(m[2]), tab: m[3] || 'chat' };
+    // a session: its conversation, what changed, a folder of its project or a file in it
+    const m = /^\/s\/([^/]+)\/([^/]+)(?:\/(changes|files|file)((?:\/[^/]+)*))?$/.exec(p);
+    if (m) {
+      try {
+        const where = m[3] === 'files' || m[3] === 'file' ? { path: (m[4] || '').split('/').filter(Boolean).map(decodeURIComponent).join('/') } : {};
+        if (m[3] === 'file' && !where.path) return { name: 'home' };
+        return { name: 'session', mac: decodeURIComponent(m[1]), id: decodeURIComponent(m[2]), tab: m[3] || 'chat', ...where };
+      } catch { return { name: 'home' }; }
+    }
     if (p === '/settings') return { name: 'settings' };
     if (p === '/pair' && !showcase) return { name: 'pair' };
     if (p === '/new') return { name: 'new' };
@@ -304,7 +312,7 @@
       if (scrollY !== y) scrollTo(0, y);
     };
   }
-  const INNER = '.code.out, .diff, .md .table';   // what scrolls inside the page (app.css)
+  const INNER = '.code.out, .diff, .md .table, .fcode';   // what scrolls inside the page (app.css)
 
   function draw() {
     if (app.follow) {
@@ -378,7 +386,12 @@
   let openChat = null;
   let chatModule = null;
   const chatUI = () => chatModule || (chatModule = Blip.makeChat({ h, icon, toast, elapsed }));
-  addEventListener('scroll', () => root.querySelector('.bar')?.classList.toggle('scrolled', scrollY > 4), { passive: true });
+  addEventListener('scroll', () => {
+    root.querySelector('.bar')?.classList.toggle('scrolled', scrollY > 4);
+    // where you are in a folder of a project's files, for when you come back up to it
+    const r = route();
+    if (r.tab === 'files') { const d = folderCache.get(`${r.mac}/${r.id}\n${r.path}`); if (d) d.y = scrollY; }
+  }, { passive: true });
   addEventListener('hashchange', () => { lastKey = ''; render(); });
   setInterval(render, 15000);
 
@@ -864,9 +877,14 @@
 
     const tabs = h('div', { class: 'tabs', role: 'tablist' },
       h('a', { role: 'tab', href: sessionHref(link, x.id), 'aria-selected': String(r.tab === 'chat') }, icon('chat'), 'Chat'),
-      h('a', { role: 'tab', href: sessionHref(link, x.id, 'changes'), 'aria-selected': String(r.tab === 'changes') }, icon('diff'), 'Changes'));
+      h('a', { role: 'tab', href: sessionHref(link, x.id, 'changes'), 'aria-selected': String(r.tab === 'changes') }, icon('diff'), 'Changes'),
+      h('a', { role: 'tab', href: filesHref(link, x.id, 'files', r.tab === 'files' ? r.path : filesPlace.get(`${link.id}/${x.id}`) || ''), 'aria-selected': String(r.tab === 'files' || r.tab === 'file') }, icon('folder'), 'Files'));
     if (r.tab === 'changes') {
       return { title: x.label, left: back(), right: stop, body: [head, tabs, changesView(link, x.id)] };
+    }
+    if (r.tab === 'files' || r.tab === 'file') {
+      const v = r.tab === 'file' ? fileView(link, x, r.path) : folderView(link, x, r.path);
+      return { title: x.label, left: back(v.up), right: stop, body: [head, tabs, v.el], shown: v.shown };
     }
     const chat = chatUI().chatFor(link, x.id);
     return {
@@ -900,7 +918,7 @@
       h('div', { class: 'grow' }, h('div', { class: 'headline' }, f.held ? 'The conversation is held back' : 'See the whole conversation'),
         h('div', { class: 'sub dim' }, f.held
           ? "Your Mac checked this relay's web app and it isn't the version it expects, so it doesn't send conversations or changes. Update the relay, or see Blip, then Phone Access, on the Mac."
-          : 'Turn on Conversations on Phones on your Mac (Blip, then Phone Access) to read Claude\'s replies and tool calls here, and what changed.'))));
+          : 'Turn on Conversations on Phones on your Mac (Blip, then Phone Access) to read Claude\'s replies and tool calls here, what changed, and the project\'s files.'))));
   }
 
   async function stopSession(link, x) {
@@ -957,7 +975,18 @@
       return out;
     }
     if (!r.files.length) { out.append(h('div', { class: 'card' }, h('div', { class: 'row' }, face('done', 40, { animated: false }), h('div', { class: 'sub dim grow' }, 'No uncommitted changes.')))); return out; }
+    // from a git badge in Files: that change, open, on screen
+    const focus = changeFocus?.key === key ? changeFocus.path : null;
+    if (focus) changeFocus = null;
     out.append(h('div', { class: 'card flush' }, r.files.map((f) => {
+      const el = changeRow(f);
+      if (f.path === focus) requestAnimationFrame(() => { if (el.isConnected) el.scrollIntoView({ block: 'start' }); });
+      return el;
+    })));
+    if (r.cut) out.append(h('div', { class: 'foot' }, 'Some changes are too big to show on the phone.'));
+    return out;
+
+    function changeRow(f) {
       const open = Boolean(d.open[f.path]);
       const st = { M: 'M', A: 'A', D: 'D', '??': 'new', R: 'R' }[f.st] || f.st;
       const row = h('button', { class: 'frow', 'aria-expanded': String(open), onclick: () => { d.open[f.path] = !open; bump(); } },
@@ -970,10 +999,318 @@
       return h('div', { class: 'fopen' }, row,
         f.diff ? h('pre', { class: 'diff' }, lines) : h('div', { class: 'tiny dim pad' }, f.st === '??' ? 'A new file git isn\'t tracking yet.' : f.binary ? 'A binary file.' : 'Too big to show here.'),
         f.cut && f.diff ? h('div', { class: 'tiny faint pad' }, 'Cut: the rest is on the Mac.') : null);
-    })));
-    if (r.cut) out.append(h('div', { class: 'foot' }, 'Some changes are too big to show on the phone.'));
+    }
+  }
+
+  // ---- the project's files (bridge/files.js): read-only
+
+  // #/s/<mac>/<session>/files/<folder> and .../file/<path>: each name in the path encoded
+  const filesHref = (link, id, kind, p = '') => `${sessionHref(link, id, kind)}${p ? `/${p.split('/').map(encodeURIComponent).join('/')}` : ''}`;
+  const parentOf = (p) => p.split('/').slice(0, -1).join('/');
+  const folderCache = new Map();   // "<mac>/<session>\n<folder>" -> { loading, data, error, at, filter, found, asked, el, y }
+  const fileCache = new Map();     // "<mac>/<session>\n<path>" -> { loading, data, text, url, error, el, mode, wrap }
+  const filesPlace = new Map();    // "<mac>/<session>" -> the folder last looked in (the Files tab goes back to it)
+  let changeFocus = null;          // { key, path }: the change a git badge leads to, to show in Changes
+
+  // the newest `max` kept: a picture's blob URL goes with it
+  function remember(map, k, make, max) {
+    let v = map.get(k);
+    if (v) map.delete(k);
+    else v = make();
+    map.set(k, v);
+    while (map.size > max) {
+      const [old, o] = map.entries().next().value;
+      map.delete(old);
+      if (o.url) URL.revokeObjectURL(o.url);
+    }
+    return v;
+  }
+
+  // A name as it's shown: characters that hide, or turn the text around, spelled out. A file named
+  // "photo<U+202E>gpj.exe" would otherwise show as "photoexe.jpg".
+  const HIDDEN = /[\u0000-\u001f\u007f-\u009f­؜ᅟᅠ᠎​-‏‪-‮⁠-⁤⁦-⁯ㅤ﻿￹-￻]/g;
+  const spell = (c) => `⟨U+${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}⟩`;
+  const plainName = (n) => String(n).replace(HIDDEN, spell);
+  // in a file's text, the ones that turn it around or hide (tabs and new lines stay)
+  const plainText = (t) => t.replace(/[؜​-‏‪-‮⁠-⁤⁦-⁩﻿]/g, spell);
+
+  function sizeText(n) {
+    if (!(n >= 0)) return '';
+    if (n < 1024) return `${n} bytes`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10 * 1024 ? 1 : 0)} KB`;
+    return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  }
+  function ageText(link, at) {
+    const ms = link.macTime() - at;
+    if (ms > 60 * 86_400_000) return new Date(at).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' });
+    return ms < 60_000 ? 'just now' : `${elapsed(ms)} ago`;
+  }
+
+  const PICTURE_NAME = /\.(png|jpe?g|gif|webp)$/i;
+  const MARKDOWN_NAME = /\.(md|markdown|mdown|mkd)$/i;
+  const entryIcon = (e) => (e.lock ? 'lock' : e.type === 'dir' || e.to === 'dir' ? 'folder' : e.type === 'link' && !e.to ? 'link' : PICTURE_NAME.test(e.name) ? 'photo' : 'doc');
+
+  // git's letter for it, which leads to the change in Changes
+  function changeBadge(link, id, gitPath, st) {
+    const key = `${link.id}/${id}`;
+    const label = { M: 'M', A: 'A', D: 'D', '??': 'new', R: 'R' }[st] || st;
+    return h('a', {
+      class: `st st-${st === '??' ? 'new' : st[0]}`, href: sessionHref(link, id, 'changes'),
+      'aria-label': st === '??' ? 'New: see it in Changes' : 'Changed: see the change',
+      onclick: () => {
+        const d = ui.diffs[key] || (ui.diffs[key] = { loading: false, data: null, error: '', open: {} });
+        d.open[gitPath] = true;
+        if (d.data && Date.now() - (d.at || 0) > 30_000) d.data = null;   // what the badge said, not what was there a while ago
+        changeFocus = { key, path: gitPath };
+      },
+    }, label);
+  }
+
+  // where you are: the project folder, then each folder down to it
+  function crumbs(link, id, root, p, isFile) {
+    const parts = p ? p.split('/') : [];
+    const out = [h('a', { class: 'crumb', href: filesHref(link, id, 'files') }, icon('folder'), plainName(root || 'Project'))];
+    parts.forEach((name, i) => {
+      out.push(h('span', { class: 'sep', 'aria-hidden': 'true' }, '/'));
+      const last = i === parts.length - 1;
+      out.push(last ? h('span', { class: 'crumb here', 'aria-current': 'page' }, plainName(name))
+        : h('a', { class: 'crumb', href: filesHref(link, id, 'files', parts.slice(0, i + 1).join('/')) }, plainName(name)));
+    });
+    const el = h('nav', { class: 'crumbs', 'aria-label': isFile ? 'Where this file is' : 'Where this folder is' }, out);
+    // a long path shows its end, and fades where it's cut
+    const fade = () => el.classList.toggle('cut', el.scrollLeft > 2);
+    el.addEventListener('scroll', fade, { passive: true });
+    requestAnimationFrame(() => { el.scrollLeft = el.scrollWidth; fade(); });
+    return el;
+  }
+
+  function entryRow(link, id, folder, e, prefix) {
+    const rel = folder ? `${folder}/${e.name}` : e.name;
+    const isDir = e.type === 'dir' || (e.type === 'link' && e.to === 'dir');
+    const meta = [];
+    if (e.lock) meta.push('May hold secrets: open it on the Mac');
+    else if (e.outside) meta.push('A link out of the project: not followed');
+    else if (e.broken) meta.push('A link to nothing');
+    else if (e.type === 'other') meta.push('Not a file');
+    else {
+      if (e.type === 'link') meta.push(isDir ? 'Link to a folder' : 'Link');
+      if (!isDir && e.size >= 0) meta.push(sizeText(e.size));
+      if (e.at) meta.push(ageText(link, e.at));
+    }
+    const open = !e.lock && !e.outside && !e.broken && e.type !== 'other';
+    const body = [icon(entryIcon(e), `icon ${e.lock ? 'locked' : isDir ? 'dir' : 'dim'}`),
+      h('span', { class: 'grow ename' }, h('span', { class: 'clip' }, plainName(e.name)), h('span', { class: 'tiny dim clip' }, meta.join(' · ')))];
+    // the whole row opens it; the git badge on it leads to Changes
+    const main = open ? h('a', { class: 'emain', href: filesHref(link, id, isDir ? 'files' : 'file', rel) }, body) : h('div', { class: 'emain off' }, body);
+    const badge = e.st ? changeBadge(link, id, `${prefix}${e.via || rel}`, e.st)
+      : e.changes ? h('a', { class: 'st st-M', href: sessionHref(link, id, 'changes'), 'aria-label': `${plural(e.changes, 'change')} in it: see them` }, String(e.changes)) : null;
+    return h('div', { class: 'erow', 'data-name': e.name.toLowerCase() }, main, badge, open && isDir ? icon('right', 'icon faint go') : null);
+  }
+
+  function folderView(link, x, p) {
+    const key = `${link.id}/${x.id}`;
+    filesPlace.set(key, p);
+    const d = remember(folderCache, `${key}\n${p}`, () => ({ loading: false, data: null, error: '', at: 0, filter: '', found: null, asked: '', el: null, y: 0 }), 40);
+    const load = () => {
+      d.loading = true; d.error = ''; bump();
+      link.files(x.id, p).then((r) => { d.data = r; d.at = Date.now(); d.found = null; d.asked = ''; d.el = null; })
+        .catch((e) => { d.error = e.message || String(e); })
+        .finally(() => { d.loading = false; bump(); });
+    };
+    if (!d.data && !d.loading && !d.error) setTimeout(load, 0);
+    const r = d.data;
+    const out = h('section', { class: 'stack tight files' });
+    out.append(h('div', { class: 'row' }, crumbs(link, x.id, r?.root, p, false),
+      h('button', { class: 'iconbtn mini', 'aria-label': 'Refresh', title: 'Refresh', disabled: d.loading, onclick: load }, d.loading ? h('span', { class: 'spin' }) : icon('refresh'))));
+    if (d.error) {
+      out.append(h('div', { class: 'card' }, h('div', { class: 'row top' }, icon(/secrets/.test(d.error) ? 'lock' : 'warn', 'icon dim'), h('div', { class: 'sub grow' }, d.error))));
+      return { el: out, up: p ? filesHref(link, x.id, 'files', parentOf(p)) : '#/' };
+    }
+    if (!r) return { el: out, up: p ? filesHref(link, x.id, 'files', parentOf(p)) : '#/' };
+
+    // the list, kept between redraws (a busy session redraws the screen often); its ages, a minute
+    const minute = Math.floor(Date.now() / 60_000);
+    if (d.el && d.minute !== minute && !d.el.contains(document.activeElement)) d.el = null;
+    if (!d.el) {
+      d.minute = minute;
+      const list = h('div', { class: 'card flush elist' });
+      const none = h('div', { class: 'tiny dim pad', hidden: true });
+      const more = h('div', { class: 'foot' });
+      const fill = () => {
+        const src = d.found && d.asked === d.filter.trim().toLowerCase() ? d.found : r;
+        list.replaceChildren(...src.entries.map((e) => entryRow(link, x.id, p, e, r.git?.prefix || '')));
+        if (!src.entries.length) list.append(h('div', { class: 'tiny dim pad' }, d.filter ? '' : 'Nothing in this folder.'));
+        const left = src.more || 0;
+        more.textContent = left ? (src === r ? `${plural(left, 'more name')} not shown: filter to find one.` : `${plural(left, 'more name')} with these letters.`) : '';
+        more.hidden = !left;
+        apply();
+      };
+      let asking = 0;
+      const apply = () => {
+        const q = d.filter.trim().toLowerCase();
+        let shown = 0;
+        for (const row of list.querySelectorAll('.erow')) { const hit = !q || row.dataset.name.includes(q); row.hidden = !hit; shown += hit; }
+        none.hidden = !q || shown > 0 || (r.more > 0 && d.asked !== q);
+        none.textContent = `No names with “${d.filter.trim()}” here.`;
+        list.hidden = Boolean(q) && !shown;
+        // the Mac has more than it sent: it looks through them all
+        clearTimeout(asking);
+        if (r.more > 0 && q && d.asked !== q) {
+          asking = setTimeout(() => link.files(x.id, p, q).then((f) => {
+            if (d.filter.trim().toLowerCase() !== q) return;
+            d.found = f; d.asked = q; fill();
+          }).catch((e) => toast(e.message || String(e))), 450);
+        } else if (!q && d.found) { d.found = null; d.asked = ''; fill(); }
+      };
+      const box = h('input', { class: 'field words', type: 'search', placeholder: 'Filter this folder', 'aria-label': 'Filter this folder', enterkeyhint: 'search', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+      box.value = d.filter;
+      box.addEventListener('input', () => { d.filter = box.value; apply(); });
+      const branch = r.git?.branch ? h('div', { class: 'tiny dim row' }, icon('branch'), h('span', { class: 'clip' }, r.git.branch)) : null;
+      d.el = h('div', { class: 'stack tight' }, branch, r.total > 8 || d.filter ? box : null, none, list, more);
+      fill();
+    }
+    out.append(d.el);
+    return {
+      el: out,
+      up: p ? filesHref(link, x.id, 'files', parentOf(p)) : '#/',
+      // back in a folder: where you were in it, and what's new in it if it's been a while
+      shown: () => {
+        if (d.y) scrollTo(0, d.y);
+        if (d.data && !d.loading && Date.now() - d.at > 60_000) load();
+      },
+    };
+  }
+
+  // A picture's kind from its first bytes: only these four become a blob the page shows
+  function pictureType(b) {
+    if (b.length > 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image/png';
+    if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+    if (b.length > 6 && b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38) return 'image/gif';
+    if (b.length > 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return 'image/webp';
+    return '';
+  }
+
+  // a picture, as big as the screen: a tap shows it at its own size, to scroll around
+  function zoom(url, name) {
+    const img = h('img', { src: url, alt: plainName(name) });
+    const dlg = h('dialog', { class: 'zoom' },
+      h('button', { class: 'iconbtn close', 'aria-label': 'Close', onclick: () => dlg.close() }, icon('x')),
+      h('div', { class: 'zoom-in', onclick: (e) => { if (e.target === img) dlg.classList.toggle('actual'); else dlg.close(); } }, img));
+    dlg.addEventListener('close', () => dlg.remove());
+    document.body.append(dlg);
+    dlg.showModal();
+  }
+
+  // numbered lines beside the text; long lines scroll sideways, or wrap
+  function codeView(text, name, f) {
+    const body = text.endsWith('\n') ? text.slice(0, -1) : text;
+    const n = body.split('\n').length;
+    let numbers = '';
+    for (let i = 1; i <= n; i++) numbers += i === n ? `${i}` : `${i}\n`;
+    return h('div', { class: `fcode${f.wrap ? ' wrap' : ''}`, role: 'region', 'aria-label': plainName(name), tabindex: '0' },
+      h('pre', { class: 'gutter', 'aria-hidden': 'true' }, numbers),
+      h('pre', { class: 'ftext' }, plainText(body)));
+  }
+
+  function fileView(link, x, p) {
+    const key = `${link.id}/${x.id}`;
+    const name = p.split('/').pop() || '';
+    const up = filesHref(link, x.id, 'files', parentOf(p));
+    const f = remember(fileCache, `${key}\n${p}`, () => ({ loading: false, data: null, text: null, url: '', error: '', el: null, mode: 'rendered', wrap: false, bar: null }), 6);
+    const load = () => {
+      f.loading = true; f.error = ''; f.bar = null; bump();
+      link.openFile(x.id, p, { onProgress: (v) => { if (f.bar) f.bar.style.width = `${Math.round(v * 100)}%`; } }).then((r) => {
+        if (f.url) URL.revokeObjectURL(f.url);
+        r.got = r.bytes.length;
+        f.url = ''; f.text = null; f.el = null;
+        if (r.kind === 'text') f.text = new TextDecoder().decode(r.bytes);
+        else if (r.kind === 'picture' && r.bytes.length) {
+          const type = pictureType(r.bytes);
+          if (type) f.url = URL.createObjectURL(new Blob([r.bytes], { type }));
+        }
+        delete r.bytes;
+        f.data = r;
+        f.wrap = f.text != null && f.text.split('\n', 2000).some((l) => l.length > 400);
+        // let go of meanwhile (six others opened): its picture goes too
+        if (f.url && ![...fileCache.values()].includes(f)) { URL.revokeObjectURL(f.url); f.url = ''; }
+      }).catch((e) => { f.error = e.message || String(e); }).finally(() => { f.loading = false; bump(); });
+    };
+    if (!f.data && !f.loading && !f.error) setTimeout(load, 0);
+    const r = f.data;
+    const out = h('section', { class: 'stack tight files' });
+    out.append(h('div', { class: 'row' }, crumbs(link, x.id, r?.root || folderCache.get(`${key}\n`)?.data?.root, p, true),
+      h('button', { class: 'iconbtn mini', 'aria-label': 'Refresh', title: 'Refresh', disabled: f.loading, onclick: load }, f.loading ? h('span', { class: 'spin' }) : icon('refresh'))));
+    if (f.error) {
+      const locked = /secrets/.test(f.error);
+      out.append(h('div', { class: 'card' }, h('div', { class: 'row top' }, icon(locked ? 'lock' : 'warn', 'icon dim'),
+        h('div', { class: 'grow stack tight' }, h('div', { class: 'sub' }, locked ? 'This may hold secrets, so Blip leaves it on the Mac.' : f.error),
+          locked ? h('div', { class: 'tiny dim' }, 'Open it on the Mac to see it.') : null))));
+      return { el: out, up };
+    }
+    if (!r) {
+      const bar = h('div');
+      f.bar = bar;
+      out.append(h('div', { class: 'card' }, h('div', { class: 'row' }, h('span', { class: 'spin' }), h('span', { class: 'sub dim grow clip' }, `Opening ${plainName(name)}…`)), h('div', { class: 'progress' }, bar)));
+      return { el: out, up };
+    }
+    if (!f.el) f.el = fileBody(link, x, r, f);
+    out.append(f.el);
+    return { el: out, up };
+  }
+
+  function fileBody(link, x, r, f) {
+    const isMd = r.kind === 'text' && MARKDOWN_NAME.test(r.name);
+    const isSvg = r.kind === 'text' && /\.svg$/i.test(r.name);
+    const facts = [r.kind === 'picture' && r.w ? `${r.w} × ${r.h}` : null, sizeText(r.size), r.at ? ageText(link, r.at) : null].filter(Boolean).join(' · ');
+    const head = h('div', { class: 'row' }, icon(r.kind === 'picture' ? 'photo' : 'doc', 'icon dim'),
+      h('div', { class: 'grow ename' }, h('span', { class: 'strong clip' }, plainName(r.name)), h('span', { class: 'tiny dim' }, facts)),
+      r.st ? changeBadge(link, x.id, `${r.git?.prefix || ''}${r.via || r.path}`, r.st) : null);
+    const out = h('div', { class: 'stack tight' });
+    if (r.kind === 'text') {
+      const text = f.text || '';
+      const view = h('div');
+      const showText = () => view.replaceChildren(isMd && f.mode === 'rendered' ? h('div', { class: 'card md fmd' }, chatUI().md(text)) : codeView(text, r.name, f));
+      const tools = h('div', { class: 'row ftools' });
+      if (isMd) {
+        const seg = (mode, label) => h('button', { class: 'seg', 'aria-pressed': String(f.mode === mode), onclick: (e) => {
+          f.mode = mode;
+          for (const b of e.currentTarget.parentNode.children) b.setAttribute('aria-pressed', String(b === e.currentTarget));
+          wrap.hidden = mode === 'rendered';
+          showText();
+        } }, label);
+        tools.append(h('div', { class: 'segs', role: 'group', 'aria-label': 'Show' }, seg('rendered', 'Rendered'), seg('source', 'Source')));
+      }
+      const wrap = h('button', { class: 'chip-btn', 'aria-pressed': String(f.wrap), onclick: () => {
+        f.wrap = !f.wrap;
+        wrap.setAttribute('aria-pressed', String(f.wrap));
+        view.querySelector('.fcode')?.classList.toggle('wrap', f.wrap);
+      } }, 'Wrap lines');
+      wrap.hidden = isMd && f.mode === 'rendered';
+      tools.append(h('span', { class: 'grow' }), wrap, h('button', { class: 'chip-btn', onclick: () => {
+        if (!navigator.clipboard) { toast("This browser can't copy here."); return; }
+        navigator.clipboard.writeText(text).then(() => toast('Copied'), () => toast("Couldn't copy it."));
+      } }, icon('copy'), ' Copy'));
+      out.append(h('div', { class: 'card' }, head, tools));
+      if (isSvg) out.append(h('div', { class: 'foot' }, 'An SVG picture, shown as its text: the app never draws SVG.'));
+      if (r.encoding) out.append(h('div', { class: 'foot' }, `Read as ${r.encoding}.`));
+      showText();
+      out.append(view);
+      if (r.cut) out.append(h('div', { class: 'foot' }, `Only its first ${sizeText(r.got)} are here: the rest is on the Mac.`));
+    } else if (r.kind === 'picture' && f.url) {
+      const img = h('img', { class: 'fpic', src: f.url, alt: plainName(r.name) });
+      out.append(h('div', { class: 'card' }, head,
+        h('button', { class: 'picture', 'aria-label': 'Show it bigger', onclick: () => zoom(f.url, r.name) }, img),
+        r.scaled ? h('div', { class: 'tiny dim' }, `Made smaller on the Mac, to ${r.scaled.w} × ${r.scaled.h}.`) : null));
+    } else if (r.kind === 'picture') {
+      out.append(h('div', { class: 'card' }, head, h('div', { class: 'row top' }, icon('photo', 'icon dim'),
+        h('div', { class: 'sub dim grow' }, r.big ? 'Too big to send to the phone: open it on the Mac.' : "The phone can't show this picture: open it on the Mac."))));
+    } else {
+      out.append(h('div', { class: 'card' }, head, h('div', { class: 'row top' }, icon('doc', 'icon dim'),
+        h('div', { class: 'grow stack tight' }, h('div', { class: 'sub' }, r.what || 'A binary file'), h('div', { class: 'tiny dim' }, 'Blip shows text and pictures here: open this one on the Mac.')))));
+    }
     return out;
   }
+
 
   // ---- writing to it
 

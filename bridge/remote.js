@@ -30,6 +30,7 @@ import * as e2e from './e2e.js';
 import { claudeSessions, isOpenSession } from './claude-sessions.js';
 import * as conv from './conversation.js';
 import * as work from './workspace.js';
+import * as files from './files.js';
 import * as passkey from './passkey.js';
 import { checkRelay, expected as expectedApp } from './relay-check.js';
 import { findClaude } from './plan-refresh.js';
@@ -55,7 +56,9 @@ const CHECK_MS = 6 * 3600_000;      // the relay's web app is checked this often
 const UPLOAD_MAX = 6 * 1024 * 1024;
 const DONE_AFTER_MS = 60_000;       // a turn at least this long gets a "finished" notification
 const STARTS_PER_10MIN = 6;
-const READS_PER_10MIN = 120;         // diffs, searches and summaries, a phone
+const READS_PER_10MIN = 120;         // diffs, searches, summaries, folders and files, a phone
+const FILE_PART = 96 * 1024;         // a file goes to a phone in parts of this many bytes (base64 makes them 128 KB)
+const OPEN_MS = 3 * 60_000;          // a file's later parts are kept this long for the phone that asked
 const DEFAULT_PREFS = { remind: true, done: true, usage: true, digest: false, quick: ['Continue', 'Commit it'] };
 const REMIND_MS = Number(process.env.BUDDY_REMIND_MS) || 15 * 60_000;   // a request open this long gets one more notification
 // What that one adds in Blip's own words, after the request itself and how long it has waited
@@ -296,6 +299,8 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
   const FILE = path.join(dir, `${dot}remote.json`);
   const AUDIT = path.join(dir, `${dot}remote-log.jsonl`);
   const WAITING = path.join(dir, `${dot}remote-waiting.json`);   // what phones were told is waiting (see noteWaiting)
+  // Blip's own files, locked in a project's files whatever their names (a checkout of Blip keeps them in bridge/)
+  const OWN = [stateFile, FILE, AUDIT, WAITING, path.join(dir, `${dot}usage.json`), path.join(dir, 'control.key')];
 
   let cfg = { enabled: false, relay: process.env.BUDDY_RELAY || '', name: '', roomSecret: '', macKey: '', devices: [], conversations: false, startSessions: false, keepAwake: false };
   try { Object.assign(cfg, JSON.parse(await readFile(FILE, 'utf8'))); } catch { /* first run */ }
@@ -338,7 +343,8 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
   const requests = new Map();   // request id -> held PermissionRequest (see hold)
   const promptLog = new Map();  // device id -> recent prompt times
   const startLog = new Map();   // device id -> recent session starts
-  const readLog = new Map();    // device id -> recent diffs, searches and summaries
+  const readLog = new Map();    // device id -> recent diffs, searches, summaries, folders and files
+  const opened = new Map();     // device id -> the file it's being sent, in parts: { key, v, data, of, timer }
   const noteLog = new Map();    // device id -> recent notes on the buddy
   const showLog = new Map();    // device id -> recent changes to what the buddy shows
   const stops = new Map();      // session id -> when a phone asked it to stop
@@ -595,7 +601,7 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
 
   // The heavy requests (they read transcripts, run git or claude) run one at a time per phone, with
   // at most 16 waiting, so a phone, or code that isn't the app, can't swamp the Mac
-  const HEAVY = new Set(['history', 'full', 'diff', 'search', 'digest', 'folders', 'recent', 'start', 'resume', 'upload', 'stop', 'watch']);
+  const HEAVY = new Set(['history', 'full', 'diff', 'files', 'file', 'search', 'digest', 'folders', 'recent', 'start', 'resume', 'upload', 'stop', 'watch']);
   const queues = new Map();   // device id -> { tail, size }
   function enqueue(id, msg) {
     const fail = (e) => sendSealed(id, { t: 'ack', n: msg.n, ok: false, error: e.message, ...(e.code === 'gone' ? { gone: true } : {}) });
@@ -757,6 +763,27 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
     return r;
   }
 
+  // A folder's entries, as many as fit in a message (a long name takes room): the rest are `more`
+  function fitList(r) {
+    while (r.entries.length && Buffer.byteLength(JSON.stringify(r)) > FIT) {
+      const drop = Math.max(1, Math.ceil(r.entries.length / 10));
+      r.entries = r.entries.slice(0, -drop);
+      r.more += drop;
+    }
+    return r;
+  }
+
+  // What git says of the files in a folder, for a few seconds (a phone looks in one folder after another)
+  const statusCache = new Map();   // folder -> { at, status }
+  function gitStatusOf(dir) {
+    const hit = statusCache.get(dir);
+    if (hit && Date.now() - hit.at < 5000) return hit.status;
+    const status = work.gitStatus(dir).catch(() => null);
+    statusCache.set(dir, { at: Date.now(), status });
+    for (const [k, v] of statusCache) if (Date.now() - v.at > 5000) statusCache.delete(k);
+    return status;
+  }
+
   function rateLimit(map, id, n, what) {
     const recent = (map.get(id) || []).filter((t) => Date.now() - t < 600_000);
     if (recent.length >= n) throw new Error(`too many ${what}: wait a few minutes`);
@@ -809,6 +836,48 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
         if (!dir) throw new Error("Couldn't find this session's folder.");
         const r = await work.gitChanges(dir, { redact: conv.redact });
         return ack(fitDiff(r.git ? r : { ...r, folder: conv.shortPath(dir) }));
+      }
+      // ---- the project's files (files.js): read-only, in the project folder only
+      case 'files': {
+        need('read');
+        rateLimit(readLog, id, READS_PER_10MIN, 'requests');
+        const dir = await projectOf(await sessionOf(String(msg.session || '')));
+        if (!dir) throw new Error("Couldn't find this session's folder.");
+        const r = await files.list(dir, msg.path, { q: msg.q, own: OWN });
+        const git = await gitStatusOf(dir);
+        if (git) {
+          for (const e of r.entries) Object.assign(e, files.marksOf(r.path ? `${r.path}/${e.name}` : e.name, e.type === 'dir', git.files));
+          r.git = { branch: git.branch, prefix: git.prefix };
+        }
+        return ack(fitList(r));
+      }
+      case 'file': {
+        need('read');
+        const key = `${msg.session}\n${msg.path}`;
+        // a later part: from what was read for the first, never read again
+        if (msg.i) {
+          const o = opened.get(id);
+          const i = Number(msg.i);
+          if (!o || o.key !== key || o.v !== msg.v || !Number.isInteger(i) || i < 1 || i >= o.of) throw new Error('Blip let go of this file on the Mac: open it again.');
+          return ack({ i, of: o.of, v: o.v, data: o.data.subarray(i * FILE_PART, (i + 1) * FILE_PART).toString('base64') });
+        }
+        rateLimit(readLog, id, READS_PER_10MIN, 'requests');
+        const dir = await projectOf(await sessionOf(String(msg.session || '')));
+        if (!dir) throw new Error("Couldn't find this session's folder.");
+        const { data = Buffer.alloc(0), ...meta } = await files.read(dir, msg.path, { redact: conv.redact, own: OWN });
+        const git = await gitStatusOf(dir);
+        const { st, via } = git ? files.marksOf(meta.path, false, git.files) : {};
+        const of = Math.max(1, Math.ceil(data.length / FILE_PART));
+        const v = crypto.randomBytes(8).toString('hex');
+        const was = opened.get(id);
+        if (was) clearTimeout(was.timer);
+        opened.delete(id);
+        if (of > 1) {
+          const timer = setTimeout(() => { if (opened.get(id)?.v === v) opened.delete(id); }, OPEN_MS);
+          timer.unref?.();
+          opened.set(id, { key, v, data, of, timer });
+        }
+        return ack({ ...meta, ...(st ? { st, ...(via ? { via } : {}) } : {}), ...(git ? { git: { branch: git.branch, prefix: git.prefix } } : {}), bytes: data.length, i: 0, of, v, data: data.subarray(0, FILE_PART).toString('base64') });
       }
       case 'search': {
         need('read');
@@ -1598,6 +1667,8 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
     cfg.devices = cfg.devices.filter((d) => d.id !== id);
     if (cfg.devices.length === before) throw new Error('no such device');
     lateKeys.delete(id);
+    clearTimeout(opened.get(id)?.timer);
+    opened.delete(id);
     if (channels.has(id)) { toPhone(id, { t: 'err', code: 'removed' }); channels.delete(id); }
     relaySend({ to: 'relay', t: 'block', id });  // and the relay won't let it in under that name again
     audit('removed', { device: id });

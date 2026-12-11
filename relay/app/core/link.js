@@ -501,6 +501,37 @@
     full(session, id, kind) { return this.ask({ t: 'full', session, id, kind }, 20_000); }
     stop(session) { return this.ask({ t: 'stop', session }, 20_000); }
     diff(session) { return this.ask({ t: 'diff', session }, 30_000); }
+    // A folder of the session's project ("" is the project folder), its names with `q` in them if given
+    files(session, path = '', q = '') { return this.ask({ t: 'files', session, path, ...(q ? { q } : {}) }, 20_000); }
+    // A file of the session's project: what the Mac says of it, and its bytes (a Uint8Array: the
+    // text as UTF-8, or the picture), which come in parts, a few at a time
+    async openFile(session, path, { onProgress } = {}) {
+      const first = await this.ask({ t: 'file', session, path }, 40_000);
+      const { n: _n, ok: _ok, data, i: _i, v, ...meta } = first;
+      const of = Number.isInteger(meta.of) && meta.of > 0 ? meta.of : 1;
+      const parts = [data || ''];
+      let next = 1;
+      let done = 1;
+      const more = async () => {
+        while (next < of) {
+          const i = next++;
+          parts[i] = (await this.ask({ t: 'file', session, path, i, v }, 30_000)).data || '';
+          onProgress?.(++done / of);
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(4, of - 1) }, more));
+      const chunks = parts.map((b64) => {
+        const bin = atob(b64);
+        const u8 = new Uint8Array(bin.length);
+        for (let k = 0; k < bin.length; k++) u8[k] = bin.charCodeAt(k);
+        return u8;
+      });
+      const bytes = new Uint8Array(chunks.reduce((a, c) => a + c.length, 0));
+      let at = 0;
+      for (const c of chunks) { bytes.set(c, at); at += c.length; }
+      if (Number.isInteger(meta.bytes) && bytes.length !== meta.bytes) throw new LinkError('The file came in pieces that don\'t fit: open it again.');
+      return { ...meta, of, bytes };
+    }
     search(q) { return this.ask({ t: 'search', q }, 20_000); }
     digest(since) { return this.ask({ t: 'digest', since }, 30_000); }
     folders() { return this.ask({ t: 'folders' }); }

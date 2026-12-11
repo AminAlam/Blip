@@ -236,6 +236,40 @@ try {
   await waitFor(() => p.has('.frow'), 5000, 'the demo changes');
   await p.eval("document.querySelector('.frow').click()");
   await p.shot('demo-changes');
+  // the demo's files: a folder, Markdown, code, a picture (and bigger), a locked file
+  await p.go(`${ORIGIN}/#/s/demo/oled/files`);
+  await waitFor(() => p.has('.erow'), 5000, 'the demo files');
+  await p.shot('demo-files');
+  await p.dark(true);
+  await p.shot('demo-files-dark');
+  await p.dark(false);
+  await p.go(`${ORIGIN}/#/s/demo/oled/file/README.md`);
+  await waitFor(() => p.has('.fmd'), 5000, 'the demo README');
+  await p.shot('demo-file-md');
+  await p.go(`${ORIGIN}/#/s/demo/oled/file/firmware/buddy/display.cpp`);
+  await waitFor(() => p.has('.fcode'), 5000, 'the demo code');
+  await p.shot('demo-file-code');
+  await p.dark(true);
+  await p.shot('demo-file-code-dark');
+  await p.dark(false);
+  await p.go(`${ORIGIN}/#/s/demo/oled/file/docs/idle-screen.png`);
+  await waitFor(() => p.eval("(() => { const i = document.querySelector('.fpic'); return Boolean(i && i.complete && i.naturalWidth === 528 && i.src.startsWith('blob:')); })()"), 5000, 'the demo picture')
+    .then(() => console.log('ok   a picture from the Mac shows, from a blob: URL'), () => { console.log('FAIL the picture'); failed = true; });
+  await p.shot('demo-file-picture');
+  await p.eval("document.querySelector('button.picture').click()");
+  await waitFor(() => p.has('dialog.zoom[open]'), 3000, 'the picture, bigger');
+  await p.shot('demo-file-zoom');
+  await p.eval("document.querySelector('dialog.zoom').close()");
+  await p.go(`${ORIGIN}/#/s/demo/oled/file/.env`);
+  await waitFor(() => p.eval("/secrets/.test(document.querySelector('main').textContent)"), 5000, 'the locked file');
+  await p.shot('demo-file-locked');
+  // a git badge leads to the change, open
+  await p.go(`${ORIGIN}/#/s/demo/oled/files/firmware/buddy`);
+  await waitFor(() => p.has('.erow a.st'), 5000, 'the git badges');
+  await p.shot('demo-files-folder');
+  await p.eval("document.querySelector('.erow a.st').click()");
+  await waitFor(() => p.eval("location.hash.endsWith('/changes') && [...document.querySelectorAll('.frow')].some((b) => b.getAttribute('aria-expanded') === 'true' && /display\\.cpp/.test(b.textContent))"), 5000, 'the change, open')
+    .then(() => console.log('ok   a git badge in Files opens its change in Changes'), () => { console.log('FAIL a git badge leads nowhere'); failed = true; });
   await p.go(`${ORIGIN}/#/new`);
   await waitFor(() => p.has('[role=radio]'), 5000, 'the new session screen');
   await p.eval("document.querySelector('[role=radio]').click()");
@@ -466,6 +500,36 @@ try {
   const changed = await waitFor(() => p.has('.frow'), 10000, 'the changes').catch(() => false);
   if (changed) { await p.eval("document.querySelector('.frow').click()"); console.log('ok   what changed, from git'); }
   await p.shot('changes');
+  // its files, from the Mac: the folder, Markdown, a picture, and a secret it keeps
+  await writeFile(path.join(repo, 'README.md'), '# buddy-firmware\n\nThe buddy\'s screens. **make upload** flashes it.\n\n- `display.cpp`: the frame\n- `docs/`: pictures\n');
+  await writeFile(path.join(repo, '.env'), 'WIFI_PASSWORD=hunter2\n');
+  await mkdir(path.join(repo, 'docs'), { recursive: true });
+  await writeFile(path.join(repo, 'docs', 'icon.png'), await readFile(path.join(RELAY_DIR, 'app', 'icons', 'icon-512.png')));
+  await p.go(`${ORIGIN}/${chatHref}/files`);
+  const listed = await waitFor(() => p.eval("[...document.querySelectorAll('.erow')].map((r) => r.dataset.name).join()"), 10000, 'the files').catch(() => '');
+  const okList = /docs/.test(listed) && /readme\.md/.test(listed) && /\.env/.test(listed) && !/\.git\b/.test(listed.replace('.gitignore', ''));
+  console.log(`${okList ? 'ok  ' : 'FAIL'} the project's files, from the Mac (${listed})`);
+  if (!okList) failed = true;
+  await p.shot('files');
+  await p.go(`${ORIGIN}/${chatHref}/file/display.cpp`);
+  await waitFor(() => p.has('.fcode'), 10000, 'a file');
+  await p.shot('file');
+  await p.go(`${ORIGIN}/${chatHref}/file/docs/icon.png`);
+  const pic = await waitFor(() => p.eval("(() => { const i = document.querySelector('.fpic'); return i && i.complete && i.naturalWidth; })()"), 10000, 'a picture').catch(() => 0);
+  console.log(`${pic > 0 ? 'ok  ' : 'FAIL'} a picture from the project (${pic} px wide)`);
+  if (!pic) failed = true;
+  await p.shot('file-picture');
+  // a folder of 450: the first 400, and a filter that asks the Mac for the rest
+  await mkdir(path.join(repo, 'many'));
+  for (let i = 0; i < 450; i++) await writeFile(path.join(repo, 'many', `f${i}.txt`), `${i}\n`);
+  await p.go(`${ORIGIN}/${chatHref}/files/many`);
+  await waitFor(() => p.has('.files input[type=search]'), 10000, 'a big folder');
+  await p.eval("(() => { const b = document.querySelector('.files input[type=search]'); b.focus(); b.value = 'f44'; b.dispatchEvent(new Event('input')); })()");
+  const found = await waitFor(() => p.eval("(() => { const n = [...document.querySelectorAll('.erow')].filter((r) => !r.hidden).length; return n === 11 && n; })()"), 8000, 'the filter, from the Mac').catch(() => 0);
+  console.log(`${found ? 'ok  ' : 'FAIL'} a filter in a folder of 450 finds the names past the first 400, on the Mac (${found})`);
+  if (!found) failed = true;
+  await p.shot('files-filter');
+  await p.eval('document.activeElement.blur()');
 
   // away mode: turned on from the home screen, what was waiting gets its answer, the card says
   // what happened, and "I'm back" turns it off

@@ -77,6 +77,8 @@ Two switches on your computer add more. Both are off until you turn them on.
 
 - **See Conversations:** read along live, see what changed in `git`, send pictures, search, and catch
   up on what happened while you were out.
+- **Browse the project:** with that switch, its files, read-only: code, Markdown and pictures. Files that
+  may hold secrets, like `.env` and keys, stay on the computer.
 - **Start Sessions:** start a new session or pick up an old one, in a folder you already use.
 
 <p align="center">

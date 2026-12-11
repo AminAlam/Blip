@@ -2,8 +2,10 @@
 // the relay, and read JSON. Prints plain lines for the shell; a message on stderr and exit 1 when
 // something is wrong.
 //
-//   state <port> <folder>       phone access, from the running bridge, or else from remote.json in <folder>:
-//                               "enabled 1", "relay wss://…", "conversations 0", "start 0", "phones 2"
+//   state <folder>              phone access, as this install's bridge keeps it in remote.json: "enabled 1",
+//                               "relay wss://…", "conversations 0", "start 0", "phones 2"
+//   mine <port> <folder>        exit 0 if the bridge on that port is this install's: it proves that it
+//                               knows the key in control.key
 //   normal <address>            https://… for an address given as https://, wss:// or a bare host name
 //   worker <https> <folder>     the Worker's name at that address (empty: can't tell)
 //   account <https> <folder>    the Cloudflare account it was deployed to, when this computer did it
@@ -13,6 +15,7 @@
 //   live <https> <seconds>      waits until the relay there is this folder's
 //   accounts                    `wrangler whoami --json` on stdin: "login <email>", "account <id> <name>";
 //                               exit 1: nobody is logged in, 2: it's something else
+//   missing <file>              exit 0 if wrangler's output file says that there is no such Worker
 //   deployed <file> [<https>]   the address in wrangler's output file: that one when it's among them
 //   remember <https> <worker> <account> <folder>   writes relay.json
 //   set <port> <folder> <json>  POST /api/remote, with the key
@@ -20,11 +23,16 @@
 //
 // <folder> is Blip's data folder: state.json, remote.json, control.key, and relay.json, which install.sh
 // writes ({address, worker, account}) so that an update goes to the same Worker.
+//
+// The bridge that answers on the port can be another user's, or another home folder's: the port is the
+// whole computer's. So what is set up, and which relay to deploy to, comes from <folder> alone, and the
+// key goes only to a bridge that has proved that it knows it (proves, in bridge/control.js).
 
 import crypto from 'node:crypto';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { HEADER, keyFile, proves, readKey } from '../bridge/control.js';
 import { checkRelay, expected } from '../bridge/relay-check.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -36,6 +44,8 @@ const fail = (message) => { console.error(message); process.exit(1); };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const readJson = (file) => { try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; } };
 const relayJson = (dir) => readJson(path.join(dir, 'relay.json')) || {};
+const bridge = (port) => `http://127.0.0.1:${port}`;
+const stateFile = (dir) => path.join(dir, 'state.json');   // the key and the rest are next to it
 
 // the bridge stores wss://…, wrangler prints https://…: the same relay
 function normal(address) {
@@ -78,30 +88,41 @@ async function compare(address) {
 }
 
 async function remote(port) {
-  const res = await fetch(`http://127.0.0.1:${port}/api/remote`, { signal: AbortSignal.timeout(5000) });
+  const res = await fetch(`${bridge(port)}/api/remote`, { redirect: 'error', signal: AbortSignal.timeout(5000) });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();
 }
 
-// POST to the bridge, with the key it writes next to its settings when it starts
-async function post(port, dir, pathname, body) {
-  let key = '';
-  for (let i = 0; i < 10 && !key; i++) {   // a bridge that has just started: give it a moment
-    try { key = readFileSync(path.join(dir, 'control.key'), 'utf8').trim(); } catch { await sleep(300); }
+// This install's key, once the bridge on that port has proved that it knows it; null if it doesn't.
+// `tries`: a bridge that has just started writes the key first, and needs a moment.
+async function provenKey(port, dir, tries = 10) {
+  for (let i = 1; ; i++) {
+    const key = await readKey(stateFile(dir));
+    if (key && await proves(bridge(port), key)) return key;
+    if (i >= tries) return null;
+    await sleep(300);
   }
-  const res = await fetch(`http://127.0.0.1:${port}${pathname}`, {
+}
+const stranger = (port, dir) => `The bridge on port ${port} isn't this install's: it doesn't know the key in ${keyFile(stateFile(dir))}. `
+  + 'It was sent nothing.';
+
+// POST to this install's bridge, with the key. Asks for the proof each time: what listens on a port can change.
+async function post(port, dir, pathname, body) {
+  const key = await provenKey(port, dir);
+  if (!key) fail(stranger(port, dir));
+  return fetch(bridge(port) + pathname, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', ...(key ? { 'x-blip-key': key } : {}) },
+    redirect: 'error',
+    headers: { 'content-type': 'application/json', [HEADER]: key },
     body,
     signal: AbortSignal.timeout(30_000),
   });
-  return { res, key };
 }
 
 switch (command) {
   case 'state': {
-    const [port, dir] = args;
-    const s = await remote(port).catch(() => null) || readJson(path.join(dir, 'remote.json')) || {};
+    const [dir] = args;
+    const s = readJson(path.join(dir, 'remote.json')) || {};
     console.log(`enabled ${s.enabled ? 1 : 0}`);
     const relay = s.relay || relayJson(dir).address || '';   // deployed, but not given to the bridge yet
     console.log(`relay ${/^\S+$/.test(relay) ? relay : ''}`);
@@ -110,6 +131,10 @@ switch (command) {
     console.log(`phones ${Array.isArray(s.devices) ? s.devices.length : 0}`);
     break;
   }
+
+  case 'mine':
+    if (!await provenKey(args[0], args[1], 1)) process.exit(1);
+    break;
 
   case 'normal':
     console.log(normal(args[0]));
@@ -163,6 +188,18 @@ switch (command) {
     break;
   }
 
+  case 'missing': {
+    // Cloudflare's code for "This Worker does not exist on your account". Anything else proves nothing.
+    let missing = false;
+    try {
+      for (const l of readFileSync(args[0], 'utf8').split('\n')) {
+        if (l.trim() && JSON.parse(l).type === 'command-failed') missing = Number(JSON.parse(l).code) === 10007;
+      }
+    } catch { /* no file, or not one we can read: can't tell */ }
+    if (!missing) process.exit(1);
+    break;
+  }
+
   case 'deployed': {
     const [file, known] = args;
     let targets = [];
@@ -193,12 +230,8 @@ switch (command) {
 
   case 'set': {
     const [port, dir, body] = args;
-    const { res, key } = await post(port, dir, '/api/remote', body)
+    const res = await post(port, dir, '/api/remote', body)
       .catch((e) => fail(`The bridge doesn't answer on port ${port} (${e.cause?.code || e.message}).`));
-    if (res.status === 403) {
-      fail(key ? `The bridge on port ${port} refused the key in ${path.join(dir, 'control.key')}: it's another bridge's.`
-        : `The bridge on port ${port} wants its key, and ${path.join(dir, 'control.key')} isn't there.`);
-    }
     const j = await res.json().catch(() => ({}));
     if (!res.ok) fail(j.error || `The bridge answered HTTP ${res.status}.`);
     break;
@@ -206,6 +239,7 @@ switch (command) {
 
   case 'online': {
     const [port, dir, seconds] = args;
+    if (!await provenKey(port, dir)) fail(stranger(port, dir));
     const until = Date.now() + Number(seconds) * 1000;
     for (let i = 1; ; i++) {
       const s = await remote(port).catch((e) => ({ error: e.message }));

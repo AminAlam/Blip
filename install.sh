@@ -201,6 +201,8 @@ fi
 
 if [ "$OS" = Linux ]; then
   if has_systemd; then ok "systemd --user"
+  elif systemctl --user show-environment >/dev/null 2>&1; then
+    warn "no systemd user session for $HOME (it has another home folder): the bridge will run in the background until you log out"
   else warn "no systemd user session: the bridge will run in the background until you log out"
     note "To keep it running, enable systemd, then run this again."
   fi
@@ -217,6 +219,13 @@ installed_app=""   # the menu bar app, under its name or the one before the rena
 if [ -n "$APP" ]; then
   if [ -d "$APP" ]; then installed_app=$APP; elif [ -d "$OLD_APP" ]; then installed_app=$OLD_APP; fi
 fi
+# One app per account: its login item and its one running copy go by the app's ID, whatever HOME says
+if [ "$MODE" = menubar ]; then
+  account_home=$("$NODE" -p 'require("node:os").userInfo().homedir')
+  [ "$HOME" -ef "$account_home" ] || die "HOME is $HOME, but this account's home folder is $account_home.
+  The menu bar app can only be installed from there: macOS keeps one per account, so this would meddle with that one.
+  For a test install in another folder, use the bridge alone: BUDDY_PORT=7338 ./install.sh --bridge-only"
+fi
 if [ "$OS" = Darwin ] && [ "$MODE" = bridge ] && [ -n "$installed_app" ]; then
   die "The menu bar app is installed ($(tilde "$installed_app")) and runs its own bridge; a second one would fight it for the port.
   Keep the app:          ./install.sh --menubar
@@ -232,6 +241,14 @@ if [ -n "$UNIT" ] && [ -f "$UNIT" ]; then service="systemd unit $(tilde "$UNIT")
 if [ -z "$service" ] && [ "$MODE" = bridge ] && pgrep -f "$BRIDGE_RX" >/dev/null 2>&1; then
   service="started in the background by an earlier ./install.sh"   # Linux without systemd
 fi
+# the phone's options again, for the commands this suggests
+phone_options() {
+  if [ "$PHONE" = 1 ]; then printf ' --phone'; fi
+  if [ -n "$RELAY_ARG" ]; then printf ' --relay %s' "$RELAY_ARG"; fi
+  if [ "$DEPLOY" = yes ]; then printf ' --deploy'; fi
+  case "$CONVERSATIONS" in yes) printf ' --conversations' ;; no) printf ' --no-conversations' ;; esac
+  case "$START_SESSIONS" in yes) printf ' --start-sessions' ;; no) printf ' --no-start-sessions' ;; esac
+}
 # this command again on a free port, as a bridge-only install (the menu bar app always uses 7337);
 # $1: extra options
 on_another_port() {
@@ -240,6 +257,7 @@ on_another_port() {
   c="BUDDY_PORT=$next ./install.sh --bridge-only${1:+ $1}"
   [ "$HOOKS" = yes ] && c="$c --hooks"
   [ "$HOOKS" = no ] && c="$c --no-hooks"
+  c="$c$(phone_options)"
   [ "$DRY" = 1 ] && c="$c --dry-run"
   printf '%s' "$c"
 }
@@ -251,18 +269,16 @@ if [ "$MODE" = menubar ] && [ -n "$service" ]; then switching=1; fi
 case "$(probe_port)" in
   free) ok "nothing is running on 127.0.0.1:$PORT yet" ;;
   ours)
-    if [ "$MODE" = menubar ] && [ "$installed_app" = "$APP" ] && [ -n "$APP" ]; then ok "the menu bar app is installed: updating it"
-    elif [ "$MODE" = menubar ] && [ -n "$installed_app" ]; then ok "the menu bar app is installed as $(tilde "$OLD_APP"): replacing it with $(tilde "$APP")"
-    elif [ -n "$service" ]; then ok "the bridge is running ($service): updating it"
-    elif [ "$MODE" = menubar ]; then
-      warn "a Blip bridge that this installer didn't set up answers on port $PORT"
-      note "(started by hand with make bridge or npm start?). The app will use it until it stops; then it starts its own."
-    else
+    if ! bridge_is_ours; then
       die "A Blip bridge that this installer didn't set up answers on port $PORT.$(listener)
   If you started it by hand (make bridge, npm start), stop it there and run this again.
   If it belongs to someone or something else, or you're not sure, leave it alone and use another port,
-  with the hardware off (that bridge has the buddy, if one is plugged in):
+  with the hardware off (that bridge has the buddy, if one is plugged in)$([ "$MODE" = bridge ] || printf '%s' ".
+  The menu bar app always uses port 7337, so that means the bridge alone"):
   $(on_another_port --no-hardware)"
+    elif [ "$MODE" = menubar ] && [ "$installed_app" = "$APP" ] && [ -n "$APP" ]; then ok "the menu bar app is installed: updating it"
+    elif [ "$MODE" = menubar ] && [ -n "$installed_app" ]; then ok "the menu bar app is installed as $(tilde "$OLD_APP"): replacing it with $(tilde "$APP")"
+    else ok "the bridge is running${service:+ ($service)}: updating it"
     fi
     ;;
   other)
@@ -291,7 +307,7 @@ if [ -n "$RELAY" ] && { [ "$PHONE" = 1 ] || [ "$UPDATE$PHONE_ON" = 11 ]; }; then
 # --phone over an install that is this folder's version already: nothing to build or restart
 is_current() {
   [ "$PHONE" = 1 ] && [ "$UPDATE" = 0 ] && [ "$NO_HARDWARE" = 0 ] && [ "$MODE" = "$installed" ] || return 1
-  [ "$(probe_port)" = ours ] && [ "$(installed_node)" = "$NODE" ] || return 1
+  [ "$(probe_port)" = ours ] && bridge_is_ours && [ "$(installed_node)" = "$NODE" ] || return 1
   diff -rq -x node_modules -x '.*' -x control.key "$ROOT/bridge" "$DATA/bridge" >/dev/null 2>&1 || return 1
   [ "$MODE" = bridge ] || { [ -d "$APP" ] && [ -z "$(find "$ROOT/app" -type f -newer "$APP/Contents/MacOS/ClaudeBuddy")" ]; }
 }
@@ -464,11 +480,15 @@ fi
 say "Waiting for the bridge on http://127.0.0.1:$PORT"
 if [ "$DRY" = 1 ]; then would "wait up to 30 s for http://127.0.0.1:$PORT/api/state to answer"
 else
-  up=0
+  up=0 answers=free
   for _ in $(seq 1 60); do
-    if [ "$(probe_port)" = ours ]; then up=1; break; fi
+    answers=$(probe_port)
+    if [ "$answers" = ours ] && bridge_is_ours; then up=1; break; fi
     sleep 0.5
   done
+  [ "$up" = 1 ] || [ "$answers" = free ] || bridge_is_ours || die "Something else answers on 127.0.0.1:$PORT, so the bridge just installed can't.$(listener)
+  Stop it, then run this again. Or, to leave it alone: ./uninstall.sh --keep-hooks, then
+  $(on_another_port "$([ "$NO_HARDWARE" = 0 ] || echo --no-hardware)")"
   if [ "$up" = 0 ]; then
     echo "The bridge didn't answer. The end of its log:" >&2
     if [ -n "$UNIT" ] && has_systemd; then journalctl --user -u "$UNIT_NAME" -n 20 --no-pager >&2 || true
@@ -540,7 +560,7 @@ else
   echo
   if [ "$HOOKS" = ask ] && [ "$DRY" = 0 ] && [ -t 0 ]; then
     read -r -p "  Add these hooks? [y/N] " answer || answer=""   # end of input: no
-    case "$answer" in [yY]*) HOOKS=yes ;; *) HOOKS=no ;; esac
+    if is_yes "$answer"; then HOOKS=yes; else HOOKS=no; fi
   fi
   if [ "$DRY" = 1 ]; then
     if [ "$HOOKS" = yes ]; then would "make this change (--hooks)"
@@ -571,11 +591,7 @@ command_line="./install.sh"
 [ "$HOOKS" = yes ] && command_line="$command_line --hooks"
 [ "$NO_HARDWARE" = 1 ] && command_line="$command_line --no-hardware"
 [ "$HOOKS" = no ] && command_line="$command_line --no-hooks"
-[ "$PHONE" = 1 ] && command_line="$command_line --phone"
-[ -z "$RELAY_ARG" ] || command_line="$command_line --relay $RELAY_ARG"
-[ "$DEPLOY" = yes ] && command_line="$command_line --deploy"
-case "$CONVERSATIONS" in yes) command_line="$command_line --conversations" ;; no) command_line="$command_line --no-conversations" ;; esac
-case "$START_SESSIONS" in yes) command_line="$command_line --start-sessions" ;; no) command_line="$command_line --no-start-sessions" ;; esac
+command_line="$command_line$(phone_options)"
 if [ "$UPDATE" = 1 ]; then
   command_line="./install.sh --update"
   [ "$HOOKS" = ask ] || command_line="$command_line --$([ "$HOOKS" = yes ] || echo no-)hooks"

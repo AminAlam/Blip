@@ -115,10 +115,21 @@ HOME=$H BUDDY_PORT=7338 ./uninstall.sh --purge
   `install.sh` refuses, and `uninstall.sh` leaves another home folder's agent alone.
 - The plist and the systemd unit set `HOME` to the install's home, so the test bridge reads the
   throwaway home's `~/.claude.json` and transcripts (none), not the real ones.
-- `--menubar` can't be sandboxed this way: it replaces the user's real app.
+- `--menubar` can't be sandboxed this way: the app's login item and its one running copy belong to the
+  account, not to `$HOME`. So `install.sh` and `app/build.sh` refuse when `HOME` isn't the account's
+  own home folder, and a dry run says so too. Use `--bridge-only` and a port of your own.
+- The user's real bridge can answer on 7337 whatever `HOME` says. The installer asks it one thing, whether
+  it is a Blip bridge (`GET /api/state`). It goes on only with a bridge that is this home folder's: one that
+  proves it knows the key here, or runs the copy here (`bridge_is_ours` in `scripts/lib.sh`). What is set up, and which
+  relay to deploy to, comes from this home folder's files, never from the port; and the key goes only to a
+  bridge that has proved it knows it (`proves` in `bridge/control.js`). Keep it that way.
+- systemd works like launchd: the user's manager reads the units of the real home folder. With another
+  `HOME` the installer leaves it alone and runs the bridge in the background (`has_systemd`).
 - The phone part never needs the real Cloudflare: give `install.sh` a stand-in with
   `BUDDY_WRANGLER=/path/to/script`. It has to answer `whoami --json` (`{"loggedIn":true,"email":…,
-  "accounts":[{"id":<32 hex digits>,"name":…}]}`, or `{"loggedIn":false}` and exit 1), `login`, and
+  "accounts":[{"id":<32 hex digits>,"name":…}]}`, or `{"loggedIn":false}` and exit 1), `login`,
+  `deployments list --name <name> --json` (exit 0: the Worker exists; `{"type":"command-failed","code":10007}`
+  in `$WRANGLER_OUTPUT_FILE_PATH` and exit 1: it doesn't; anything else: can't tell), and
   `deploy --name <name> --var RELAY_BUILD:<hash>`, which appends
   `{"type":"deploy","targets":["http://127.0.0.1:<port>"]}` to `$WRANGLER_OUTPUT_FILE_PATH`. With a
   `wrangler dev` of `relay/` on that port, started with the same `--var`, the rest is real: the relay
@@ -158,7 +169,11 @@ HOME=$H BUDDY_PORT=7338 ./uninstall.sh --purge
   `remote.json`, `relay.json` and `remote-log.jsonl`, if phone access was used, with
   `remote-waiting.json` if a request was waiting on a phone). For `--phone` and
   `--update`: a login refused, a deploy that fails, no terminal, an old Node; each has to say what's
-  left to do, and leave a Blip that works.
+  left to do, and leave a Blip that works. And the upgrade people run first: install the last release
+  (`git archive` it into a scratch folder) in a throwaway home, turn phone access on against its own
+  relay under `wrangler dev`, then run the new `./install.sh --phone --deploy` and `--update --deploy`.
+  The old bridge can't prove it has a key, so the order matters: the relay, then the new bridge (which
+  makes `control.key` if there was none), and only then the proof. `remote.json` must come out the same.
 - **Phone access** (`bridge/remote.js`, `bridge/e2e.js`, `relay/`, `ios/`):
   - `cd relay && npm test` must pass every check.
   - After touching `ios/`, also run `ios/Tools/check.sh`, then

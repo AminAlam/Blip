@@ -33,10 +33,11 @@ ask() {
   local answer=""
   [ -t 0 ] || return 1
   read -r -p "  $1 [y/N] " answer || true
-  case "$answer" in [yY]*) return 0 ;; *) return 1 ;; esac
+  is_yes "$answer"
 }
 
-# phone access as it is now: from the bridge, or from its settings when it isn't running
+# Phone access as it is now, from this install's own files: the bridge writes each change there, and
+# the one that answers on the port may be somebody else's
 phone_state() {
   local key value address=""
   while read -r key value; do
@@ -48,7 +49,7 @@ phone_state() {
       phones) PHONES=$value ;;
     esac
   done <<EOT
-$(phone_helper state "$PORT" "$DATA")
+$(phone_helper state "$DATA")
 EOT
   [ -z "$address" ] || RELAY=$(phone_helper normal "$address") || RELAY=""
 }
@@ -88,7 +89,7 @@ relay_login() {
     note "Next, log in to Cloudflare: your browser opens, and you allow Wrangler there, within two minutes."
   fi
   note "No account yet? You can make one on the same page; the free plan is enough."
-  if [ -t 0 ]; then read -r -p "  Press Enter to go there, or Ctrl-C to stop. " _ || true; fi
+  if [ -t 0 ]; then read -r -p "  Press Enter to go there, or Ctrl-C to stop. " _ || phone_die "Stopped."; fi
   if no_browser; then wrangler login --device --browser=false || phone_die "You're not logged in to Cloudflare, so there is no relay."
   else wrangler login || phone_die "You're not logged in to Cloudflare, so there is no relay."
   fi
@@ -122,14 +123,22 @@ relay_account() {
   ACCOUNT="${ACCOUNT:-$pick}${login:+ (logged in as $login)}"
 }
 
+# Does the account have a Worker called $1? Prints yes, no, or nothing when Cloudflare doesn't say.
+relay_exists() {
+  rm -f "$TMP/exists.json"
+  if (export WRANGLER_OUTPUT_FILE_PATH="$TMP/exists.json"; wrangler deployments list --name "$1" --json) >/dev/null 2>&1 </dev/null; then echo yes
+  elif phone_helper missing "$TMP/exists.json"; then echo no
+  fi
+}
+
 # Deploys this folder's relay. $1: the Worker's name; $2: its address, when it has one already.
 # Sets RELAY. Returns 1 when the user says no.
 relay_deploy() {
-  local name=$1 known=${2:-} verb="Deploy the relay there, as a new Worker called $1?" rc=0
-  [ -z "$known" ] || verb="Update the Worker $name there?"
+  local name=$1 known=${2:-} verb there rc=0
   if [ "$DRY" = 1 ]; then
     would "install wrangler, Cloudflare's command-line tool, in $(tilde "$ROOT/relay/node_modules"), if it isn't there"
     would "log in to Cloudflare, if you aren't (wrangler login, in your browser)"
+    would "see whether your account has a Worker called $name already (then this updates it)"
     would "$([ "$DEPLOY" = yes ] || echo "ask, then ")run: wrangler deploy --name $name"
     return 0
   fi
@@ -139,6 +148,22 @@ relay_deploy() {
   relay_login
   relay_account "$known"
   ok "Cloudflare account: $ACCOUNT"
+  there=$(relay_exists "$name")
+  if [ -n "$known" ]; then
+    [ "$there" != no ] || phone_die "This Cloudflare account has no Worker called $name, so your relay ($known) is in another one.
+  Log in to that one, then run this again:   (cd relay && npx wrangler logout && npx wrangler login)"
+    verb="Update the Worker $name there?"
+  else
+    case "$there" in
+      yes)
+        note "It has a Worker called $name already, probably from Blip on another computer. This updates it, and"
+        note "it keeps its address and its phones. The other computer then needs ./install.sh --update as well."
+        [ "$DEPLOY" = yes ] || note "(If that Worker is something else of yours, say no: this would replace it.)"
+        verb="Update the Worker $name there?" ;;
+      no) verb="Deploy the relay there, as a new Worker called $name?" ;;
+      *) verb="Deploy the relay there, as the Worker $name? (If there is one with that name already, this updates it.)" ;;
+    esac
+  fi
   [ "$DEPLOY" = yes ] || ask "$verb" || return 1
   rm -f "$TMP/deploy.json"
   export WRANGLER_OUTPUT_FILE_PATH="$TMP/deploy.json"
@@ -217,7 +242,7 @@ relay_new() {
   note "your own Cloudflare account. The free plan is enough. To set it up, this will:"
   note "  1. install wrangler, Cloudflare's command-line tool, in this folder"
   note "  2. have you log in to Cloudflare in your browser, if you aren't"
-  note "  3. ask, then deploy the relay to your account as a Worker called $RELAY_NAME"
+  note "  3. ask, then deploy the relay to your account as a Worker called $RELAY_NAME (if it has one, update it)"
   note "  4. turn on phone access, then pair your phone"
   note "Got a relay already, from another computer? Use that one: ./install.sh --phone --relay https://…"
   echo

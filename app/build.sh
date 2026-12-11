@@ -37,6 +37,15 @@ codesign --force --sign - "$OUT"   # ad-hoc signature: enough to run on this Mac
 NODE=$("$ROOT/scripts/find-node.sh")
 echo "==> node: $NODE ($("$NODE" --version))"
 
+# One app per account: its login item and its one running copy go by the bundle ID, whatever HOME says.
+# From another home folder (a test install), this would meddle with the real one.
+ACCOUNT_HOME=$("$NODE" -p 'require("node:os").userInfo().homedir')
+if ! [ "$HOME" -ef "$ACCOUNT_HOME" ]; then
+  echo "HOME is $HOME, but this account's home folder is $ACCOUNT_HOME: the app can only be installed from there." >&2
+  echo "To compile it without installing it: app/build.sh --no-install" >&2
+  exit 1
+fi
+
 echo "==> copying the bridge to $SUPPORT/bridge"
 # the clone may live in ~/Documents or ~/Desktop, which macOS shields from background apps, so run a copy
 if [ ! -d "$ROOT/bridge/node_modules" ]; then

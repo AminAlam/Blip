@@ -1,5 +1,9 @@
-# Agent Buddy relay. Deploy with `npx wrangler deploy` (README.md).
-name = "agent-buddy-relay"
+# Blip's relay. ./install.sh --phone deploys it, or `npx wrangler deploy` here (README.md).
+#
+# The name is part of the relay's address, and phones are tied to that address. Relays deployed
+# before the rename are called agent-buddy-relay, and have to stay that: ./install.sh --update does
+# it by itself; by hand, `npx wrangler deploy --name agent-buddy-relay`.
+name = "blip-relay"
 main = "src/index.js"
 compatibility_date = "2025-09-01"
 

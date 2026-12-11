@@ -314,7 +314,7 @@ Environment variables the bridge reads:
 | Variable | Meaning |
 |---|---|
 | `BUDDY_PORT` | HTTP port, default 7337 (the hook installer and the menu bar app read it too) |
-| `BUDDY_STATE_FILE` | where settings are kept; the usage store sits next to it |
+| `BUDDY_STATE_FILE` | where settings are kept; the usage store and the [local key](#security) sit next to it |
 | `BUDDY_DEVICE=off` | never look for the hardware |
 | `BUDDY_SERIAL` | the buddy's serial port, instead of looking for it by USB ID. It still has to answer the hello |
 | `BUDDY_USAGE_REFRESH=off` | never ask Claude Code for fresh plan figures ([How fresh the figures are](#how-fresh-the-figures-are)) |
@@ -514,9 +514,10 @@ Keeping it cheap:
 
 ## Connecting Claude Code (hooks)
 
-Claude Code runs [hooks](https://code.claude.com/docs/en/hooks) on events. We register an `async`
-command hook that sends each event's JSON to the bridge with `curl`. It never slows Claude down, and it
-silently does nothing when the bridge isn't running.
+Claude Code runs [hooks](https://code.claude.com/docs/en/hooks) on events. For every
+event but one we register an `async` command hook that sends the event's JSON to the bridge with
+`curl`. It never slows Claude down, and it silently does nothing when the bridge isn't running. The
+exception is `Stop` ([below](#away-mode)), which Claude Code waits for.
 
 There is one more hook, for [phone access](05-phone.md): an HTTP hook on `PermissionRequest` that
 posts to `/hook/permission` and lets the bridge answer.
@@ -781,11 +782,11 @@ The bridge's HTTP side, for anything else you want to build on it:
 | `POST /hook/stop` | away mode's `Stop` hook, a synchronous command (above). Counts as a `Stop` event, and answers `away` while away mode is on and the turn hasn't been kept going already (`stop_hook_active`); otherwise nothing |
 | `POST /api/away` | `{"on":true}` or `{"on":false}`: [away mode](#away-mode). `/api/state` has it as `away`: `on`, `since`, `hook` (`false` when the last turn ended through the old async hook, `null` before any) and `log` (the last 20: `at`, `session`, `label`, `kind` (`tool`, `question`, `plan` or `nudge`), `what`) |
 | `POST /hook/pretool` | the optional stop hook, a synchronous `PreToolUse` HTTP hook. Counts as a `PreToolUse` event, and answers `{}` unless a phone asked to stop that session in the last 10 minutes: then, once, it refuses the tool call and ends the turn (`continue: false`) |
-| `GET /api/remote` | phone access: `enabled`, `relay`, `online`, `error`, `name`, `pairing` (`{"expiresAt":…}` while a code is open), `devices` (`id`, `name`, `addedAt`, `lastSeen`, `online`, `push`), `waiting` (requests held for a phone). `/api/state` has a shorter form, as `remote`, with `approvalHook` (`false` when Claude Code's last request came without the phone's hook, `null` before any) |
-| `POST /api/remote` | any of `{"enabled":true,"relay":"wss://…","name":"Studio"}`, and the switches `conversations`, `startSessions` and `keepAwake` (true or false). The relay may be given as `https://`; it is stored as `wss://` |
-| `POST /api/remote/check` | `{}` checks again that the relay serves the expected web app; `GET /api/remote` has the result as `check` (`ok`, `error`, `changed`, `at`) |
-| `POST /api/remote/pair` | `{}` opens a pairing code and returns `{"link":"agentbuddy://pair/…","expiresAt":…}` (one phone, 10 minutes); `{"close":true}` cancels it |
-| `POST /api/remote/devices` | `{"remove":"<device id>"}` forgets a phone and disconnects it |
+| `GET /api/remote` | phone access: `enabled`, `relay`, `online`, `error`, `name`, `pairing` (`{"expiresAt":…}` while a code is open), `pending` (the phone that waits for a yes, or empty: `id`, `name`, `code`, its six digits, `at`, `expiresAt`, `online`), `devices` (`id`, `name`, `addedAt`, `lastSeen`, `online`, `push`), `waiting` (requests held for a phone). `/api/state` has a shorter form, as `remote`, with `approvalHook` (`false` when Claude Code's last request came without the phone's hook, `null` before any) |
+| `POST /api/remote` | with the key (below). Any of `{"enabled":true,"relay":"wss://…","name":"Studio"}`, and the switches `conversations`, `startSessions` and `keepAwake` (true or false). The relay may be given as `https://`; it is stored as `wss://` |
+| `POST /api/remote/check` | with the key. `{}` checks again that the relay serves the expected web app; `GET /api/remote` has the result as `check` (`ok`, `error`, `changed`, `at`) |
+| `POST /api/remote/pair` | with the key. `{}` opens a pairing code and returns `{"link":"agentbuddy://pair/…","expiresAt":…}` (one phone, 10 minutes); `{"close":true}` cancels it. A phone that scans it shows up in `pending` |
+| `POST /api/remote/devices` | with the key. `{"approve":"<id>"}` pairs the phone in `pending`; `{"remove":"<id>"}` turns it down, or forgets a paired phone and disconnects it |
 
 `device` in `/api/state`:
 
@@ -842,6 +843,20 @@ and POSTs that carry another site's `Origin`, so a web page can't drive your bud
 (commands, file names) only travel from Claude Code to the bridge to the USB cable; nothing leaves
 the machine, unless you turn phone access on (below).
 
+Any program, and any other user, on the same computer can reach that port too. So whatever changes
+phone access, every `POST` to `/api/remote` and below it, needs the **local key**: the header
+`X-Blip-Key`, with what's in `control.key`, next to the state file (`~/Library/Application
+Support/Claude Buddy/`, `~/.local/share/claude-buddy/`, or `bridge/` for a bridge run by hand). Only
+your user can read that file (mode 0600). The bridge makes it when it's missing, compares in constant
+time, and answers 403 without it. Don't put the key on a command line, where `ps` shows it to
+everyone: [05-phone.md](05-phone.md#without-the-app) has a `curl` that doesn't.
+
+The key protects phone access, and only from others. A program running as you can read it, as it can
+change Blip's own files. Everything else needs no key: any user of the computer can read `GET
+/api/state`, `/api/events`, `/api/screen` and the control panel (session names, prompts, commands,
+file names), and send the other `POST`s (made-up events, the buddy's screen, away mode).
+[What that means for phones](05-phone.md#the-local-key).
+
 The bridge opens a serial port only if it has the Nano ESP32's USB ID (or is named by
 `BUDDY_SERIAL`), writes one question to it, and streams to it only after the firmware's answer; see
 [With or without the buddy](#with-or-without-the-buddy). `BUDDY_DEVICE=off` rules out even that.
@@ -871,6 +886,7 @@ off until you turn it on.
 - To find each session's inbox, it uses Claude Code's list of open sessions, above.
 - It fetches the web app's files from the relay, to check they're the ones in `web-app.json`.
 - Its keys and paired phones are in `remote.json`, next to `state.json`, mode 0600.
+- A phone that scans the code gets nothing until someone at the computer says yes.
 - Everything a phone did is recorded in `remote-log.jsonl`.
 - While a request waits on a phone, its ID, session and title (not the command) are in
   `remote-waiting.json` next to it, mode 0600, so that after a restart the bridge can tell the phone

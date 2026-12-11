@@ -6,6 +6,7 @@ bridge/.usage.json*
 bridge/.remote.json
 bridge/.remote-log.jsonl
 bridge/.remote-waiting.json
+bridge/control.key
 relay/node_modules/
 relay/.wrangler/
 relay/.dev.vars

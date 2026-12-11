@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <!-- the page can't reach anything but its own files -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Blip: know which Claude Code session needs you</title>
+  <meta name="description" content="Know which Claude Code session needs you, and answer it from your phone. Try it here: the robot's real firmware and the real phone app, with a pretend computer.">
+  <meta name="theme-color" content="#f6f0e8" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#14110e" media="(prefers-color-scheme: dark)">
+  <meta property="og:title" content="Blip">
+  <meta property="og:description" content="Know which Claude Code session needs you. Answer it from your phone. Try it in your browser, with nothing to install.">
+  <meta property="og:type" content="website">
+  <!-- build:social -->
+  <link rel="icon" href="img/blip.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="site.css">
+  <script src="app/core/buddy.js" defer></script>
+  <script src="site.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#phone">Skip to the phone</a>
+
+  <header class="top">
+    <a class="brand" href="#top"><img src="img/blip.svg" width="28" height="28" alt="">Blip</a>
+    <nav>
+      <button class="still" id="still" type="button" aria-pressed="false">Hold still</button>
+      <a href="#install">Install</a>
+      <a href="https://github.com/AminAlam/Blip">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="top">
+    <h1 class="sr">Know which Claude Code session needs you. Answer it from your phone.</h1>
+
+    <div class="show">
+      <div class="desk">
+        <div class="lead">
+          <p class="big" aria-hidden="true">Know which Claude Code session needs&nbsp;you.</p>
+          <p class="sub">Blip is a small robot that watches your sessions. Its firmware and its phone app are really running here. The&nbsp;computer is pretend.</p>
+        </div>
+
+        <div class="stage" id="stage">
+          <div class="room">
+            <div class="glow" aria-hidden="true"></div>
+            <button class="blip" id="blip" type="button" aria-label="Poke Blip">
+              <span class="head">
+                <span class="ear l"></span><span class="ear r"></span>
+                <span class="antenna"><i></i><b></b></span>
+                <span class="slab"></span><span class="slab"></span><span class="slab"></span><span class="slab"></span><span class="slab"></span><span class="slab"></span>
+                <span class="front">
+                  <span class="hole"><canvas id="bloom" width="64" height="32"></canvas><canvas id="oled" width="768" height="384"></canvas><span class="glass"></span></span>
+                  <span class="vents"><i></i><i></i><i></i></span>
+                </span>
+              </span>
+              <span class="foot"></span>
+            </button>
+            <div class="monitor" aria-hidden="true">
+              <div class="tabs" id="tabs"><span>website</span><span>api</span><span>docs</span></div>
+              <div class="term" id="term"></div>
+            </div>
+          </div>
+
+          <div class="plank">
+            <p class="status" id="status" role="status">Nobody needs you. Enjoy it.</p>
+            <div class="wait">
+              <button class="btn" id="ff" type="button" aria-pressed="false">Keep Claude waiting</button>
+              <div class="dial">
+                <input id="wait" type="range" min="0" max="1000" value="0" step="1" aria-label="How long Claude has been waiting" aria-valuetext="not waiting">
+                <div class="ticks" aria-hidden="true"><span>2 min</span><span>15 min</span><span>2 h</span><span>12 h</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="sheet">
+        <section class="pocket" id="phone" tabindex="-1" aria-label="The phone app">
+          <p class="big" aria-hidden="true">Answer it from your&nbsp;phone.</p>
+          <div class="phone" id="case">
+            <div class="screen" id="screen">
+              <iframe id="app" src="app/" title="Blip's phone app, with a pretend computer"></iframe>
+              <div class="bar" aria-hidden="true"><span id="time">9:41</span><i></i><svg viewBox="0 0 44 14"><path d="M1 9h2v4H1zM5 7h2v6H5zM9 4h2v9H9zM13 1h2v12h-2z"/><rect x="21.6" y="2.6" width="18" height="9" rx="2.6" fill="none" stroke="currentColor"/><rect x="23.4" y="4.4" width="12" height="5.4" rx="1.2"/><path d="M41 5.4v3.4c1-.2 1.6-.8 1.6-1.7S42 5.6 41 5.4z"/></svg></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="can" aria-labelledby="can">
+          <h2 id="can">From there, you can</h2>
+          <ul id="list">
+            <li><button type="button" data-ask="question">answer a question</button></li>
+            <li><button type="button" data-ask="plan">approve a plan</button></li>
+            <li><button type="button" data-ask="permission">allow a command, or not</button></li>
+            <li><button type="button" data-press="Change what the buddy shows">change what Blip shows</button></li>
+            <li><button type="button" data-go="#/s/demo/website">read the conversation<sup>*</sup></button></li>
+            <li><button type="button" data-go="#/s/demo/website/changes">see what changed in git<sup>*</sup></button></li>
+            <li><button type="button" data-go="#/new">start a session<sup>*</sup></button></li>
+          </ul>
+          <p>Press one and look at the phone. It works with sessions you start as usual, in the terminal, VS&nbsp;Code or the desktop app.</p>
+          <p class="small"><sup>*</sup> Off until you turn it on at your computer.</p>
+        </section>
+      </div>
+    </div>
+
+    <section class="pipe" id="how" aria-labelledby="how-h">
+      <h2 id="how-h">The relay carries it. It can’t read&nbsp;it.</h2>
+      <div class="flow" aria-hidden="true">
+        <div class="end"><div class="note" id="said">Which cache should the sessions use?</div></div>
+        <div class="tube"><div class="sealed"><span id="sealed"></span></div></div>
+        <div class="end"><div class="note" id="read">Which cache should the sessions use?</div></div>
+      </div>
+      <div class="three">
+        <div><h3>Your computer</h3><p>Claude Code’s hooks tell Blip what each session is doing. That stays there, unless you turn on phone access.</p></div>
+        <div><h3>Your relay</h3><p>A small program on your own Cloudflare account. It sees when you connect, how much you send and where to push notifications, never what they say. It also serves the phone app, which is why it should be yours.</p></div>
+        <div><h3>Your phone</h3><p>A web app on your home screen. Only your phone and your computer have the&nbsp;keys.</p></div>
+      </div>
+    </section>
+
+    <section class="body" aria-labelledby="body-h">
+      <img src="img/desk.webp" width="420" height="733" alt="A render of the printed robot: a dark head with a small screen, orange ears and an antenna, on a monitor clip" loading="lazy">
+      <div>
+        <h2 id="body-h">Blip would like a&nbsp;body.</h2>
+        <p>It’s optional: it lives in your Mac’s menu bar without one. For about €50 in parts, and no soldering, it gets a printed head that clips onto your&nbsp;monitor.</p>
+        <p><a href="https://github.com/AminAlam/Blip/blob/main/docs/hardware.md">Build it one</a></p>
+      </div>
+    </section>
+
+    <section class="install" id="install" aria-labelledby="install-h">
+      <h2 id="install-h">Paste this into Claude&nbsp;Code</h2>
+      <div class="line"><code id="line">Install Blip for me: git clone https://github.com/AminAlam/Blip and follow its INSTALL.md step by step, asking me where it says to.</code><button class="btn primary" id="copy" type="button">Copy</button></div>
+      <p>It asks before it touches your Claude Code settings. The menu bar app needs macOS 14; Linux does without&nbsp;it. The phone app is early, and needs <a href="https://github.com/AminAlam/Blip/blob/main/docs/05-phone.md">a&nbsp;relay of your own</a>.</p>
+    </section>
+  </main>
+
+  <footer>
+    <p>Free and open source, under the AGPL-3.0. An unofficial project: Anthropic didn’t make it and doesn’t endorse&nbsp;it.</p>
+    <p><a href="https://github.com/AminAlam/Blip">Source code</a> <a href="https://github.com/AminAlam/Blip/blob/main/docs/05-phone.md#security">Security</a> <a href="app/">The phone app, full size</a> <a href="notices.txt">Notices</a></p>
+  </footer>
+
+  <div class="mail" id="mail" aria-hidden="true"><svg viewBox="0 0 48 34"><rect x="1.5" y="1.5" width="45" height="31" rx="6"/><path d="M3 5l18 14c2 1.5 4 1.5 6 0L45 5"/><circle cx="24" cy="20" r="6.5"/></svg></div>
+  <noscript><p class="noscript">Blip needs JavaScript to be alive. The <a href="https://github.com/AminAlam/Blip">README</a> doesn’t.</p></noscript>
+</body>
+</html>

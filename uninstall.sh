@@ -15,7 +15,7 @@ Removes Blip.
 Usage: ./uninstall.sh [options]
 
   --purge        also delete Blip's own settings (state.json), phone pairings
-                 (remote.json, remote-log.jsonl), usage history and log
+                 (remote.json, relay.json, remote-log.jsonl), usage history and log
   --keep-hooks   leave the hooks in ~/.claude/settings.json (to switch setups:
                  ./uninstall.sh --keep-hooks, then ./install.sh with the other one)
   --dry-run      show what would be removed; change nothing
@@ -24,8 +24,9 @@ Usage: ./uninstall.sh [options]
 Removes: the hooks (only ours, via bridge/install-hooks.js --uninstall, after a backup),
 ~/Applications/Blip.app and its login item, the launchd agent or systemd user
 service, and the bridge's copy. Keeps, unless --purge: Blip's state.json,
-usage.json, and remote.json with its log (phone pairings). The rest of ~/.claude/settings.json
-is never touched.
+usage.json, and remote.json with its log (phone pairings) and relay.json (where the relay is).
+The relay itself stays on your Cloudflare account: the end of the run says how to delete it.
+The rest of ~/.claude/settings.json is never touched.
 EOF
 }
 
@@ -45,15 +46,9 @@ trap 'rm -rf "$TMP"' EXIT
 
 # the port of the installed bridge service (or else the one our hooks report to), unless BUDDY_PORT
 # says otherwise
-if [ -z "${BUDDY_PORT:-}" ]; then
-  if [ -n "$PLIST" ] && [ -f "$PLIST" ]; then
-    PORT=$(plutil -extract EnvironmentVariables.BUDDY_PORT raw "$PLIST" 2>/dev/null || echo "$PORT")
-  elif [ -n "$UNIT" ] && [ -f "$UNIT" ]; then
-    PORT=$(sed -n 's/.*"BUDDY_PORT=\([0-9]*\)".*/\1/p' "$UNIT" | head -n 1); PORT=${PORT:-7337}
-  elif [ -f "$SETTINGS" ]; then
-    PORT=$(sed -n 's|.*--data-binary @- http://127\.0\.0\.1:\([0-9]*\)/hook.*|\1|p' "$SETTINGS" | head -n 1); PORT=${PORT:-7337}
-  fi
-fi
+[ -n "${BUDDY_PORT:-}" ] || PORT=$(installed_port)
+# the relay on Cloudflare, if phone access was set up: it isn't ours to delete, but say so at the end
+relay=$(sed -n 's/^  "relay": "wss:\/\/\([^"]*\)".*/\1/p' "$DATA/remote.json" 2>/dev/null | head -n 1 || true)
 
 echo "Blip: uninstalling."
 [ "$DRY" = 0 ] || echo "Dry run: nothing will be changed."
@@ -153,11 +148,12 @@ elif [ "$PURGE" = 1 ]; then
     ok "deleted, with Blip's settings and usage history (--purge)"
   fi
 else
+  # control.key only opens the running bridge's phone settings: the next bridge makes a new one
   if [ ! -e "$DATA/bridge" ] && [ ! -e "$DATA/node-path" ]; then ok "the bridge's copy is gone already"
-  elif [ "$DRY" = 1 ]; then would "delete the bridge's copy ($(tilde "$DATA/bridge")) and node-path"
-  else rm -rf "$DATA/bridge" "$DATA/bridge.new" "$DATA/node-path"; ok "deleted the bridge's copy"
+  elif [ "$DRY" = 1 ]; then would "delete the bridge's copy ($(tilde "$DATA/bridge")), node-path and control.key"
+  else rm -rf "$DATA/bridge" "$DATA/bridge.new" "$DATA/node-path" "$DATA/control.key"; ok "deleted the bridge's copy"
   fi
-  kept=$(cd "$DATA" 2>/dev/null && ls -A | grep -v -x -e bridge -e bridge.new -e node-path | tr '\n' ' ' || true)
+  kept=$(cd "$DATA" 2>/dev/null && ls -A | grep -v -x -e bridge -e bridge.new -e node-path -e control.key | tr '\n' ' ' || true)
   [ -z "$kept" ] || note "kept Blip's settings and history: $kept(./uninstall.sh --purge deletes them)"
 fi
 
@@ -177,6 +173,13 @@ backups=$({ ls "$SETTINGS".claude-buddy-backup-* 2>/dev/null || true; } | wc -l 
 if [ "$backups" != 0 ]; then
   note "kept: $backups backup(s) of settings.json, one from before each change: $(tilde "$SETTINGS").claude-buddy-backup-*"
   note "(the time in each name is UTC). Delete them once you don't need them."
+fi
+if [ -n "$relay" ]; then
+  note "your relay is still on Cloudflare, at https://$relay. If no other computer uses it, delete the Worker"
+  case "$relay" in
+    *.workers.dev) note "in the Cloudflare dashboard, or here: (cd relay && npm ci && npx wrangler delete --name ${relay%%.*})" ;;
+    *) note "in the Cloudflare dashboard." ;;
+  esac
 fi
 echo
 if [ "$hooks_left" = 1 ]; then

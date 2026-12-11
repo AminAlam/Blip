@@ -3,7 +3,8 @@
 //   cd relay && npm test
 //
 // Starts both on spare ports with throwaway state (never the user's bridge, settings or hooks),
-// pairs a phone, and checks approvals, questions, prompts, the desk winning a race, reconnects,
+// checks that nothing changes phone access without the local key, and that a phone gets nothing and
+// can do nothing until it's approved at the computer. Then it pairs one, and checks approvals, questions, prompts, the desk winning a race, reconnects,
 // replays and strangers. Then the web app's own code (app/core) pairs as a second phone, and a
 // pretend push service on this machine receives its notification: the test decrypts it as a
 // browser would and opens the seal as the app's service worker does. Then conversations, what
@@ -27,16 +28,17 @@ import { isRisky, isRiskyPath } from '../../bridge/remote.js';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RELAY_DIR = path.join(HERE, '..');
 const BRIDGE_DIR = path.join(HERE, '..', '..', 'bridge');
-// ports nobody is using: a fixed or random one can belong to another test, or to a bridge at work
+// free ones, from the system: other tests may run on this machine at the same time
 const freePort = () => new Promise((resolve, reject) => {
   const s = net.createServer().on('error', reject).listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
 });
 const RELAY_PORT = await freePort();
-const BRIDGE_PORT = await freePort();
+const BRIDGE_PORT = Number(process.env.BRIDGE_PORT) || await freePort();
 const PUSH_PORT = await freePort();
 const B = `http://127.0.0.1:${BRIDGE_PORT}`;
 // --swift <binary>: also run the app's own Swift core (ios/Tools/InteropTest.swift) as a second phone
 const SWIFT = process.argv.includes('--swift') ? process.argv[process.argv.indexOf('--swift') + 1] : null;
+const spacedCode = (c) => `${c.slice(0, 3)} ${c.slice(3)}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let failures = 0;
@@ -55,18 +57,27 @@ async function waitFor(fn, ms = 10000, what = 'condition') {
   throw new Error(`timed out waiting for ${what}`);
 }
 
-const post = (p, body) => fetch(`${B}${p}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+let KEY = '';   // the bridge's local key, as the menu bar app reads it
+const post = (p, body, key = KEY) => fetch(`${B}${p}`, { method: 'POST', headers: { 'content-type': 'application/json', ...(key ? { 'x-blip-key': key } : {}) }, body: JSON.stringify(body) })
   .then(async (r) => ({ status: r.status, body: await r.json().catch(() => null) }));
+const remote = async () => (await fetch(`${B}/api/remote`)).json();
+// the yes at the computer, for the phone that waits (as the app's dialog gives it)
+async function sayYes(what = 'a phone to ask') {
+  const p = await waitFor(async () => (await remote()).pending[0], 10000, what);
+  const r = await post('/api/remote/devices', { approve: p.id });
+  if (r.status !== 200) throw new Error(`approving failed: ${JSON.stringify(r.body)}`);
+  return p;
+}
 const hook = (ev) => post('/hook', { session_id: 's1', cwd: '/tmp/demo', ...ev });
 
 // A phone, as the app does it: pairs or reconnects, then talks sealed JSON.
-function phone(link, { keys = e2e.keyPair(), pair = true, id: asId = null, token = null } = {}) {
+function phone(link, { keys = e2e.keyPair(), pair = true, id: asId = null, token = null, name = 'Test iPhone', push = null } = {}) {
   const info = JSON.parse(e2e.unb64u(link.replace('agentbuddy://pair/', '')).toString());
   const id = asId || e2e.deviceId(keys.pub);
   const room = e2e.roomId(e2e.unb64u(info.k));
   const auth = token || e2e.phoneToken(keys, e2e.unb64u(info.m));
   const ws = new WebSocket(`${info.r}/v1/rooms/${room}/ws?role=phone&id=${id}`, ['agentbuddy.v1', `key.${info.k}`, `auth.${auth}`]);
-  const me = { id, keys, info, ws, channel: null, states: [], acks: new Map(), errors: [], relay: [], n: 1, raw: [] };
+  const me = { id, keys, info, ws, channel: null, states: [], acks: new Map(), errors: [], relay: [], n: 1, raw: [], pending: [], got: [] };
   const hs = e2e.initiate(keys, e2e.unb64u(info.m), { pair });
   me.ready = new Promise((resolve, reject) => {
     ws.onopen = () => ws.send(JSON.stringify({ to: 'mac', d: hs.hs1 }));
@@ -81,12 +92,14 @@ function phone(link, { keys = e2e.keyPair(), pair = true, id: asId = null, token
         const r = hs.finish(d, pair ? e2e.unb64u(info.s) : null);
         me.channel = r.channel;
         me.welcome = r.welcome;
-        me.send({ t: 'hello', name: 'Test iPhone' });
+        me.send({ t: 'hello', name, ...(push ? { push } : {}) });
         resolve(me);
         return;
       }
       if (d.t === 'x') {
         const msg = me.channel.unwrap(d);
+        me.got.push(msg.t);
+        if (msg.t === 'pending') me.pending.push(msg);
         if (msg.t === 'state') me.states.push(msg);
         if (msg.t === 'ack') me.acks.set(msg.n, msg);
       }
@@ -116,6 +129,44 @@ function phone(link, { keys = e2e.keyPair(), pair = true, id: asId = null, token
 // The web app's core, as the page and its service worker load it: classic scripts on `Blip`
 for (const f of ['e2e.js', 'link.js']) vm.runInThisContext(readFileSync(path.join(RELAY_DIR, 'app', 'core', f), 'utf8'), { filename: f });
 const { Blip } = globalThis;
+
+// bridge/pair.js, run as in a terminal: what it printed, its QR codes read with the web app's own
+// reader, and what to type
+vm.runInThisContext(readFileSync(path.join(RELAY_DIR, 'app', 'vendor', 'jsQR.js'), 'utf8'), { filename: 'jsQR.js' });
+function readCodes(out) {
+  const codes = [];
+  let rows = [];
+  for (const line of [...out.split('\n'), '']) {
+    if (!line.includes('\u2580')) {
+      if (rows.length) {
+        const n = rows.length;
+        const scale = 4;
+        const px = new Uint8ClampedArray(n * n * scale * scale * 4).fill(255);
+        for (let y = 0; y < n * scale; y++) for (let x = 0; x < n * scale; x++) if (rows[Math.floor(y / scale)][Math.floor(x / scale)]) px.fill(0, (y * n * scale + x) * 4, (y * n * scale + x) * 4 + 3);
+        codes.push(globalThis.jsQR(px, n * scale, n * scale, { inversionAttempts: 'dontInvert' })?.data || '');
+        rows = [];
+      }
+      continue;
+    }
+    const [top, bottom] = [[], []];
+    let [a, b] = [0, 0];
+    for (const m of line.matchAll(/\x1b\[38;5;(\d+);48;5;(\d+)m|(\u2580)/g)) {
+      if (m[3]) { top.push(a); bottom.push(b); } else { a = m[1] === '16'; b = m[2] === '16'; }
+    }
+    rows.push(top);
+    if (rows.length < top.length) rows.push(bottom);   // an odd number of rows: the last one is half empty
+  }
+  return codes;
+}
+function terminalPair(args = [], env = {}) {
+  const p = spawn(process.execPath, [path.join(BRIDGE_DIR, 'pair.js'), ...args], { env: { ...process.env, HOME: tmp, BUDDY_PORT: String(BRIDGE_PORT), BUDDY_STATE_FILE: path.join(tmp, 'state.json'), ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
+  p.out = '';
+  p.stdout.on('data', (d) => { p.out += d; });
+  p.stderr.on('data', (d) => { p.out += d; });
+  p.done = new Promise((resolve) => { p.on('exit', resolve); });
+  p.until = (re) => waitFor(() => re.test(p.out), 15000, `pair.js to say ${re}\n${p.out}`);
+  return p;
+}
 
 // A pretend push service (as Apple's, Google's or Mozilla's would be), and a browser's subscription
 // to it: the relay may send here only because the test turns WEB_PUSH_TEST_ENDPOINTS on.
@@ -257,19 +308,39 @@ await copyFile(path.join(BRIDGE_DIR, 'web-app.json'), webApp);
 
 const startRelay = () => start(path.join(RELAY_DIR, 'node_modules', '.bin', 'wrangler'),
   ['dev', '--port', String(RELAY_PORT), '--ip', '127.0.0.1', '--persist-to', path.join(tmp, 'wrangler'), '--var', 'WEB_PUSH_TEST_ENDPOINTS:1'], { cwd: RELAY_DIR }, 'relay');
-const startBridge = () => start(process.execPath, ['server.js'], {
+const startBridge = (more = {}) => start(process.execPath, ['server.js'], {
   cwd: BRIDGE_DIR,
   env: { ...process.env, BUDDY_PORT: String(BRIDGE_PORT), BUDDY_DEVICE: 'off', BUDDY_USAGE_REFRESH: 'off', BUDDY_STATE_FILE: path.join(tmp, 'state.json'),
     BUDDY_RELAY: `ws://127.0.0.1:${RELAY_PORT}`, CLAUDE_CONFIG_DIR: claudeDir, HOME: tmp,
-    BUDDY_CLAUDE: path.join(bin, 'claude'), BUDDY_CAFFEINATE: path.join(bin, 'caffeinate'), BUDDY_WEB_APP: webApp, TMPDIR: tmp },
+    BUDDY_CLAUDE: path.join(bin, 'claude'), BUDDY_CAFFEINATE: path.join(bin, 'caffeinate'), BUDDY_WEB_APP: webApp, TMPDIR: tmp, ...more },
 }, 'bridge');
 let relay = startRelay();
 let bridge = startBridge();
+const bridgeUp = () => waitFor(() => fetch(`${B}/api/remote`).then((r) => r.ok).catch(() => false), 15000, 'the bridge');
+const linkUp = () => waitFor(async () => (await remote()).online, 10000, 'the relay link');
 const stopped = async (p, sig) => { p.stopping = true; const gone = new Promise((resolve) => p.on('exit', resolve)); p.kill(sig); await gone; };
 
 try {
   await waitFor(() => fetch(`http://127.0.0.1:${RELAY_PORT}/health`).then((r) => r.ok).catch(() => false), 60000, 'the relay');
-  await waitFor(() => fetch(`${B}/api/remote`).then((r) => r.ok).catch(() => false), 15000, 'the bridge');
+  await bridgeUp();
+
+  // the local key: in a file only this user can read
+  const keyPath = path.join(tmp, 'control.key');
+  KEY = readFileSync(keyPath, 'utf8').trim();
+  ok(/^[0-9a-f]{64}$/.test(KEY) && (statSync(keyPath).mode & 0o777) === 0o600, 'the bridge writes its local key, readable by its user alone');
+
+  // without it, nothing about phone access changes
+  const untouched = JSON.stringify(await remote());
+  const evil = { enabled: true, relay: 'wss://evil.example.com', conversations: true, startSessions: true };
+  const tries = [];
+  for (const key of ['', 'x', '0'.repeat(64), KEY.slice(0, 63), `${KEY}0`, KEY.toUpperCase() === KEY ? 'x' : KEY.toUpperCase()]) {
+    for (const [p, body] of [['/api/remote', evil], ['/api/remote/pair', {}], ['/api/remote/devices', { approve: 'AAAAAAAAAAAAAAAA' }], ['/api/remote/devices', { remove: 'AAAAAAAAAAAAAAAA' }], ['/api/remote/check', {}], ['/api/remote/', evil]]) {
+      tries.push((await post(p, body, key)).status);
+    }
+  }
+  ok(tries.length === 36 && tries.every((x) => x === 403), 'without the local key, or with a wrong one, every POST to the remote API gets 403');
+  ok((await fetch(`${B}/api/remote?key=${KEY}`, { method: 'POST', body: JSON.stringify({ ...evil, key: KEY }) })).status === 403, 'and the key counts only in its header');
+  ok(JSON.stringify(await remote()) === untouched && !existsSync(path.join(tmp, 'remote.json')), 'and nothing changed');
 
   // off by default: the hook answers at once, with no decision
   let t = Date.now();
@@ -281,7 +352,7 @@ try {
 
   r = await post('/api/remote', { enabled: true });
   ok(r.body?.enabled === true, 'remote control on');
-  await waitFor(async () => (await (await fetch(`${B}/api/remote`)).json()).online, 10000, 'the relay link');
+  await linkUp();
   ok(true, 'the bridge reached the relay');
 
   // nobody paired yet: still no holding
@@ -298,11 +369,60 @@ try {
   stranger.close();
 
   const keys = e2e.keyPair();
-  const p1 = await phone(link, { keys }).ready;
-  ok(p1.welcome?.mac, `paired, the Mac says it is "${p1.welcome?.mac}"`);
-  await waitFor(() => p1.states.length, 5000, 'the first state');
-  ok(Array.isArray(p1.last().sessions), 'state arrives');
-  let st = await (await fetch(`${B}/api/remote`)).json();
+  const a1 = await phone(link, { keys }).ready;
+  ok(a1.welcome?.mac, `the code is good, the Mac says it is "${a1.welcome?.mac}"`);
+
+  // it waits for a yes at the computer: until then it gets nothing, and everything it asks is refused
+  await waitFor(() => a1.pending.length, 5000, 'the Mac to say it waits');
+  let st = await remote();
+  ok(st.devices.length === 0 && st.pending.length === 1 && st.pending[0].id === a1.id && st.pending[0].name === 'Test iPhone' && st.pairing === null, 'a phone that scanned the code waits, and is no device yet');
+  ok(st.pending[0].code === e2e.pairCode(keys.pub, e2e.unb64u(a1.info.m)), `both ends work out the same six digits (${st.pending[0].code})`);
+  ok(!JSON.stringify(a1.pending).includes(st.pending[0].code), 'the Mac never sends them');
+  ok((await (await fetch(`${B}/api/state`)).json()).remote.pending[0]?.id === a1.id, 'the menu bar app hears of it');
+  const refusedAll = [];
+  for (const m of [{ t: 'get' }, { t: 'ping' }, { t: 'prompt', session: 's1', text: 'let me in' }, { t: 'decide', id: 'x', behavior: 'allow' }, { t: 'push', web: { endpoint: 'https://web.push.apple.com/x' } },
+    { t: 'visible', on: true }, { t: 'screen', on: true }, { t: 'note', title: 'hi', text: 'hi' }, { t: 'show', mode: 'clock' }, { t: 'away', on: true }, { t: 'prefs', done: false },
+    { t: 'challenge', purpose: 'decide', ref: 'x' }, { t: 'digest', since: 0 }, { t: 'history', session: 's1' }, { t: 'start', cwd: '/tmp', prompt: 'x' }, { t: 'stop', session: 's1' }, { t: 'hello', name: 'again' }]) {
+    refusedAll.push(await a1.ask(m));
+  }
+  ok(refusedAll.every((a) => a.ok === false && /waiting for a yes/i.test(a.error) && Object.keys(a).sort().join() === 'error,n,ok,t'), `everything it asks is refused (${refusedAll.length} kinds of message)`);
+  await hook({ hook_event_name: 'SessionStart' });
+  await hook({ hook_event_name: 'UserPromptSubmit', prompt: 'a secret prompt' });
+  t = Date.now();
+  r = await post('/hook/permission', { hook_event_name: 'PermissionRequest', session_id: 's1', tool_name: 'Bash', tool_input: { command: 'ls' } });
+  ok(JSON.stringify(r.body) === '{}' && Date.now() - t < 1000, "no request waits on a phone that isn't paired");
+  await sleep(600);
+  ok(a1.states.length === 0 && a1.got.every((x) => x === 'pending' || x === 'ack') && inboxLines.length === 0, `it was sent nothing but "wait" and "no" (${[...new Set(a1.got)].join(', ')})`);
+  ok((await (await fetch(`${B}/api/state`)).json()).away.on === false && (await (await fetch(`${B}/api/state`)).json()).settings.mode === 'auto', 'and it changed nothing');
+
+  // the yes needs the key, and the right phone
+  ok((await post('/api/remote/devices', { approve: a1.id }, '')).status === 403 && (await remote()).devices.length === 0, 'a yes without the local key is refused');
+  ok((await post('/api/remote/devices', { approve: 'AAAAAAAAAAAAAAAA' })).status === 400 && (await remote()).pending.length === 1, 'a yes to another phone changes nothing');
+
+  // a second phone with the same code, while the first waits
+  const second = phone(link, { name: 'Second' });
+  await second.ready.catch(() => {});
+  ok(second.errors.includes('pairing-closed') && (await remote()).pending[0]?.id === a1.id, 'a second phone with the same code is turned away, and the first still waits');
+  second.close();
+
+  // it loses the connection while it waits, and comes back: still waiting, with or without the secret
+  const b1 = await phone(link, { keys, pair: false }).ready;
+  await waitFor(() => b1.pending.length, 5000, 'the wait, again');
+  const b2 = await phone(link, { keys, pair: true }).ready;
+  await waitFor(() => b2.pending.length, 5000, 'the wait, once more');
+  ok(b1.states.length + b2.states.length === 0 && (await remote()).pending.length === 1 && (await remote()).devices.length === 0, 'coming back changes nothing: it still waits');
+  ok(b2.pending[0].expiresAt === a1.pending[0].expiresAt, 'and its time is not extended');
+
+  // yes
+  r = await post('/api/remote/devices', { approve: a1.id });
+  ok(r.status === 200 && r.body.pending.length === 0 && r.body.devices.length === 1, 'a yes at the computer pairs it');
+  await waitFor(() => b2.states.length, 5000, 'the first state');
+  ok(Array.isArray(b2.last().sessions) && b2.last().sessions.some((s) => s.id === 's1'), 'state arrives, at once');
+  ok((await post('/api/remote/devices', { approve: a1.id })).status === 400, 'a second yes finds nobody waiting');
+  b2.close();
+  const p1 = await phone(link, { keys, pair: false }).ready;
+  await waitFor(() => p1.states.length, 5000, 'the state after the yes');
+  st = await remote();
   ok(st.devices.length === 1 && st.devices[0].name === 'Test iPhone' && st.pairing === null, 'one device, and the QR code is used up');
   ok(st.devices[0].code === e2e.pairCode(keys.pub, e2e.unb64u(p1.info.m)), `both ends show the same pairing code (${st.devices[0].code})`);
 
@@ -582,8 +702,20 @@ try {
   ok(/expired/.test(expired), 'the web app turns down an expired code');
   const sub = { web: { endpoint: `http://127.0.0.1:${PUSH_PORT}/push/sub1`, p256dh: e2e.b64u(browser.getPublicKey()), auth: e2e.b64u(browserAuth) } };
   const w = await webPhone(link3, { push: sub });
+  await waitFor(() => w.link.phase === 'waiting' || w.link.phase === 'failed', 10000, 'the web app to wait');
+  st = await remote();
+  ok(w.link.phase === 'waiting' && w.link.isWaiting && w.link.waitUntil > Date.now() + 60_000 && !w.link.state, `the web app waits for a yes (${w.link.phase} ${w.link.error})`);
+  ok(st.pending[0]?.code === await w.link.pairCode() && st.pending[0].name === 'Test web app', `with the same six digits as the Mac (${st.pending[0]?.code})`);
+  ok(/Not connected/.test(await w.link.ask({ t: 'ping' }).then(() => '', (e) => e.message)), 'and asks for nothing meanwhile');
+  // its relay connection drops, as when a phone sleeps: it comes back with its key alone, and waits on
+  w.link.ws.close();
+  w.link.lost({ code: 1006 });
+  ok(w.link.phase === 'connecting', 'a lost connection while it waits is not a failed pairing');
+  await waitFor(() => w.link.phase === 'waiting', 10000, 'the web app to wait again');
+  ok((await remote()).pending.length === 1, 'it comes back and waits on');
+  await sayYes();
   await Promise.race([w.link.paired, sleep(10000)]);
-  ok(w.link.phase === 'ready', `the web app pairs (${w.link.phase} ${w.link.error})`);
+  ok(w.link.phase === 'ready', `after the yes the web app is paired (${w.link.phase} ${w.link.error})`);
   await waitFor(() => w.link.state, 5000, 'the web app\'s first state');
   st = await (await fetch(`${B}/api/remote`)).json();
   const wdev = st.devices.find((d) => d.name === 'Test web app');
@@ -615,6 +747,114 @@ try {
   await w.link.send('from the web app', 's1');
   await waitFor(() => inboxLines.some((l) => JSON.parse(l).message.content === 'from the web app'), 3000, 'the web prompt');
   ok(true, 'its message reaches the session\'s inbox');
+
+  // ---- another phone asks while this one is paired: it hears nothing, by the relay or by push
+  const newCode = async () => (await post('/api/remote/pair', {})).body.link;
+  const guestSub = { web: { ...sub.web, endpoint: `http://127.0.0.1:${PUSH_PORT}/push/guest` } };
+  const g = await phone(await newCode(), { name: 'Not\u202Emine\u001b[2J\n 123456', push: guestSub }).ready;
+  await waitFor(() => g.pending.length, 5000, 'the guest to wait');
+  ok((await remote()).pending[0].name === 'Notmine[2J 123456', `a name can't hide anything: ${JSON.stringify((await remote()).pending[0].name)}`);
+  pushed.length = 0;
+  h = post('/hook/permission', { hook_event_name: 'PermissionRequest', session_id: 's1', cwd: '/tmp/demo', tool_name: 'Bash', tool_input: { command: 'npm run guest' } });
+  const greq = await waitFor(() => w.link.state?.requests?.find((x) => x.command === 'npm run guest'), 5000, 'the request on the paired phone');
+  await waitFor(() => pushed.length, 10000, 'the paired phone\'s notification');
+  ok((await g.ask({ t: 'decide', id: greq.id, behavior: 'allow' })).ok === false, "a waiting phone can't allow a request, even one it knows the id of");
+  await w.link.deny(greq);
+  ok((await h).body.hookSpecificOutput.decision.behavior === 'deny', 'the paired one answers it');
+  await sleep(800);
+  ok(pushed.length > 0 && pushed.every((x) => x.url === '/push/sub1') && g.states.length === 0 && g.got.every((x) => x === 'pending' || x === 'ack'), `no state and no notification reached the waiting phone (pushes: ${pushed.map((x) => x.url).join(' ')})`);
+
+  // no
+  r = await post('/api/remote/devices', { remove: g.id });
+  ok(r.status === 200 && r.body.pending.length === 0 && r.body.devices.length === 1, 'a no at the computer');
+  await waitFor(() => g.errors.includes('removed') || g.ws.readyState === 3, 3000, 'the guest to be told');
+  ok(g.states.length === 0, 'the phone is told, and never got anything');
+  const g2 = phone(link3, { keys: g.keys, pair: false });
+  ok(await g2.ready.then(() => false, () => true) && !g2.channel, "its key doesn't get in afterwards");
+  const g3 = await webPhone(await newCode());
+  await waitFor(() => g3.link.phase === 'waiting', 10000, 'a web app to wait');
+  await post('/api/remote/devices', { remove: (await remote()).pending[0].id });
+  await waitFor(() => g3.link.phase === 'failed', 5000, 'the web app to hear no');
+  ok(/turned this phone down/.test(g3.link.error) && !g3.link.state, `the web app says so: ${g3.link.error}`);
+
+  // a new code while a phone waits: that one came with the old code, and is turned away
+  const g4 = await phone(await newCode()).ready;
+  await waitFor(() => g4.pending.length, 5000, 'one more to wait');
+  const g5 = phone(await newCode());
+  await waitFor(() => g4.errors.includes('removed'), 3000, 'the older one to be turned away');
+  await g5.ready;
+  await waitFor(() => g5.pending.length, 5000, 'the newer one to wait');
+  st = await remote();
+  ok(st.pending.length === 1 && st.pending[0].id === g5.id, 'a new code turns away the phone that still waited with the old one');
+  g4.close();
+
+  // approved while its connection was down: it hears when it's back, with the code's secret or without
+  g5.close();
+  await waitFor(async () => (await remote()).pending[0]?.online === false, 5000, 'it to be away');
+  await sayYes();
+  const g6 = await phone(`agentbuddy://pair/${e2e.b64u(Buffer.from(JSON.stringify({ ...g5.info })))}`, { keys: g5.keys, pair: true }).ready;
+  await waitFor(() => g6.states.length, 5000, 'its first state');
+  ok(g6.pending.length === 0, 'a phone approved while it was away finds itself paired when it comes back');
+  await post('/api/remote/devices', { remove: g5.id });
+  g6.close();
+
+  // ---- from a terminal: bridge/pair.js
+  let pj = terminalPair([], { BUDDY_STATE_FILE: path.join(tmp, 'elsewhere', 'state.json') });
+  ok(await pj.done === 1 && /local key/.test(pj.out) && (await remote()).pairing === null, 'pair.js without the local key says what it needs, and opens nothing');
+  pj = terminalPair();
+  await pj.until(/Press Return/);
+  ok(readCodes(pj.out)[0] === `${R}/` && (await remote()).pairing === null, "pair.js shows the app's address as a QR code that reads");
+  pj.stdin.write('\n');
+  await pj.until(/Waiting for a phone/);
+  const shown = readCodes(pj.out)[1];
+  ok(shown?.startsWith('agentbuddy://pair/') && pj.out.split('\n').every((l) => (l.match(/\u2580/g) || []).length <= 80), 'then the pairing code, narrow enough for 80 columns');
+  const t1 = await webPhone(shown);
+  await pj.until(/Pair it\?/);
+  await waitFor(() => t1.link.phase === 'waiting', 5000, 'the phone to wait');
+  ok(pj.out.includes(spacedCode(await t1.link.pairCode())) && pj.out.includes('"Test web app" asks to pair'), 'it shows the six digits the phone shows');
+  pj.stdin.write('n\n');
+  ok(await pj.done === 1 && /Not paired/.test(pj.out), 'no: not paired');
+  await waitFor(() => t1.link.phase === 'failed', 5000, 'the phone to hear no');
+  pj = terminalPair(['--link']);
+  await pj.until(/Press Return/);
+  pj.stdin.write('\n');
+  await pj.until(/Waiting for a phone/);
+  const t2 = await webPhone(/agentbuddy:\S+/.exec(pj.out)[0]);
+  await pj.until(/Pair it\?/);
+  ok((await remote()).devices.length === 1, 'nothing is paired before the yes');
+  pj.stdin.write('y\n');
+  ok(await pj.done === 0 && /Paired\./.test(pj.out), 'yes: paired');
+  await Promise.race([t2.link.paired, sleep(5000)]);
+  ok(t2.link.phase === 'ready' && (await remote()).devices.length === 2, 'and the phone is in');
+  t2.link.close();
+  await post('/api/remote/devices', { remove: await Blip.e2e.deviceId(t2.key.pub) });
+  // stopped while it asks, or with nothing more to read: that's a no
+  for (const how of ['Ctrl-C', 'the end of its input']) {
+    pj = terminalPair(['--link']);
+    await pj.until(/Press Return/);
+    pj.stdin.write('\n');
+    await pj.until(/Waiting for a phone/);
+    const t3 = await webPhone(/agentbuddy:\S+/.exec(pj.out)[0]);
+    await pj.until(/Pair it\?/);
+    if (how === 'Ctrl-C') pj.kill('SIGINT'); else pj.stdin.end();
+    ok(await pj.done !== 0 && (await remote()).pending.length === 0 && (await remote()).devices.length === 1, `${how} while it asks is a no`);
+    await waitFor(() => t3.link.phase === 'failed', 5000, 'the phone to hear no');
+  }
+  // answered in the menu bar app meanwhile
+  pj = terminalPair(['--link']);
+  await pj.until(/Press Return/);
+  pj.stdin.write('\n');
+  await pj.until(/Waiting for a phone/);
+  const t4 = await webPhone(/agentbuddy:\S+/.exec(pj.out)[0]);
+  await pj.until(/Pair it\?/);
+  await sayYes();
+  ok(await pj.done === 0 && /Paired\./.test(pj.out), 'a yes in the menu bar app ends its question');
+  await Promise.race([t4.link.paired, sleep(5000)]);
+  t4.link.close();
+  await post('/api/remote/devices', { remove: await Blip.e2e.deviceId(t4.key.pub) });
+
+  const record = readFileSync(path.join(tmp, 'remote-log.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  ok(record.some((x) => x.what === 'pairing-refused' && x.device === g.id && x.why === 'refused') && record.some((x) => x.what === 'paired' && x.device === g5.id), 'each yes and no is in remote-log.jsonl');
 
   // the subscription changes, or goes: the bridge follows
   await w.link.updatePush(null);
@@ -1102,6 +1342,7 @@ try {
   if (SWIFT) {
     const { link: link2 } = (await post('/api/remote/pair', {})).body;
     const before = inboxLines.length;
+    let asked = 0;
     const sw = spawn(SWIFT, [link2, B], { stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '';
     sw.stderr.on('data', (d) => { out += d; });
@@ -1109,6 +1350,13 @@ try {
       out += d;
       for (const l of String(d).split('\n')) {
         if (l.startsWith('ok  ') || l.startsWith('FAIL')) console.log(l);
+        const ask = /^WAITING (\S+) (\d{6})/.exec(l);
+        if (ask) {
+          const p = (await remote()).pending[0];
+          ok(p?.id === ask[1] && p.code === ask[2] && p.name === 'Swift iPhone' && !(await remote()).devices.some((x) => x.id === p.id), `swift: the Mac asks about it, with the same six digits (${ask[2]})`);
+          await post('/api/remote/devices', { [asked++ ? 'approve' : 'remove']: p.id });   // no first, then yes
+        }
+        if (l === 'AGAIN') sw.stdin.write(`LINK ${await newCode()}\n`);
         const m = /^DEVICE (\S+) (\d{6})/.exec(l);
         if (m) {
           const cfg = JSON.parse(await (await import('node:fs/promises')).readFile(path.join(tmp, 'remote.json'), 'utf8'));
@@ -1125,6 +1373,37 @@ try {
     await waitFor(() => inboxLines.slice(before).some((l) => JSON.parse(l).message.content === 'hello from swift'), 3000, 'the Swift prompt');
     ok(true, 'the Swift phone\'s prompt reaches the inbox');
   }
+
+  // ---- the bridge starts again: who was paired still is, who was waiting isn't
+  const w4 = await webPhone(link3, { key: w.key });
+  await w4.link.ready(10000);
+  const g7 = await webPhone(await newCode());
+  await waitFor(() => g7.link.phase === 'waiting', 10000, 'a web app to wait');
+  const pairedBefore = (await remote()).devices.map((d) => d.id).join();
+  bridge.stopping = true;
+  bridge.kill();
+  await waitFor(() => bridge.exitCode !== null || bridge.signalCode !== null, 5000, 'the bridge to stop');
+  bridge = startBridge({ BUDDY_APPROVE_MS: '1500' });   // and waits a short time for a yes, for the next check
+  await bridgeUp();
+  ok(readFileSync(keyPath, 'utf8').trim() === KEY, 'a restarted bridge keeps its local key');
+  await linkUp();
+  st = await remote();
+  ok(st.devices.map((d) => d.id).join() === pairedBefore && st.pending.length === 0 && st.pairing === null, 'the paired phones stay paired; the waiting one is forgotten');
+  await waitFor(() => w4.link.phase === 'ready' && w4.link.channel, 15000, 'the paired web app to come back');
+  ok((await w4.link.ask({ t: 'ping' })).ok, 'a paired phone carries on, with nothing to approve');
+  await waitFor(() => g7.link.phase === 'failed', 15000, 'the waiting one to hear');
+  ok(/wasn't paired/.test(g7.link.error), `and the waiting one is told to start over: ${g7.link.error}`);
+
+  // nobody answers
+  const g8 = await phone(await newCode()).ready;
+  await waitFor(() => g8.pending.length, 5000, 'the wait');
+  ok(g8.pending[0].expiresAt - g8.pending[0].now <= 1500, 'a phone waits only so long');
+  await waitFor(() => g8.errors.includes('pairing-closed'), 5000, 'the time to run out');
+  st = await remote();
+  ok(st.pending.length === 0 && !st.devices.some((d) => d.id === g8.id) && g8.states.length === 0, 'when nobody says yes in time, it is turned away with nothing');
+  ok((await post('/api/remote/devices', { approve: g8.id })).status === 400 && (await remote()).devices.length === st.devices.length, 'and a yes after that comes too late');
+  g8.close();
+  w4.link.close();
 
   // off: held requests are released at once
   r = await post('/api/remote', { enabled: false });

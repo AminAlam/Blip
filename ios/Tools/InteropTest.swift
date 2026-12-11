@@ -1,6 +1,7 @@
 // The app's own Core (E2E, MacLink, AppModel), compiled for the Mac, against a real bridge and relay.
 // relay/test/e2e.test.mjs runs it with --swift: it passes a fresh pairing link and the bridge's
-// address, and checks the prompt that arrives in its stand-in inbox.
+// address, says no to the first pairing and yes to the second (its link comes on standard input), and
+// checks the prompt that arrives in its stand-in inbox.
 //
 //   swiftc -parse-as-library ios/AgentBuddy/Core/*.swift ios/Tools/InteropTest.swift -o build/ios/interop
 
@@ -53,7 +54,28 @@ struct InteropTest {
       model.activate()
       model.pair(with: linkText)
       ok(model.pairingError == nil, "the link parses")
+
+      // scanned: it waits for a yes at the Mac, with nothing but six digits to show. This time: no
+      try await wait("the Mac to ask", 15) { model.pairingLink?.phase == .waiting }
+      let first = model.pairingLink!
+      ok(model.links.isEmpty && first.state == nil && first.isWaiting && first.waitUntil! > Date(), "it waits for a yes, and isn't paired yet")
+      do { try await first.ask(["t": "get"]); ok(false, "it asks for nothing meanwhile") } catch { ok(true, "it asks for nothing meanwhile") }
+      print("WAITING \(E2E.deviceId(try first.pairing.deviceKey().publicKey)) \(first.pairCode)")
+      fflush(stdout)
+      try await wait("the no") { if case .failed = first.phase { return true } else { return false } }
+      if case let .failed(why) = first.phase { ok(why.contains("turned this phone down") && model.links.isEmpty, "a no at the Mac: \(why)") }
+
+      // a new code, and a yes
+      print("AGAIN")
+      fflush(stdout)
+      guard let second = readLine(), second.hasPrefix("LINK ") else { ok(false, "a second link"); exit(1) }
+      model.pair(with: String(second.dropFirst(5)))
+      try await wait("the Mac to ask again", 15) { model.pairingLink?.phase == .waiting }
+      let waiting = model.pairingLink!
+      print("WAITING \(E2E.deviceId(try waiting.pairing.deviceKey().publicKey)) \(waiting.pairCode)")
+      fflush(stdout)
       try await wait("pairing", 15) { model.links.count == 1 }
+      ok(model.justPaired === waiting && model.pairingLink == nil && !waiting.isWaiting, "a yes at the Mac pairs it")
       let link = model.links[0]
       ok(link.phase == .ready, "paired and ready (key in the Secure Enclave: \(link.pairing.secureEnclave))")
       try await wait("state") { link.state?.sessions.contains { $0.id == "s1" } == true }

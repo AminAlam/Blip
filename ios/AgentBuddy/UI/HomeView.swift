@@ -182,6 +182,7 @@ struct MacChip: View {
     case .idle: "paused"
     case .connecting: "connecting"
     case .handshaking: "saying hello"
+    case .waiting: "waiting for a yes on the Mac"
     case .macAway: "asleep or offline"
     case .failed: "can't connect"
     case .removed: "removed this phone"

@@ -14,6 +14,10 @@ and fonts; you build that one yourself from their sources.
 | [ArduinoJson](https://github.com/bblanchon/ArduinoJson) | reading the bridge's messages | MIT (below) |
 | [wasi-libc](https://github.com/WebAssembly/wasi-libc), from the [WASI SDK](https://github.com/WebAssembly/wasi-sdk) | the C library (text formatting, memory) | Apache-2.0 WITH LLVM-exception, Apache-2.0 or MIT; its musl parts MIT (below) |
 
+The public page (`site/`, see `docs/site.md`) also serves a subset of the
+[Nunito](https://github.com/googlefonts/nunito) font, Copyright 2014 The Nunito Project Authors,
+under the SIL Open Font License 1.1. The license is next to it, in `site/fonts/OFL.txt`.
+
 ## U8g2
 
 ```

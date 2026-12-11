@@ -62,6 +62,7 @@ async function findKey() {
 }
 
 const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: Boolean(process.stdin.isTTY && process.stdout.isTTY) });
+rl.setPrompt('');   // it redraws its prompt when the window changes size: none, outside a question
 let ended = false;
 rl.on('close', () => { ended = true; });
 

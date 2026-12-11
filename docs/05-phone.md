@@ -206,9 +206,20 @@ only its default.
 
 **Why 12.** It covers an evening and a night. Nothing we measured changed with the length of the wait:
 one local connection stays open, with nothing sent on it. But the longest wait we have measured is
-shorter than the limit:
+70 minutes, so the rest of the 12 hours is what the settings say, not what we have seen. Measured with
+Claude Code 2.1.339 on macOS, each answered from a paired (scripted) phone:
 
-<!-- waits -->
+| Waited | What | Claude Code |
+|---|---|---|
+| 15 min | an approval, and a question | in a terminal |
+| 51 min | an approval, with the hook as the installer writes it | in a terminal |
+| 65 min | an approval, and a question | in a terminal |
+| 70 min | an approval | driven over the protocol the VS Code extension uses (not the extension itself) |
+
+Every answer reached Claude Code, which carried on within about a second. In the 65 and 70 minute
+waits the phone was away for the last 48 minutes, until it answered, and the hook's connection was the
+same one throughout, with not a byte on it after the request. All but the 51 minute one ran on a copy of the bridge made to
+hold longer, before the limit was chosen.
 
 A request gets less than 12 hours when:
 - **the hook is from an earlier version of Blip:** ten minutes (590 seconds). `node
@@ -225,7 +236,7 @@ A request gets less than 12 hours when:
 |---|---|---|
 | Answered at the Mac | Settled by whichever answer came first | The card goes. Its notification says "Answered at your Mac" |
 | The relay or the internet goes away | Keeps waiting, and so does one asked meanwhile | "Asleep or offline", and no card, since it couldn't be answered. When the link is back: what still waits, with a notification for what was asked meanwhile |
-| The link dies without a word (another network, the Mac slept) | Keeps waiting | The bridge notices within a minute and a half, when the relay's `pong` stays out, and connects again |
+| The link dies without a word (another network, the Mac slept) | Keeps waiting | The bridge notices within a minute and a half, when the relay's `pong` stays out, and connects again (measured with the relay frozen: 65 seconds) |
 | The bridge stops or starts again | Can no longer be answered from a phone: Claude Code's connection went with the bridge, and it asks only once. Its dialog on the Mac carries on | The card goes, its notification says so, and the session shows **at the Mac**, with the reason |
 | It runs out | No decision: the dialog on the Mac carries on | The same |
 | The Mac sleeps | Not tested. The phone can't reach a sleeping Mac | "Asleep or offline". **Keep This Mac Awake While Claude Works** counts a request that waits on a phone as work |

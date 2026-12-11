@@ -13,6 +13,9 @@
   const VERSION = 'web 1';
   const DOCS = 'https://github.com/AminAlam/Blip/blob/main/docs/05-phone.md';
   const SOURCE = 'https://github.com/AminAlam/Blip';
+  // set by the public page (site/), which shows this app with its pretend Mac and nothing else: no
+  // pairing, no service worker, nothing kept or sent. { home: where its banner's link leads, or null }
+  const showcase = Blip.showcase || null;
 
   const ua = navigator.userAgent;
   const isIOS = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -231,7 +234,7 @@
     const m = /^\/s\/([^/]+)\/([^/]+)(?:\/(changes))?$/.exec(p);
     if (m) return { name: 'session', mac: decodeURIComponent(m[1]), id: decodeURIComponent(m[2]), tab: m[3] || 'chat' };
     if (p === '/settings') return { name: 'settings' };
-    if (p === '/pair') return { name: 'pair' };
+    if (p === '/pair' && !showcase) return { name: 'pair' };
     if (p === '/new') return { name: 'new' };
     if (p === '/search') return { name: 'search' };
     if (p === '/digest') return { name: 'digest' };
@@ -350,7 +353,7 @@
       title: 'Blip',
       right: h('a', { class: 'iconbtn', href: '#/settings', 'aria-label': 'Settings' }, icon('gear')),
       body,
-      banner: isDemo() ? demoBanner() : null,
+      banner: isDemo() && (!showcase || showcase.home) ? demoBanner() : null,
     };
   }
 
@@ -469,8 +472,9 @@
   function demoBanner() {
     return h('div', { class: 'banner', role: 'status' },
       icon('sparkles'), h('span', { class: 'strong grow' }, 'This is a demo.'),
-      h('a', { class: 'link', href: '#/pair' }, 'Pair your Mac'),
-      h('button', { class: 'iconbtn', 'aria-label': 'End the demo', onclick: stopDemo }, icon('x')));
+      showcase ? h('a', { class: 'link', href: showcase.home }, 'Get Blip') : [
+        h('a', { class: 'link', href: '#/pair' }, 'Pair your Mac'),
+        h('button', { class: 'iconbtn', 'aria-label': 'End the demo', onclick: stopDemo }, icon('x'))]);
   }
 
   // ---------------------------------------------------------------- a request (RequestCard.swift)
@@ -1846,8 +1850,8 @@
       if (!l.isDemo && !codes.has(l)) l.pairCode().then((c) => { codes.set(l, c); code.textContent = `Code ${spaced(c)}`; });
       return h('div', { class: 'li' }, face(l.phase === 'ready' ? 'idle' : 'offline', 34, { animated: false }),
         h('div', { class: 'grow' }, h('div', { class: 'strong clip' }, l.name), h('div', { class: 'tiny dim clip' }, detail), code),
-        h('button', { class: 'iconbtn', 'aria-label': `Forget ${l.name}`, onclick: () => forget(l) }, icon('minus')));
-    }), h('a', { class: 'li', href: '#/pair' }, icon('plus'), 'Pair a Mac'));
+        showcase ? null : h('button', { class: 'iconbtn', 'aria-label': `Forget ${l.name}`, onclick: () => forget(l) }, icon('minus')));
+    }), showcase ? null : h('a', { class: 'li', href: '#/pair' }, icon('plus'), 'Pair a Mac'));
 
     const toggle = (label, checked, onchange, disabled = false) => h('label', { class: 'li' }, h('span', { class: 'grow' }, label),
       h('span', { class: 'switch' }, h('input', { type: 'checkbox', role: 'switch', checked, disabled, onchange }), h('span')));
@@ -1869,8 +1873,9 @@
       title: 'Settings', left: back(),
       body: [
         h('section', { class: 'stack tight' }, sectionTitle('Macs'), macs,
-          h('div', { class: 'foot' }, "Forgetting a Mac here doesn't remove this phone from it. On the Mac: Blip → Phone access → Phones.")),
-        h('section', { class: 'stack tight' }, sectionTitle('Notifications'), notif,
+          h('div', { class: 'foot' }, showcase ? 'A pretend Mac. Nothing in this demo is sent anywhere.'
+            : "Forgetting a Mac here doesn't remove this phone from it. On the Mac: Blip → Phone access → Phones.")),
+        showcase ? null : h('section', { class: 'stack tight' }, sectionTitle('Notifications'), notif,
           h('div', { class: 'foot' }, pushText, ui.pushError ? ` ${ui.pushError}` : ''), installHint()),
         macPrefs(toggle),
         h('section', { class: 'stack tight' }, sectionTitle('Buddy'),
@@ -1880,7 +1885,7 @@
             render();
           })),
           h('div', { class: 'foot' }, "At the top of the home screen: the buddy's own firmware, running on this phone, showing what the one on your desk shows. It works without a buddy too.")),
-        h('section', { class: 'stack tight' }, sectionTitle('Lock'),
+        showcase ? null : h('section', { class: 'stack tight' }, sectionTitle('Lock'),
           h('div', { class: 'card flush list' },
             toggle('Lock Blip with a passkey', Boolean(app.prefs.lock), (e) => (e.target.checked ? lockOn() : lockOff())),
             app.prefs.lock ? h('label', { class: 'li' }, h('span', { class: 'grow' }, 'Lock after'),
@@ -1922,7 +1927,7 @@
     });
     const quickFields = quick;
     return [
-      h('section', { class: 'stack tight' }, sectionTitle('Also tell me'),
+      showcase ? null : h('section', { class: 'stack tight' }, sectionTitle('Also tell me'),
         h('div', { class: 'card flush list' },
           toggle('When a long task finishes', p.done !== false, (e) => setAll({ done: e.target.checked }), app.pushState !== 'on'),
           toggle('When plan usage reaches 90%', p.usage !== false, (e) => setAll({ usage: e.target.checked }), app.pushState !== 'on'),
@@ -2009,6 +2014,7 @@
   }
 
   async function start() {
+    if (showcase) return startDemo();
     serviceWorker();
     let macs = [];
     try {

@@ -5,7 +5,7 @@
     hero        hero.webp, hero.mp4, hero-still.png: a question, nobody at the desk, the answer from a phone
     impatient   impatient.webp, impatient.png: how Blip takes it when Claude is kept waiting
     phones      phone-answer.png, phone-work.png: pairs of phone screens, each also as ...-dark.png
-    social      social.png: GitHub's social preview, 1280 x 640, from the hero's recording
+    social      social.png: GitHub's social preview, 1280 x 640
   --keep: use the last recordings in build/media/story if there are any, and leave them there.
 Needs about 600 MB of disk while it runs; without --keep all of it is deleted at the end.
 
@@ -18,7 +18,6 @@ badge that says time was skipped.
 import json
 import math
 import os
-import queue
 import shutil
 import subprocess
 import sys
@@ -39,10 +38,10 @@ QUESTION = {"questions": [{
     "options": [{"label": "Redis", "description": "Shared by every server; one more thing to run"},
                 {"label": "SQLite", "description": "On disk, no new service"}]}]}
 BEAT = 1.4                                # the lamp on the robot's screen: lit for half of every 1.4 s
-# How long the question has waited each time we look again (minutes: the robot checks its watch, sighs
-# while the phone gets its one reminder, gathers cobwebs). Whole beats of the lamp apart, so it goes
-# on in step across the cuts.
-WAITS = [round(m * 60 / BEAT) * BEAT + 0.35 for m in (3, 15, 47)]
+# How long the question has waited each time we look again (minutes: the robot checks its watch, drums
+# its fingers, and sighs while the phone gets its one reminder). Whole beats of the lamp apart, so it
+# goes on in step across the cuts.
+WAITS = [round(m * 60 / BEAT) * BEAT + 0.35 for m in (3, 8, 15)]
 # ... and what web and docs are doing by then
 OTHERS = [[("Bash", {"command": "npm run build"}), ("Read", {"file_path": "~/relay.md"})],
           [("Edit", {"file_path": "~/src/Settings.tsx"}), ("Bash", {"command": "npm run lint"})],
@@ -64,63 +63,69 @@ def seed(api, web, docs):
     api.hook("PreToolUse", tool_name="Read", tool_input={"file_path": api.cwd + "/src/sessions.ts"})
 
 
-LOOK, WAKE = 2.15, 1.45    # s: from the phone coming up to the first tap, and for the robot to come round
+LOOK, WAKE = 2.0, 2.2      # s: from the phone opening to the first tap, and how long the robot is glad before the phone goes
 CARD_TOP = 55      # the question's card, just under the app's bar
 
 
-class GaveUp(Exception):
-    """The bridge stopped waiting for the phone before the story was over."""
+def working(w, sessions, calls):
+    """The sessions that don't wait for anybody get on with it."""
+    for s, (tool, args) in zip(sessions, calls):
+        s.hook("PreToolUse", tool_name=tool, tool_input={k: v.replace("~", s.cwd) for k, v in args.items()})
 
 
-def record(work, timers=True):
+def open_question(p):
+    """The app, opened on the question's card; starts recording the phone."""
+    p.look(True)
+    p.js("location.hash = '#/'; dispatchEvent(new Event('hashchange'))")
+    p.until("document.querySelector('article.card')")
+    p.js(f"scrollTo(0, document.querySelector('article.card').getBoundingClientRect().top + scrollY - {CARD_TOP})")
+    time.sleep(0.4)
+    p.do(rec=True)
+    return mw.uptime()
+
+
+def record(work):
     """Plays the story once, in real time apart from the skips, and records it in the folder `work`:
     both recorders' pictures, and marks.json, which says what happened when on their clock."""
-    marks, taps = {}, []
-    with mw.World(START, timers=timers) as w:
+    marks, taps = {"lock": []}, []
+    with mw.World(START) as w:
         p = w.open_phone((390, PHONE_H), ZOOM, push=True)
         docs, web, api = w.session("docs", "claude-desktop"), w.session("web", "claude-vscode"), w.session("api", "cli")
         seed(api, web, docs)
+        p.look(False)          # in a pocket, at lunch
         mac = w.open_mac(MAC[0] // 2, MAC[1] // 2)
         time.sleep(1)
         mac.say("rec")
         time.sleep(1.2)
 
-        # one of them gets stuck on a question, and Claude Code waits for a person
+        def locked(push):      # what the phone's lock screen says now
+            now = time.localtime(w.now())
+            marks["lock"].append({"clock": time.strftime("%H:%M", now), "date": time.strftime("%A, %d %B", now).replace(" 0", " "),
+                                  "push": push, "ago": int((w.now() - push["at"]) / 60)})
+
+        # one of them gets stuck on a question: the phone hears of it at once, and nobody looks
         ask_id = api.tool("AskUserQuestion", QUESTION)
-        answer = api.ask("AskUserQuestion", QUESTION)
         asked, marks["asked"] = w.now(), mw.uptime()
+        answer = api.ask("AskUserQuestion", QUESTION)
         push = w.notification()
-        p.look(False)          # in a pocket, at lunch
-        time.sleep(max(0, marks["asked"] + 3.1 - mw.uptime()))
-        marks["lock"] = []
+        assert "still" not in push, push
+        print(f"  the phone has it {push['at'] - asked:.1f} s after the question")
+        locked(push)
+        time.sleep(max(0, marks["asked"] + 5.2 - mw.uptime()))
         # time passes; the other two get on with it
         for i, (secs, theirs) in enumerate(zip(WAITS, OTHERS)):
-            def meanwhile():
-                for s, (tool, args) in zip((web, docs), theirs):
-                    s.hook("PreToolUse", tool_name=tool, tool_input={k: v.replace("~", s.cwd) for k, v in args.items()})
-            w.skip(asked + secs - w.now(), meanwhile)
+            w.skip(asked + secs - w.now(), lambda: working(w, (web, docs), theirs))
             marks[f"wait{i}"] = mw.uptime()
-            buzz = False
-            if i:              # the phone is in the picture now: what its lock screen says
-                try:
-                    push, buzz = w.notification(1 if i > 1 else 3), True      # the reminder, from a bridge that sends one
-                except queue.Empty:
-                    pass
-                now = time.localtime(w.now())
-                marks["lock"].append({"clock": time.strftime("%H:%M", now), "date": time.strftime("%A, %d %B", now).replace(" 0", " "),
-                                      "push": push, "ago": int((w.now() - push["at"]) / 60), "buzz": buzz})
-            time.sleep(max(0, marks[f"wait{i}"] + (2.9, 3.7, 2.6)[i] - mw.uptime()))
-            if not answer.empty():
-                raise GaveUp(f"after {secs / 60:.0f} minutes: {answer.get()}")
+            locked(push)
+            if i == len(WAITS) - 1:      # a quarter of an hour: the one reminder
+                push = w.notification(4)
+                assert push["still"] and push["id"] == marks["lock"][0]["push"]["id"], push
+                locked(push)
+            time.sleep(max(0, marks[f"wait{i}"] + (2.9, 2.9, 9.5)[i] - mw.uptime()))
+            assert answer.empty(), f"the bridge stopped waiting: {answer.get()}"
 
         # the phone: the app opens on the question
-        p.look(True)
-        p.js("location.hash = '#/'; dispatchEvent(new Event('hashchange'))")
-        p.until("document.querySelector('article.card')")
-        p.js(f"scrollTo(0, document.querySelector('article.card').getBoundingClientRect().top + scrollY - {CARD_TOP})")
-        time.sleep(0.4)
-        p.do(rec=True)
-        marks["phone"] = mw.uptime()
+        marks["phone"] = open_question(p)
         time.sleep(LOOK)
         taps.append(dict(p.tap("SQLite", at=(0.84, 0.5)), what="pick"))
         time.sleep(0.5)
@@ -134,49 +139,11 @@ def record(work, timers=True):
         time.sleep(0.25)
         edit = {"file_path": api.cwd + "/src/sessions.ts", "old_string": "  return db.sessions.find(id);",
                 "new_string": "  return cache.get(id) ?? cache.put(id, await db.sessions.find(id));"}
-        e = api.tool("Edit", edit)
+        api.tool("Edit", edit)
         api.hook("PreToolUse", tool_name="Edit", tool_input=edit)
-        marks["answered"] = mw.uptime()
-        time.sleep(WAKE)
-
-        # into the conversation, where Claude finishes
-        taps.append(dict(p.js("const a = [...document.querySelectorAll('a.srow')].find((x) => x.textContent.includes('api')); const r = box(a); a.click(); return {box: r}"), what="open", t=mw.uptime()))
-        p.do(size=[390, CHAT_H])
-        p.until("document.querySelector('.msg.claude')")
-        marks["chat"] = mw.uptime()
-        time.sleep(0.4)
-        api.result(e, "The file has been updated.")
-        api.hook("PostToolUse", tool_name="Edit", tool_input=edit)
-        test = {"command": "npm test", "description": "Run the tests"}
-        t = api.tool("Bash", test)
-        api.hook("PreToolUse", tool_name="Bash", tool_input=test)
-        time.sleep(0.65)
-        api.result(t, "48 passed")
-        api.claude("Done: sessions load in 0.2 ms now, down from 40. All 48 tests pass.")
-        api.hook("PostToolUse", tool_name="Bash", tool_input=test)
-        api.hook("Stop")
-        marks["done"] = mw.uptime()
-        p.until("btn('Commit it')")
-        p.js("scrollTo(0, document.documentElement.scrollHeight)")
-        time.sleep(1.25)
-
-        # the next job, with one tap: it reaches the session's inbox, and Claude starts on it
-        taps.append(dict(p.tap("Commit it", at=(0.93, 0.7)), what="commit"))
-        text = api.messages.get(timeout=5)
-        assert text == "Commit it", text
-        time.sleep(0.3)
-        api.you(text, phone=True)
-        api.hook("UserPromptSubmit", prompt=text)
-        marks["read"] = mw.uptime()
-        time.sleep(0.6)
-        commit = {"command": "git commit -am 'Cache sessions in SQLite'", "description": "Commit the cache"}
-        api.tool("Bash", commit)
-        api.hook("PreToolUse", tool_name="Bash", tool_input=commit)
-        marks["commit"] = mw.uptime()
-        time.sleep(3.6)
+        time.sleep(WAKE + 3.5)
         p.do(rec=False)
         mac.say("pause")
-        marks["end"] = mw.uptime()
         mac.say("quit")
         mac.p.wait(timeout=60)
         keep(work)
@@ -196,10 +163,11 @@ def keep(work):
 
 MAC = (840, 1240)                         # the desk, in pixels: the popover at its own size on a 2x screen
 ZOOM = 1.8                                # the phone's pixels per css pixel
-PHONE_H, CHAT_H = 392, 336                # how much of the phone's page shows, in css pixels
+PHONE_H, LOW_H = 392, 336                 # how much of the phone's page shows, in css pixels: while you answer, and after
 SCREEN = (69, 702)                        # where the phone's screen is across the picture: x, width
 STATUS = 50                               # its status bar, css pixels
 SIZE = (840, 1120)
+LIFTED, LOW = 316, SIZE[1] - 13 - round((STATUS + LOW_H) * ZOOM)      # the phone's top edge: while you read and answer, and otherwise
 
 
 def ease(x):
@@ -366,7 +334,7 @@ def lock_screen(x, y, w, h, now, note):
 
 def phone_ops(top, page, clock, lock=None, shake=0.0, dark=False, css=(390, 900), bar=STATUS, shadow=None):
     """The phone, its top edge at `top`: the app's page under a status bar, and the lock screen over it
-    (`lock`: its wallpaper, what's on it and its status bar, and how far it has opened, 0 to 1)."""
+    (`lock`: its wallpaper, what's on it and its status bar; how far it has opened, 0 to 1; how dark it is)."""
     x, w = SCREEN
     z = w / css[0]
     y = top + 14
@@ -376,9 +344,11 @@ def phone_ops(top, page, clock, lock=None, shake=0.0, dark=False, css=(390, 900)
         inside += [{"image": page, "from": [0, 0, w, 2], "at": [x, y, w, bar * z + 1]}, {"image": page, "at": [x, y + bar * z, w, 0]}]
     inside += status_bar(x, y, w, clock, PAPER if dark else INK, css[0])
     if lock and lock[1] < 1:
-        (wall, things, bar), k = lock
+        (wall, things, bar), k, dark_ = lock
         inside += [{"group": wall, "alpha": 1 - ease((k - 0.25) / 0.75)}, {"group": things, "alpha": 1 - ease(k / 0.6), "move": [0, -330 * k * k]},
                    {"group": bar, "alpha": 1 - ease(k / 0.5)}]
+        if dark_ > 0:
+            inside.append({"rect": [x, y, w, h], "fill": [0, 0, 0, dark_]})
     return [{"group": [
         {"rect": [x - 14, top, w + 28, h + 28], "round": 88, "fill": [0.045, 0.045, 0.05], "shadow": shadow or {"c": [0, 0, 0, 0.6], "blur": 60, "dy": -4}},
         {"rect": [x - 12.5, top + 1.5, w + 25, h + 25], "round": 86.5, "stroke": [0.40, 0.40, 0.43], "line": 2.5},
@@ -410,40 +380,43 @@ class Hero:
     def __init__(self, rec):
         self.rec = rec
         m = rec.m
-        rec.pieces = [(rec.lamp(m["asked"] + 0.2), 1.3)]               # api needs you
-        rec.pieces += [(rec.lamp(m[f"wait{i}"] + 0.4), secs) for i, secs in enumerate((1.0, 1.75, 1.35))]
-        rec.pieces.append((m["phone"], 0))
+        rec.pieces = [(rec.lamp(m["asked"] + 0.2), 3.2), (rec.lamp(m["wait0"] + 0.4), 1.2), (rec.lamp(m["wait1"] + 0.4), 1.2),
+                      (rec.sigh(m["wait2"])[0], 2.6), (m["phone"], 0)]
         self.taps = {x["what"]: dict(x, at=rec.film(x["t"])) for x in m["taps"]}
-        self.up = rec.starts[2]                                        # the phone comes up
+        self.up = 0.45                                                 # the phone comes up, and buzzes
+        self.buzz = [self.up + 0.45, rec.starts[3] + 0.35]             # ... and once more, a quarter of an hour on
         self.unlock = rec.starts[4] - 0.1                              # its lock screen goes
-        self.leave = rec.film(m["read"]) + 0.55                        # the phone goes
-        self.length = self.leave + 1.55
+        self.leave = self.taps["answer"]["at"] + WAKE                  # the phone goes
+        self.length = self.leave + 1.9
         rec.pieces[-1] = (m["phone"], self.length - rec.starts[4])
+
+    def lock(self, t, top):
+        """The lock screen at a moment: the first notification, which gets old in the dark, then the reminder."""
+        starts, (first, again) = self.rec.starts, self.buzz
+        piece = max(0, sum(t >= e for e in starts[:4]) - 1)
+        now, buzz = self.rec.m["lock"][piece], first
+        if t >= again:
+            now, buzz = self.rec.m["lock"][4], again
+        dark = 0.64 * ease((t - starts[1]) / 0.3) * (1 - ease((t - again + 0.05) / 0.15))
+        return lock_screen(SCREEN[0], top + 14, SCREEN[1], 1120, now, settle((t - buzz) / 0.35)), ease((t - self.unlock) / 0.45), dark
 
     def frame(self, t):
         rec, m, up, unlock, leave = self.rec, self.rec.m, self.up, self.unlock, self.leave
         starts = rec.starts
         src = rec.source(t)
-        lifted, low, away = 316, SIZE[1] - 13 - round((STATUS + CHAT_H) * ZOOM), SIZE[1] + 60      # the phone's top edge: while you read and answer, after, and gone
-        top = track(t, [(0, 0, away), (up, 0.6, low), (unlock, 0.5, lifted), (self.taps["answer"]["at"] + 0.15, 0.5, low), (leave, 0.65, away)])
+        low, away = LOW, SIZE[1] + 60      # the phone's top edge: locked, and after you answered; while you read and answer (LIFTED); gone
+        top = track(t, [(0, 0, away), (up, 0.6, low), (unlock, 0.5, LIFTED), (self.taps["answer"]["at"] + 0.15, 0.5, low), (leave, 0.65, away)])
         desk = -100 * track(t, [(0, 0, 0), (up, 0.6, 1), (leave, 0.65, 0)])
         ops = [{"image": rec.at(rec.mac, src), "at": [0, round(desk), *MAC]}]
         if top < SIZE[1]:
-            now = m["lock"][int(t >= starts[3])]
-            buzz = up + 0.5                                  # the reminder comes, or the notification was there
-            k = (t - buzz) / 0.5 if m["lock"][0]["buzz"] else -1
-            shake = 7 * math.sin(k * math.pi * 14) * (1 - k) if 0 < k < 1 else 0
-            lock = None
-            if t < unlock + 0.5:
-                lock = (lock_screen(SCREEN[0], top + 14, SCREEN[1], 1120, now, settle((t - buzz) / 0.35) if k != -1 else 1),
-                        ease((t - unlock) / 0.45))
-            ops += phone_ops(round(top), rec.at(rec.phone, max(src, m["phone"])), m["lock"][1]["clock"], lock, shake)
+            k = next(((t - b) / 0.5 for b in self.buzz if b <= t < b + 0.5), 1)
+            shake = 7 * math.sin(k * math.pi * 14) * (1 - k)
+            ops += phone_ops(round(top), rec.at(rec.phone, max(src, m["phone"])), m["lock"][4]["clock"], self.lock(t, top) if t < unlock + 0.5 else None, shake)
             z = SCREEN[1] / 390
             for x in self.taps.values():
                 d = t - x["at"]
                 if -0.34 < d < 0.26:
-                    cx, cy = (x["x"], x["y"]) if "x" in x else (x["box"][0] + x["box"][2] * 0.5, x["box"][1] + x["box"][3] / 2)
-                    ops += finger(SCREEN[0] + cx * z, round(top) + 14 + (STATUS + cy) * z,
+                    ops += finger(SCREEN[0] + x["x"] * z, round(top) + 14 + (STATUS + x["y"]) * z,
                                   ease((d + 0.34) / 0.18) * (1 - ease((d - 0.1) / 0.16)), ease((d + 0.12) / 0.12) * (1 - ease((d - 0.04) / 0.1)))
         # time goes by
         if starts[1] - 0.1 < t < unlock + 0.35:
@@ -487,9 +460,10 @@ def film(name, length, frame, size, corner):
     return shown
 
 
-def webp(shown, out, q):
-    """A looping animated WebP: GitHub shows it like a GIF, at a tenth of the size and in full colour."""
-    args = ["-loop", "0", "-lossy", "-q", str(q), "-m", "4"]      # (-m 6 takes 30 times as long, for a tenth off)
+def webp(shown, out, q, m=4):
+    """A looping animated WebP: GitHub shows it like a GIF, at a tenth of the size and in full colour.
+    m: how hard it tries (5 takes a tenth longer than 4, for a few per cent off; 6 takes 30 times as long)."""
+    args = ["-loop", "0", "-lossy", "-q", str(q), "-m", str(m)]
     for path, ms in shown:
         args += ["-d", str(ms), path]
     path = os.path.join(WORK, "webp.args")
@@ -514,20 +488,12 @@ def say(path):
     print(f"  {os.path.relpath(path, ROOT)}: {os.path.getsize(path) / 1e6:.2f} MB")
 
 
-made = set()      # the recordings made in this run (two parts use the hero's)
-
-
 def recording(name, play, keep_old):
     """The folder of a recording: the last one with --keep, if there is one, or a new one."""
     work = os.path.join(WORK, name)
-    if not ((keep_old or name in made) and os.path.exists(os.path.join(work, "marks.json"))):
+    if not (keep_old and os.path.exists(os.path.join(work, "marks.json"))):
         print(f"==> recording {name}")
-        try:
-            play(work)
-        except GaveUp as e:
-            print(f"  this bridge stopped waiting {e}\n  recording with its timers held instead: the film shows more than it can do")
-            play(work, timers=False)
-        made.add(name)
+        play(work)
     return work
 
 
@@ -535,9 +501,11 @@ def hero(out, keep_old):
     h = Hero(Recording(recording("hero", record, keep_old)))
     print("==> hero")
     shown = film("film", h.length, h.frame, SIZE, 30)
-    webp(shown, os.path.join(out, "hero.webp"), 87)      # below 85 the plain parts of the phone get patchy
+    webp(shown, os.path.join(out, "hero.webp"), 84, 5)      # under 4 MB; much lower and the phone's plain parts get patchy
     mp4(shown, os.path.join(out, "hero.mp4"), SIZE, "14161A")
-    still(h, h.taps["pick"]["at"] - 0.4, os.path.join(out, "hero-still.png"))
+    # the question on the phone, no finger yet, and the robot's lamp lit
+    lit = next(at for at, path in h.rec.mac if at > h.rec.m["phone"] + 0.6 and h.rec.lit(path))
+    still(h, h.rec.film(lit) + 0.05, os.path.join(out, "hero-still.png"))
 
 
 def still(h, t, out):
@@ -550,20 +518,44 @@ def still(h, t, out):
 YELLOW = [1.0, 0.847, 0.29]
 
 
+LATE = 47 * 60 + 4
+
+
+def record_late(work):
+    """The same question, and by now there are cobwebs: the two apps for a moment."""
+    with mw.World(START) as w:
+        p = w.open_phone((390, PHONE_H), ZOOM)
+        docs, web, api = w.session("docs", "claude-desktop"), w.session("web", "claude-vscode"), w.session("api", "cli")
+        seed(api, web, docs)
+        mac = w.open_mac(MAC[0] // 2, MAC[1] // 2)
+        asked = w.now()
+        api.ask("AskUserQuestion", QUESTION)
+        time.sleep(3.3)
+        w.skip(asked + LATE - 3 - w.now(), lambda: working(w, (web, docs), OTHERS[0]))
+        mac.say("rec")
+        marks = {"phone": open_question(p), "clock": time.strftime("%H:%M", time.localtime(w.now()))}
+        time.sleep(8)
+        p.do(rec=False)
+        mac.say("pause")
+        mac.say("quit")
+        mac.p.wait(timeout=60)
+        keep(work)
+    with open(os.path.join(work, "marks.json"), "w") as f:
+        json.dump(marks, f)
+
+
 def social(out, keep_old):
-    h = Hero(Recording(recording("hero", record, keep_old)))
+    rec = Recording(recording("late", record_late, keep_old))
     print("==> social")
-    t = h.rec.lamp(h.rec.source(h.unlock + 0.75))      # the question on the phone, and the robot's lamp lit
-    t = h.rec.film(t) + 0.1
+    t = rec.lamp(rec.m["phone"]) + 0.1                  # the robot's lamp lit
     w, hh = 1280, 640
     ops = [{"rect": [0, 0, w, hh], "fill": [[0.094, 0.098, 0.118], [0.070, 0.074, 0.090]]},
            {"ellipse": [600, -330, 860, 860], "glow": [[0.961, 0.522, 0.220, 0.20], [0.961, 0.522, 0.220, 0.0]]}]
     # the picture without its desk: the top of the popover, and the phone, going out of the bottom
     k = 0.655
-    mac = h.rec.at(h.rec.mac, h.rec.source(t))
-    frame = h.frame(t)
+    mac = rec.at(rec.mac, t)
     ops.append({"group": [{"group": [{"image": mac, "from": [69, 70, 702, 560], "at": [69, -30, 702, 560]}], "clip": [69, -30, 702, 700, 22]},
-                          {"rect": [69, -30, 702, 700], "round": 22, "stroke": [1, 1, 1, 0.13], "line": 2}] + frame[1:],
+                          {"rect": [69, -30, 702, 700], "round": 22, "stroke": [1, 1, 1, 0.13], "line": 2}] + phone_ops(LIFTED, rec.at(rec.phone, t), rec.m["clock"]),
                 "move": [712, 46], "scale": k})
     ops += [{"image": os.path.join(ROOT, "relay", "app", "icons", "icon-192.png"), "at": [64, 54, 56, 56], "round": 13},
             {"text": "Blip", "at": [136, 58], "font": 40, "weight": "bold", "design": "rounded", "color": PAPER}]

@@ -496,13 +496,16 @@
     if (!todays.length) return null;
     const limits = app.links.flatMap((l) => l.state?.usage || []);
     const sum = (k) => todays.reduce((n, t) => n + (Number(t[k]) || 0), 0);
+    // 42m, 3h12: what fits in a third of the card, as in the panel
+    const hm = (ms) => { const m = Math.floor(ms / 60_000); return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}`; };
     const stat = (v, label) => h('div', { class: 'stat' }, h('b', {}, v), h('span', { class: 'tiny dim' }, label));
     // "Claude waited for you 14 min today." The bridge writes the line (patience.js); each Mac has its own
     const waits = app.links.filter((l) => l.state?.today?.waitLine);
     return h('section', { class: 'stack tight' }, sectionTitle('Today'),
       h('div', { class: 'card' },
-        h('div', { class: 'stats' }, stat(sum('prompts'), 'prompts'), stat(sum('tools'), 'tool calls'), stat(elapsed(sum('workMs')), 'working')),
-        waits.map((l) => h('p', { class: 'waited small dim' }, waits.length > 1 ? `${l.state.mac}: ` : '', String(l.state.today.waitLine))),
+        h('div', { class: 'stats' }, stat(sum('prompts'), 'prompts'), stat(sum('tools'), 'tool calls'), stat(hm(sum('workMs')), 'working')),
+        waits.map((l) => h('p', { class: 'waited small dim' }, waits.length > 1 ? `${l.state.mac}: ` : '',
+          (String(l.state.today.waitLine).match(/[^.]+\.?\s*/g) || []).map((x) => h('span', {}, x)))),   // breaks between the sentences
         limits.length ? h('div', { class: 'stack tight' }, limits.map((l) => {
           const used = Number(l.used) || 0;
           return h('div', { class: 'limit' },
@@ -1969,11 +1972,11 @@
     return [
       h('section', { class: 'stack tight' }, sectionTitle('Also tell me'),
         h('div', { class: 'card flush list' },
-          p.remind === undefined ? null : toggle('When a request has waited 15 minutes', p.remind, (e) => setAll({ remind: e.target.checked }), app.pushState !== 'on'),
+          p.remind === undefined ? null : toggle('A reminder after 15 minutes', p.remind, (e) => setAll({ remind: e.target.checked }), app.pushState !== 'on'),
           toggle('When a long task finishes', p.done !== false, (e) => setAll({ done: e.target.checked }), app.pushState !== 'on'),
           toggle('When plan usage reaches 90%', p.usage !== false, (e) => setAll({ usage: e.target.checked }), app.pushState !== 'on'),
           toggle('A summary in the morning', Boolean(p.digest), (e) => setAll({ digest: e.target.checked }), app.pushState !== 'on')),
-        h('div', { class: 'foot' }, app.pushState === 'on' ? 'The reminder comes once and replaces the first notification. A long task took a minute or more, or you started it from here. Nothing while Blip is open on screen.' : 'Turn notifications on first.')),
+        h('div', { class: 'foot' }, app.pushState === 'on' ? 'The reminder is for a request nobody answered: once, in place of the first notification. A long task took a minute or more, or you started it from here. Nothing while Blip is open on screen.' : 'Turn notifications on first.')),
       h('section', { class: 'stack tight' }, sectionTitle('Quick replies'),
         h('div', { class: 'card stack tight' }, quick),
         h('div', { class: 'foot' }, 'One tap under a conversation, and on "finished" notifications where the phone shows buttons.')),

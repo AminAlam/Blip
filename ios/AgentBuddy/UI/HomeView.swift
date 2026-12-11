@@ -252,6 +252,9 @@ struct TodayCard: View {
               stat("\(todays.map(\.tools).reduce(0, +))", "tool calls")
               stat(elapsed(todays.map(\.workMs).reduce(0, +)), "working")
             }
+            ForEach(todays.compactMap(\.waitLine).filter { !$0.isEmpty }, id: \.self) { line in
+              Text(line).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            }
             if !limits.isEmpty {
               VStack(spacing: 10) {
                 ForEach(limits, id: \.self) { l in

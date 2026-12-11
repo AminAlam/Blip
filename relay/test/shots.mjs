@@ -297,6 +297,12 @@ try {
   const settledN = await waitFor(async () => (await notifications()).find((n) => n.tag === 'r:push3' && n.body === 'Answered at your Mac.'), 5000, 'the settled notification').catch(() => null);
   const okSettled = settledN && settledN.actions.length === 0;
   console.log(`${okSettled ? 'ok  ' : 'FAIL'} a request answered at the Mac: its notification says so, with no buttons`);
+  // nobody answered for a while: the same request again, with Blip's line under it, in its place
+  await deliver({ v: 2, id: 'push1', session: 'web', kind: 'permission', risky: false, quick: true, exp: Date.now() + 60000, title: 'website · Run a command', body: 'npm test', mac: 'Studio Mac', still: 'Still waiting, 15 min now. I have started a web.' });
+  const still = await waitFor(async () => { const ns = (await notifications()).filter((n) => n.tag === 'r:push1'); return ns.some((n) => /web\./.test(n.body)) && ns; }, 5000, 'the reminder').catch(() => []);
+  const okStill = still.length === 1 && still[0].body === 'npm test\nStill waiting, 15 min now. I have started a web.' && still[0].title === shown.title && still[0].actions.join() === 'deny,allow';
+  console.log(`${okStill ? 'ok  ' : 'FAIL'} the reminder takes the first one's place: the command first, then Blip's line, and the same buttons`);
+  if (!okStill) failed = true;
   // settled before its own push came, and never shown: neither leaves a notification
   await deliver({ v: 2, id: 'push4', session: 'web', kind: 'settled', exp: Date.now() + 60000, title: 'website · Run a command', body: 'Answered at your Mac.', mac: 'Studio Mac' });
   await deliver({ v: 2, id: 'push4', session: 'web', kind: 'permission', risky: false, quick: true, exp: Date.now() + 60000, title: 'website · Run a command', body: 'ls', mac: 'Studio Mac' });

@@ -25,10 +25,11 @@ guide (`hardware.md`) and the design notes, one file per piece.
 | `firmware/sim/` | The same firmware compiled for the Mac, to draw screens without hardware (`sim.cpp`, `build.sh`), and to WebAssembly for the virtual buddy (`virtual.cpp`, `wasm.sh` → `bridge/buddy.wasm`) | C++ |
 | `firmware/hw_test/` | Wiring smoke test | Arduino C++ |
 | `case/` | The printed head: `buddy_case.scad`, `render.sh`, `check.sh` (collision checks), `bambu_project.py`, `export.sh`; `case/print/` is the committed printable set | OpenSCAD, Python |
+| `site/` | The public page you can play with: `index.html`, `site.js` (Blip on the page, the slider), `demo/story.js` (the pretend sessions, loaded inside the phone app), `build.mjs` (puts it together with `relay/app` in `build/site`). `.github/workflows/site.yml` publishes it once the owner turns Pages on | Plain JavaScript; Node for the build |
 | `tools/` | Screenshots and media: `screens.py` (simulator), `shot.py` (the real buddy, via the bridge), `make_media.sh` (the README's animations in `docs/media`); `notifier_test.swift` (the app's notification rules); `web_icons.swift` (the web app's icons) | Python, sh, Swift |
 | `scripts/` | `find-node.sh` (picks the node for the installer and `make app`), `lib.sh` (paths shared by the two scripts below), `phone.sh` (`install.sh --phone` and `--update`: the relay on Cloudflare, phone access, pairing) and `phone.mjs` (what it needs JSON or the network for) | sh, bash, JavaScript |
 | `install.sh`, `uninstall.sh` | The installer and uninstaller (macOS and Linux) | bash 3.2 compatible |
-| `docs/` | `01-wiring.md`, `02-bridge.md` (bridge, app, API, protocol), `03-case.md`, `04-screens.md`, `05-phone.md` (phone access: design, security, protocol), `hardware.md` (build your own); `phone-control-plan.md` (how phone access was chosen, and what's next) | |
+| `docs/` | `01-wiring.md`, `02-bridge.md` (bridge, app, API, protocol), `03-case.md`, `04-screens.md`, `05-phone.md` (phone access: design, security, protocol), `hardware.md` (build your own), `site.md` (the public page, and how to publish it); `phone-control-plan.md` (how phone access was chosen, and what's next) | |
 
 `build/` holds everything generated (app bundle, firmware builds, renders, screenshots) and is not
 committed.
@@ -47,6 +48,7 @@ committed.
 | Installer | `./install.sh --dry-run` (with `--phone` or `--update` too); tests in a throwaway home, below | bash, curl, Node |
 | Relay | `cd relay && npm install`, then `npm test` (end to end, on spare ports), `npm run dev` (local relay on 8787); `./install.sh --phone` deploys it (`npx wrangler deploy` by hand), only with the user's Cloudflare login and their yes | Node 22+, wrangler (in `relay/node_modules`) |
 | Web app | Nothing to build: the relay serves `relay/app` as it is. `npm run dev` in `relay/`, then `http://127.0.0.1:8787` in a browser on this machine. `node test/shots.mjs` → `build/web/shots/*.png`. Icons: `swiftc -O -o build/web_icons tools/web_icons.swift && build/web_icons relay/app/icons` | A browser; Chrome or any Chromium over CDP for the shots |
+| Public page | `make site` → `build/site`; `make site SERVE=7441` also serves it at `http://localhost:7441/Blip/` | Node 20+; a browser |
 | iPhone app | `ios/Tools/check.sh` → `build/ios/shots/*.png` and `build/ios/interop`; the app itself: open `ios/AgentBuddy.xcodeproj` in Xcode | Command Line Tools for the check; Xcode 16 and an Apple team for the app |
 
 The menu bar app runs a **copy** of the bridge (macOS keeps background apps out of `~/Documents`).
@@ -144,6 +146,9 @@ HOME=$H BUDDY_PORT=7338 ./uninstall.sh --purge
   buddy, and the phone, show the old firmware. Then `node relay/hash-app.mjs` (below).
   The build is reproducible: an unchanged firmware gives the same bytes. The bridge logs the
   firmware version it runs at start (`virtual buddy running (firmware …)`).
+- **The public page** (`site/`) contains the phone app and the firmware: after changing `relay/app/`
+  or `buddy.wasm`, run `make site` and answer one question on it. It must not ask any other server for
+  anything, register a service worker, or offer to pair.
 - **Case**: `case/check.sh`; every `fit` and `clearance` line must be empty or touching.
 - **Installer**: dry run, the throwaway home above, idempotency (run it twice: no second backup of
   `settings.json`, same result), uninstall leaves nothing but `state.json` and `usage.json` (and

@@ -49,7 +49,7 @@ Phone access is off until you turn it on.
 |---|---|---|
 | See every session | The hooks the bridge already has | Every surface, including VS Code and the desktop app |
 | Allow or deny a tool | A `PermissionRequest` HTTP hook that the bridge holds open until the phone answers | Claude Code shows its own dialog at the same time. Whichever answer comes first wins (measured in the terminal on 2.1.337; the docs say the same for VS Code and the desktop app). When you answer at the desk, the phone's card goes away, and a notification for it says "Answered at your Mac" (below) |
-| Allow, and don't ask again | `updatedPermissions` from Claude Code's own suggestions | The phone spells out each rule ("Allow Bash(npm test:*) in this project, for you"), and only those it shows are applied. Needs Face ID (iPhone app) or a second tap to confirm (web app) |
+| Allow, and don't ask again | `updatedPermissions` from Claude Code's own suggestions | The phone spells out each rule ("Allow Bash(npm test:*) in this project, for you"), and only those it shows are applied. Needs Face ID (iPhone app) or a second tap to confirm (web app), and the passkey when the phone has one |
 | Deny and stop Claude | `deny` with `interrupt: true` | |
 | Answer a question | `allow` with `updatedInput.answers` | Multi-select answers are joined with ", " |
 | Approve a plan | `allow` on `ExitPlanMode`; with **Approve and accept edits**, also `setMode` `acceptEdits` for the session | As in the terminal: **Approve** leaves Claude asking before edits, **Approve and accept edits** lets it edit without asking (it still asks before commands), **Keep planning** denies with your note. No other mode can be chosen. Measured on 2.1.339 |
@@ -92,8 +92,16 @@ Limits:
 
 ## Set it up
 
-1. **Deploy the relay** (once, free): [relay/README.md](../relay/README.md). You get an address
-   like `wss://agent-buddy-relay.<you>.workers.dev`. It serves the web app too.
+**The short way:** `./install.sh --phone`, in the folder you installed Blip from. It does steps 1 to 3
+and goes on to pairing, and asks before it puts anything on your Cloudflare account. Your part is
+the phone: steps 4 to 6. The same command again pairs another phone. It needs Node 22.12 or later.
+
+Step by step:
+
+1. **Deploy the relay** (once, free): [relay/README.md](../relay/README.md#deploy). You get an address
+   like `https://blip-relay.<you>.workers.dev`. It serves the web app too. (A relay from before
+   December 2026 is called `agent-buddy-relay`, and keeps that name:
+   [updating](../relay/README.md#updating).)
 2. **Update the hooks**: `./install.sh --hooks`, or `node bridge/install-hooks.js`. This adds the
    approval hook. `node bridge/install-hooks.js --check` says whether you have it. Without it no
    approval reaches a phone. The menu bar app checks at start, and then **Phone Access** offers
@@ -101,17 +109,17 @@ Limits:
    the hooks it started with, so start open sessions again afterwards.
 3. **Turn it on.** In the menu bar, choose Blip → **Phone Access** → **Turn On Phone
    Access**, and give it the relay's address. Without the app:
-   `curl -X POST -d '{"enabled":true,"relay":"wss://…"}' http://127.0.0.1:7337/api/remote`.
+   `./install.sh --phone --relay https://…`.
    Under **What Phones Can Do**, the same menu has three more switches, all off at first:
    - **See Conversations**: the conversations, what changed, pictures, search and the summary;
    - **Start Sessions**: new sessions, and old ones picked up again;
    - **Keep This Mac Awake While Claude Works**: `caffeinate -i` while any session works, so the
      Mac doesn't sleep under a long task (macOS only).
 
-   Without the app: `{"conversations":true}`, `{"startSessions":true}` or `{"keepAwake":true}` to
-   the same address.
+   Without the app: `./install.sh --conversations` and `./install.sh --start-sessions` for the first
+   two, and `--no-conversations` and `--no-start-sessions` to turn them off again.
 4. **Put the app on your phone.** Open the relay's address on the phone,
-   `https://agent-buddy-relay.<you>.workers.dev`. The Mac's pairing window (next step) shows it
+   `https://blip-relay.<you>.workers.dev`. The Mac's pairing window (next step) shows it
    as a QR code for the camera too. Then add it to the Home Screen, and open Blip from there:
    - **iPhone:** in Safari, Share → **Add to Home Screen**. Notifications need iOS 16.4 or later.
    - **Android:** **Install** in the app, or Chrome's menu → **Add to Home screen**.
@@ -190,13 +198,14 @@ This is remote control of your Mac, so:
     second tap).
   - Invisible characters (bidi controls, zero-width characters, control characters) are spelled
     out, like `⟨U+202E⟩`, and make the request risky.
-- **Face ID.** The iPhone app asks for it before:
+- **Face ID, and asking twice.** The iPhone app asks for Face ID before:
   - allowing a risky command;
   - "don't ask again".
 
-  The settings add "every approval" and "messages". The web app can't use Face ID: it shows the
-  command again and asks you to confirm, for the same two, and for every approval with **Confirm
-  every approval** on. The bridge flags these commands as risky:
+  Its settings add "every approval" and "messages". The web app shows the command again and asks you
+  to confirm, for the same two, and for every approval with **Confirm every approval** on. With
+  **Lock Blip with a passkey** on, every approval also needs Face ID, a fingerprint or the phone's
+  code, and the Mac checks it ([the passkey](#the-passkey)). The bridge flags these commands as risky:
   - `rm -rf` and `sudo`;
   - piping a download into a shell;
   - force-pushes and `git reset --hard`;

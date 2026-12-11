@@ -514,9 +514,10 @@ Keeping it cheap:
 
 ## Connecting Claude Code (hooks)
 
-Claude Code runs [hooks](https://code.claude.com/docs/en/hooks) on events. We register an `async`
-command hook that sends each event's JSON to the bridge with `curl`. It never slows Claude down, and it
-silently does nothing when the bridge isn't running.
+Claude Code runs [hooks](https://code.claude.com/docs/en/hooks) on events. For every
+event but one we register an `async` command hook that sends the event's JSON to the bridge with
+`curl`. It never slows Claude down, and it silently does nothing when the bridge isn't running. The
+exception is `Stop` ([below](#away-mode)), which Claude Code waits for.
 
 There is one more hook, for [phone access](05-phone.md): an HTTP hook on `PermissionRequest` that
 posts to `/hook/permission` and lets the bridge answer.

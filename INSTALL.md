@@ -9,13 +9,15 @@ Install Blip for me: git clone https://github.com/AminAlam/Blip and follow its I
 To do it yourself instead:
 
 ```bash
-git clone https://github.com/AminAlam/Blip ~/blip
-cd ~/blip
-./install.sh                  # macOS: the menu bar app. Linux: the bridge as a service.
+git clone https://github.com/AminAlam/Blip ~/blip && cd ~/blip
+./install.sh --phone          # macOS: the menu bar app. Linux: the bridge as a service. And your phone.
 ```
 
+Leave out `--phone` for Blip on this computer alone. The same command adds the phone later.
+
 The installer checks what it needs and tells you how to get anything missing. It shows the change
-to `~/.claude/settings.json` and asks before making it. `./install.sh --help` lists the options.
+to `~/.claude/settings.json` and asks before making it, and it asks before it puts anything on your
+Cloudflare account. `./install.sh --help` lists the options.
 
 The rest of this page is a runbook: an agent follows it from top to bottom, and a person can too.
 
@@ -31,35 +33,44 @@ The rest of this page is a runbook: an agent follows it from top to bottom, and 
 - **Never edit `~/.claude/settings.json` yourself.** Only `bridge/install-hooks.js` changes it (the
   installer runs it), and only after the user has said yes in [step 4](#4-ask-before-connecting-claude-code-the-hooks).
 - Where this page says **Ask**, ask the user and wait for the answer. Don't guess.
-- Everything stays on this machine. The bridge listens on `127.0.0.1` only and calls nobody. (The
-  install itself fetches the bridge's one npm package from the npm registry.)
+- **Pairing a phone is the user's.** Don't scan, confirm or approve one for them, and don't answer
+  the pairing question through the bridge's API. Whoever pairs can answer Claude on this computer.
+- Without the phone, what Claude Code does stays on this machine: the bridge listens on `127.0.0.1`
+  only and connects to nobody. (The install fetches the bridge's npm package from the npm registry,
+  and the bridge has Claude Code refresh your plan figures: [step 4](#4-ask-before-connecting-claude-code-the-hooks).)
+  With the phone, [step 7](#7-the-phone-only-if-the-user-wants-it) says what goes where.
 
 ## What works where
 
 | | macOS 14 or newer | Linux | Windows |
 |---|---|---|---|
-| Bridge and web control panel | yes | yes | only inside WSL |
+| Bridge and web control panel | yes | yes | not supported |
+| Phone | yes | should work, not tried with a real phone yet | not supported |
 | Menu bar app | yes | no | no |
-| Buddy hardware (USB) | yes | should work, not tried yet | WSL with usbipd, not tried |
+| Buddy hardware (USB) | yes | should work, not tried yet | not supported |
 
 - **macOS** is where all of it was built and is used every day.
 - **Linux**: the installer and the bridge have been run on Debian and Ubuntu (in containers), with
   and without systemd. The buddy hardware on Linux has not been tried yet.
-- **Windows: only inside WSL.** The hook that Claude Code runs is a POSIX shell line
-  (`curl … >/dev/null 2>&1 || true`), the installer is a bash script, and the background service
-  is launchd or systemd. Inside WSL, run Claude Code in the same Linux distribution as the bridge,
-  so the hooks reach it. Native Windows isn't supported.
+- **Windows** isn't supported. The hook that Claude Code runs is a POSIX shell line, the installer is
+  a bash script, and the background service is launchd or systemd. All of that could work inside WSL,
+  with Claude Code in the same Linux distribution as the bridge, but nobody has tried it.
 
 ## 1. Ask which setup
 
-**Ask** the user which of these they want. On Linux only the third exists: tell them so instead of
-asking.
+**Ask** the user two things. First, which of these they want. On Linux only the third exists: tell
+them so instead of asking.
 
 | Setup | What they get | Flags |
 |---|---|---|
 | **Menu bar only** (macOS) | A small face in the menu bar that acts out what Claude Code is doing, a popover with the buddy's screen (its firmware, running in the bridge), the session, its progress and plan usage, and a web control panel. No hardware. | `--menubar` |
-| **Menu bar and the buddy** (macOS) | The same, plus the desk gadget: an Arduino Nano ESP32 with a small OLED screen in a 3D-printed head. | `--menubar`, then [step 8](#8-the-buddy-hardware-only-with-a-buddy) |
+| **Menu bar and the buddy** (macOS) | The same, plus the desk gadget: an Arduino Nano ESP32 with a small OLED screen in a 3D-printed head. | `--menubar`, then [step 9](#9-the-buddy-hardware-only-with-a-buddy) |
 | **Bridge only** (Linux, or a Mac without the menu bar app) | The bridge as a background service and the web control panel, for the buddy or for the panel alone. | `--bridge-only` |
+
+Second, whether they want it **on their phone** too: see every session there, get a notification when
+one needs them, and answer it. It needs a Cloudflare account (the free plan is enough; they can make
+one on the way) and Node.js 22.12 or newer. If yes, that is [step 7](#7-the-phone-only-if-the-user-wants-it), once the rest
+works. It can also be added any time later.
 
 Two optional settings:
 
@@ -100,6 +111,9 @@ every step it would take, including the exact change it would make to `~/.claude
 ./install.sh --menubar --dry-run        # or --bridge-only; plus any setting from step 1
 ```
 
+Add `--phone` when the user wants their phone too: the dry run then also checks for the newer
+Node.js, and lists the phone's steps. It contacts nobody, Cloudflare included.
+
 Expected: a `==> Checking what's needed` section with only `ok` lines, and at the end
 `Dry run finished: nothing was changed. To install: ./install.sh … --hooks   (or --no-hooks)`,
 with exit code 0. (If the hooks are in place already, the last line has no `--hooks`.)
@@ -114,7 +128,7 @@ the tools this machine already has:
 
 | Missing | Needed for | Fix (the dry run prints the right one for this machine) |
 |---|---|---|
-| Node.js 20 or newer, with npm | everything | `brew install node`, or `nvm install --lts`, `fnm install --lts`, `volta install node@lts`, `asdf install nodejs latest`, `mise use -g node@lts`. Then open a new shell. A node the installer can't find: `BUDDY_NODE=/path/to/node ./install.sh …` |
+| Node.js 20 or newer (for the phone, 22.12 or newer), with npm | everything | `brew install node`, or `nvm install --lts`, `fnm install --lts`, `volta install node@lts`, `asdf install nodejs latest`, `mise use -g node@lts`. Already there, but too old: the same commands get a newer one. Then open a new shell. A node the installer can't find: `BUDDY_NODE=/path/to/node ./install.sh …` |
 | `swiftc` | the menu bar app | `xcode-select --install`. A dialog opens; the user has to click Install and wait a few minutes. Xcode itself is not needed. |
 | macOS 14 | the menu bar app | Use `--bridge-only` instead. |
 | `curl` | the hooks | Ships with macOS. Linux: the package manager, e.g. `sudo apt install curl` (the user runs it). |
@@ -123,7 +137,7 @@ Fix what is missing, then run the dry run again until it passes.
 
 ## 4. Ask before connecting Claude Code (the hooks)
 
-The hooks connect Claude Code to the bridge: after each event (a session starts, a prompt is
+The hooks connect Claude Code to the bridge: on each event (a session starts, a prompt is
 sent, a tool runs, Claude finishes) Claude Code runs a one-line `curl` that posts the event to the
 bridge on 127.0.0.1. Without them nothing reports. They go into `~/.claude/settings.json`, the
 user's own Claude Code settings, used by the terminal CLI, the VS Code extension and the desktop
@@ -134,18 +148,24 @@ What the user is agreeing to, in short:
 - **What the hooks send**: Claude Code hands each hook the event as JSON: the session id and its
   folder, the prompt, a tool's name and input (a command, a file path, an edit) and, after a tool
   ran, its result. The hook passes that to the bridge's port on 127.0.0.1, and nowhere else.
-- **One hook waits for an answer**: on a permission prompt, one more hook asks the bridge whether
-  a paired phone wants to answer it ([phone access](docs/05-phone.md), off by default).
-  - Until phone access is turned on and a phone is paired, the bridge answers at once with no
-    opinion, and nothing changes.
-  - With it on, Claude Code's own dialog still shows, and the first answer wins.
+- **Nine run in the background. Claude Code waits for the other two**:
+  - **Permission requests.** Next to the background hook, a second one asks the bridge whether a
+    paired phone answers ([phone access](docs/05-phone.md)). With no phone paired, the bridge answers
+    at once with no opinion, and nothing changes. With one, Claude Code's own dialog still shows, and
+    the first answer wins. In [away mode](docs/02-bridge.md#away-mode) the bridge says no at once, with
+    a note to Claude to carry on without the user.
+  - **Claude stopping.** The bridge answers at once, and the hook gives up after 2 seconds if it
+    doesn't. In away mode it can have Claude carry on, once per turn, with a note that is fixed in
+    `settings.json`. It can't allow anything.
+  - Phone access and away mode are off until the user turns them on.
 - **What the bridge keeps**: in memory, per open session, the folder name, Claude Code's name for
   the session, a one-line summary of what it is doing, counts, and the prompt (up to 500
   characters; **Show Prompt Text** off hides it everywhere). It ignores tool results. On disk it keeps its settings and today's counts
   (`state.json`), and the usage page's token totals per day, model and project (`usage.json`).
 - **What else it reads**: the plan figures Claude Code caches in `~/.claude.json` (that one value
   only), and from the transcripts under `~/.claude/projects` the token counts and each session's
-  name (its title records). Never message text, never credentials; it writes neither. Details:
+  name (its title records). Never credentials, and never message text, unless the user turns on
+  conversations for their phone ([step 7](#7-the-phone-only-if-the-user-wants-it)). It writes to none of them. Details:
   [docs/02-bridge.md](docs/02-bridge.md#usage) and [Session names](docs/02-bridge.md#session-names).
 - **What it runs**: Claude Code refreshes those plan figures rarely (around when a session
   starts). So every 10 minutes while Claude Code works, and hourly otherwise, the bridge runs
@@ -157,12 +177,13 @@ In the dry run's output, find the section `==> Connecting Claude Code (hooks)`.
 
 - If it says `already in ~/.claude/settings.json; nothing to change`, there is nothing to ask:
   use `--hooks` (it changes nothing).
-- Otherwise, show the user that section (the short summary and the diff under it) and the three
-  points above. **Ask**: "To connect Claude Code, the installer adds these hooks to
-  `~/.claude/settings.json`: one on each of 10 events, each sending the event to the bridge on
-  `127.0.0.1:7337` with `curl`, in the background. The rest of the file stays as it is, and it is
-  backed up first (if there is no file yet, it is created). Shall I add them?" (With another port,
-  say that port.)
+- Otherwise, show the user that section (the short summary and the diff under it) and the
+  points above. **Ask**: "To connect Claude Code, the installer adds 11 hooks on 10 events to
+  `~/.claude/settings.json`. They send each event to the bridge on `127.0.0.1:7337`. Nine run in the
+  background. Claude Code waits for two: one lets a paired phone or away mode answer permission
+  requests, the other lets away mode have Claude carry on when it stops. Both are off until you turn
+  them on. The rest of the file stays as it is, and it is backed up first (if there is no file yet, it
+  is created). Shall I add them?" (With another port, say that port.)
   - Yes: install with `--hooks`.
   - No: install with `--no-hooks`. The app or bridge still installs; nothing reports until
     `./install.sh --hooks` is run later.
@@ -170,7 +191,7 @@ In the dry run's output, find the section `==> Connecting Claude Code (hooks)`.
 ## 5. Install
 
 The command from the dry run's last line, with the user's answer from step 4 (`--hooks` or
-`--no-hooks`). For example:
+`--no-hooks`), and without `--phone`: that comes in step 7. For example:
 
 ```bash
 ./install.sh --menubar --hooks                    # menu bar
@@ -179,8 +200,8 @@ The command from the dry run's last line, with the user's answer from step 4 (`-
 
 The menu bar app is compiled on the spot: about a minute. The bridge alone takes seconds. The
 output is a series of `==> …` steps, then `Blip is installed.`, a summary (what runs, the
-control panel's address, the hardware, the hooks, where the log is, how to uninstall) and a line
-about starting a new Claude Code session. Exit code 0. Anything else: stop, show the user, see
+control panel's address, the hardware, the hooks, the phone, where the log is, how to
+uninstall) and a line about starting a new Claude Code session. Exit code 0. Anything else: stop, show the user, see
 [Troubleshooting](#troubleshooting).
 
 Running it again is safe: it updates what is there and keeps the user's settings.
@@ -228,7 +249,90 @@ hook SessionStart; curl -s $B/api/state | grep -o '"label":"install-check"'; hoo
 Expected: `"label":"install-check"`. (For a moment the menu bar face and the buddy show a session
 called install-check.)
 
-## 7. Tell the user what to expect
+## 7. The phone (only if the user wants it)
+
+Skip this step if they said no in step 1. `./install.sh --phone` adds it later.
+
+The phone and this computer reach each other through a **relay**: a small program that runs on the
+user's own Cloudflare account (the free plan is enough), passes their messages along, and serves the
+phone app, a web app. The messages are end-to-end encrypted, so the relay can't read them.
+[docs/05-phone.md](docs/05-phone.md#security) says what it does see.
+
+**Ask** the user these, and wait for all the answers:
+
+1. "May I deploy Blip's relay to your Cloudflare account, as a Worker called `blip-relay`? If you
+   aren't logged in to Cloudflare's command-line tool, your browser opens and you allow it there; you
+   can make an account on the same page. I also download that tool, wrangler (about 270 MB), into the
+   Blip folder."
+   If they have a relay already, from another computer, they don't need another: ask for its address.
+2. "Should your phone show the conversations: your prompts, Claude's replies, the commands' output and
+   the code changes? They go to your phone encrypted, with the keys and passwords Blip recognises
+   hidden. It's off unless you want it."
+3. "Should your phone be able to start Claude Code sessions on this computer, in folders Claude Code
+   has already worked in? It's off unless you want it."
+
+Without a yes to the first, stop here: the rest of Blip works without the phone. The answers are the
+options of one command:
+
+| Answer | Option |
+|---|---|
+| Yes, deploy the relay | `--deploy` |
+| Here is my relay's address | `--relay https://…` in place of `--deploy` |
+| Yes to conversations | `--conversations` |
+| Yes to starting sessions | `--start-sessions` |
+
+```bash
+./install.sh --phone --deploy        # plus --conversations, --start-sessions, if they said yes
+```
+
+It keeps the setup from step 5. Before you run it:
+
+- **Tell the user that their browser is about to open** and that they have two minutes to allow
+  wrangler there. (They only see it when they aren't logged in yet.)
+- **Give the command 10 minutes**: the download, the login and a new address each take a while.
+- **If this computer has no browser in front of the user** (you reach it over SSH, or it has no
+  desktop), have them run the command in a terminal of their own, without `--deploy` if they like: it
+  asks the same questions, and shows a code to log in with from any device. Or they set
+  `CLOUDFLARE_API_TOKEN` to a token that can deploy Workers, and no login is needed.
+
+Expected: `==> Blip on your phone: the relay`, `ok   deployed: https://blip-relay.<their name>.workers.dev`,
+`ok   phone access is on`, `ok   the bridge is connected to the relay`, `Blip is installed.`, and
+`==> Pairing your phone` with what is left for the user. Exit code 0. When it stops earlier it says
+why, and nothing is half done: run the same command again once that is fixed, and it carries on from
+there.
+
+| It says | What to do |
+|---|---|
+| `You're not logged in to Cloudflare` | The user didn't allow wrangler within two minutes, or said no. **Ask** whether to try again |
+| `Say which account gets the relay` | Their login has several Cloudflare accounts, listed above it. **Ask** which, and run it again with `CLOUDFLARE_ACCOUNT_ID=<its number>` in front |
+| `This Cloudflare account has no workers.dev name yet` | The user opens the link it prints and picks a name, once: it becomes part of the relay's address. Then run it again |
+| `The relay is deployed, but not ready yet` | A new address can take a few minutes. Wait, then run it again |
+| `NO   Node.js 22.12 or newer, for your phone` | The same fixes as in [step 3](#3-check-whats-needed-dry-run) |
+
+To check it:
+
+```bash
+curl -s http://127.0.0.1:${BUDDY_PORT:-7337}/api/remote | grep -o '"online":true\|"check":{"ok":true'
+```
+
+Expected: both `"online":true` and `"check":{"ok":true` (the relay serves the phone app this version
+expects).
+
+**Pairing is the user's part**: it takes their phone, and their yes on this computer. Tell them:
+
+- **In a terminal, in the clone**: run `./install.sh --phone` again (with `BUDDY_PORT` in front, if it isn't 7337).
+  Everything else is done, so it goes straight to pairing. On a Mac with the menu bar app there is
+  also **Blip → Phone Access → Pair a Phone…** (click Blip with the right button).
+- Open the relay's address on the phone first, **add it to the Home Screen**, and open Blip from there:
+  on an iPhone, the pairing belongs to the app on the Home Screen, not to Safari.
+- Then scan the pairing code with Blip, check that both show the same six digits, and say yes on the
+  computer.
+- Turn on notifications when Blip offers them. [docs/05-phone.md](docs/05-phone.md#set-it-up) has the
+  details.
+
+Sessions that were open before the hooks went in can't be answered from the phone: start them again.
+
+## 8. Tell the user what to expect
 
 - **Start a new Claude Code session.** Hooks load when a session starts, so sessions that are
   already open, this one included if you are Claude Code, show up but won't report what they do.
@@ -241,12 +345,14 @@ called install-check.)
   once there is one).
 - **Control panel**: http://127.0.0.1:7337, or the port from step 1 (offer to open it:
   `open http://127.0.0.1:${BUDDY_PORT:-7337}` on macOS, `xdg-open …` on Linux).
-- **Uninstall** at any time: `./uninstall.sh` in the clone.
+- **Phone**: if they set it up, it shows the same sessions, and a notification when one needs them.
+  If not: `./install.sh --phone`, any time.
+- **Update** with `./install.sh --update` in the clone, and **uninstall** with `./uninstall.sh`.
 
-## 8. The buddy hardware (only with a buddy)
+## 9. The buddy hardware (only with a buddy)
 
 Everything about the hardware is in [docs/hardware.md](docs/hardware.md): the parts list, wiring,
-[flashing](docs/hardware.md#step-2-flash-the-firmware) (with the details for Linux and Windows),
+[flashing](docs/hardware.md#step-2-flash-the-firmware) (with the details for Linux and Windows, both untested),
 printing the case and assembly. If the user is still building it, the software is ready: the
 bridge picks the buddy up whenever it is first plugged in.
 
@@ -293,13 +399,17 @@ On the Mac, the popover now mirrors the buddy itself, and shows its controls.
 | `Something other than Blip is using 127.0.0.1:7337` | Another program has the port | `Listening there:` under it shows which (also `lsof -nP -iTCP:7337 -sTCP:LISTEN`). The user stops it, or use the bridge alone on another port: the command the error prints (the hooks follow the port) |
 | `The bridge isn't answering` | It failed to start | Its log: macOS `tail -n 50 ~/Library/Logs/Claude\ Buddy.log`; Linux `journalctl --user -u claude-buddy-bridge -n 50` (without systemd: `tail -n 50 ~/.local/share/claude-buddy/bridge.log`). Then run `./install.sh` again |
 | `npm ci failed` | No network, or the registry refused | Not fatal: the bridge runs without hardware support (`serialport` is optional). Run `./install.sh` again when online |
-| No face in the menu bar | The app isn't running, or the menu bar is full | `pgrep -x ClaudeBuddy`; start it with `open ~/Applications/Claude\ Buddy.app`. On a notched Mac, quit some menu bar apps |
+| No face in the menu bar | The app isn't running, or the menu bar is full | `pgrep -x ClaudeBuddy`; start it with `open ~/Applications/Blip.app`. On a notched Mac, quit some menu bar apps |
 | Start at Login "needs approval" | macOS asks the user about login items | System Settings > General > Login Items: allow Blip |
 | The face sleeps while Claude works | The session started before the hooks, or there are no hooks | Start a new session. Check the hooks ([step 6](#6-verify)) |
 | The bridge stopped starting after a Node upgrade | The node it was set up with is gone (for example `nvm uninstall`) | Run `./install.sh` again. The menu bar app also looks for another node by itself |
-| `no systemd user session` (Linux, WSL) | WSL without systemd, or a minimal system | The bridge then runs until logout. To keep it running: enable systemd (WSL: `[boot]` `systemd=true` in `/etc/wsl.conf`, then `wsl --shutdown` in Windows), run `./install.sh` again |
+| `no systemd user session` (Linux) | A system without systemd | The bridge then runs until logout. To keep it running: enable systemd, run `./install.sh` again |
+| `the relay serves another version of the phone app` | The relay and Blip on this computer are from different versions | `./install.sh --update` brings both to the newest. Until then conversations and starting sessions are held back on the phone |
+| The phone stopped working after a Node change | Phone access needs Node 22 or newer, and the bridge now runs on an older one | Install a newer Node, then `./install.sh --phone` |
+| `That made a second relay` | Wrangler is logged in to another Cloudflare account than the one with the relay | Delete the new one with the command it prints, then `cd relay && npx wrangler logout && npx wrangler login` with the right account, and run it again |
+| `git pull didn't work` | Changes in the clone are in the way, for example a contact address in `relay/wrangler.toml` | `git stash`, `./install.sh --update`, `git stash pop`, then `./install.sh --update` once more if `relay/wrangler.toml` was among them |
 | The service stops when you log out (Linux over SSH) | User services stop with the last session | `loginctl enable-linger $USER` |
-| Linux: the buddy isn't found | No permission for the serial port | `dialout` group, see [step 8](#8-the-buddy-hardware-only-with-a-buddy) |
+| Linux: the buddy isn't found | No permission for the serial port | `dialout` group, see [step 9](#9-the-buddy-hardware-only-with-a-buddy) |
 | `Can't read ~/.claude/settings.json` | It isn't valid JSON | Fix the file (or restore a backup: `~/.claude/settings.json.claude-buddy-backup-*`), run again |
 
 ## Uninstall
@@ -310,8 +420,11 @@ everything the plain one does, and more.
 ```bash
 ./uninstall.sh --dry-run    # what it would remove
 ./uninstall.sh              # removes the app and its login item, the service, the bridge's copy and our hooks
-./uninstall.sh --purge      # the same, and deletes Blip's own settings (state.json), usage history and log
+./uninstall.sh --purge      # the same, and deletes Blip's own settings, phone pairings, usage history and log
 ```
+
+The relay is on the user's Cloudflare account, so it stays. If no other computer uses it, they delete
+the Worker in the Cloudflare dashboard, or with the command that `uninstall.sh` prints at the end.
 
 Expected: a section per part, each `ok`, then `ok   nothing answers on 127.0.0.1:7337 any more`
 (or the port from step 1) and `Blip is uninstalled.`, exit 0. To check:
@@ -327,12 +440,25 @@ up where it left off. The clone itself (with `bridge/node_modules`) is yours to 
 ## Updating
 
 ```bash
-git pull
-./install.sh --menubar        # or --bridge-only: the same setup (and BUDDY_PORT) as before
+./install.sh --update
 ```
 
-Hooks that are in place stay as they are. With a buddy, flash it again too (`make upload`, see
-[step 8](#8-the-buddy-hardware-only-with-a-buddy)), in case the firmware changed.
+It runs `git pull`, then updates the relay if there is one and it changed, then Blip on this
+computer, with the setup (and port) it was installed with. The relay goes first because the two have
+to match: while they don't, Blip holds conversations and new sessions back on the phone. If the relay
+can't be updated, it stops there, and everything keeps working as it was.
+
+It asks before it deploys the relay. An agent **asks** the user, and adds `--deploy` for a yes; without
+it, and without a terminal, the command stops at that point and says so. With Blip on several
+computers that share a relay, update all of them, one after the other.
+
+Hooks that are in place stay as they are; if a new version changed them, it shows the change and asks,
+as in [step 4](#4-ask-before-connecting-claude-code-the-hooks) (`--hooks` says yes). With a buddy, flash it again too (`make upload`, see
+[step 9](#9-the-buddy-hardware-only-with-a-buddy)), in case the firmware changed.
+
+A relay deployed before December 2026 is called `agent-buddy-relay`, and stays that: its address is
+where the phones are paired. The installer sees that from the address and keeps the name.
+[relay/README.md](relay/README.md#updating) says what to do by hand.
 
 ## What the installer puts where
 
@@ -342,11 +468,16 @@ Hooks that are in place stay as they are. With a buddy, flash it again too (`mak
 | Which node runs it | `node-path` in the folder above (menu bar app), or the service file (bridge only) | in the service file |
 | The menu bar app | `~/Applications/Blip.app`, and a login item | |
 | The bridge as a service | `~/Library/LaunchAgents/local.claude-buddy.bridge.plist` | `~/.config/systemd/user/claude-buddy-bridge.service` |
+| Phone access: the pairings and the keys (`remote.json`), a log of what phones did (`remote-log.jsonl`), the key for changing phone access on this computer (`control.key`), where the relay is (`relay.json`) | the same folder as `state.json` | the same |
+| The relay | a Worker, `blip-relay`, on your Cloudflare account | the same |
+| wrangler, which deploys it | `relay/node_modules` in the clone; its login is in `~/Library/Preferences/.wrangler` | its login is in `~/.config/.wrangler` |
 | Log | `~/Library/Logs/Claude Buddy.log` | `journalctl --user -u claude-buddy-bridge`; without systemd, `~/.local/share/claude-buddy/bridge.log` |
 | Hooks | `~/.claude/settings.json`, backed up first to `settings.json.claude-buddy-backup-<time>` | the same |
 | The bridge's npm package | `bridge/node_modules` in the clone (and npm's own cache, `~/.npm`) | the same |
 
-Nothing outside your home folder, and nothing that needs `sudo`.
+On this computer, nothing outside your home folder, and nothing that needs `sudo`. To take back
+wrangler's access to your Cloudflare account: `cd relay && npx wrangler logout`. The relay keeps
+running, and the next update asks you to log in again.
 
 Blip used to be called Claude Buddy. The folders, the log and the services above keep that name,
 so an earlier install carries on where it is. The app itself is now `Blip.app`: installing it

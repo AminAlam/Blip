@@ -26,7 +26,7 @@ guide (`hardware.md`) and the design notes, one file per piece.
 | `firmware/hw_test/` | Wiring smoke test | Arduino C++ |
 | `case/` | The printed head: `buddy_case.scad`, `render.sh`, `check.sh` (collision checks), `bambu_project.py`, `export.sh`; `case/print/` is the committed printable set | OpenSCAD, Python |
 | `tools/` | Screenshots and media: `screens.py` (simulator), `shot.py` (the real buddy, via the bridge), `make_media.sh` (the README's animations in `docs/media`); `notifier_test.swift` (the app's notification rules); `web_icons.swift` (the web app's icons) | Python, sh, Swift |
-| `scripts/` | `find-node.sh` (picks the node for the installer and `make app`), `lib.sh` (paths shared by the two scripts below) | sh, bash |
+| `scripts/` | `find-node.sh` (picks the node for the installer and `make app`), `lib.sh` (paths shared by the two scripts below), `phone.sh` (`install.sh --phone` and `--update`: the relay on Cloudflare, phone access, pairing) and `phone.mjs` (what it needs JSON or the network for) | sh, bash, JavaScript |
 | `install.sh`, `uninstall.sh` | The installer and uninstaller (macOS and Linux) | bash 3.2 compatible |
 | `docs/` | `01-wiring.md`, `02-bridge.md` (bridge, app, API, protocol), `03-case.md`, `04-screens.md`, `05-phone.md` (phone access: design, security, protocol), `hardware.md` (build your own); `phone-control-plan.md` (how phone access was chosen, and what's next) | |
 
@@ -44,8 +44,8 @@ committed.
 | Screens, without hardware | `make screens` → `build/sim/screens/*.png` and `sheet.png` | a C++ compiler, Python 3, the U8g2 and ArduinoJson sources (`ARDUINO_LIBS` if not in `~/Documents/Arduino/libraries`) |
 | Virtual buddy | `make wasm` → `bridge/buddy.wasm` and its copy `relay/app/buddy.wasm` (both committed) | the WASI SDK (`make wasm-sdk` puts it in `build/toolchain`), the U8g2 and ArduinoJson sources |
 | Case | `make case` (preview PNGs, STLs and Bambu Studio projects in `build/case`, then `case/export.sh`, which copies a default build to `case/print/`, the committed printable set); `case/check.sh` (collisions) | OpenSCAD (`brew install --cask openscad@snapshot`), Python 3; Bambu Studio in `/Applications` for the `.3mf` projects |
-| Installer | `./install.sh --dry-run`; tests in a throwaway home, below | bash, curl, Node |
-| Relay | `cd relay && npm install`, then `npm test` (end to end, on spare ports), `npm run dev` (local relay on 8787); `npx wrangler deploy` only with the user's Cloudflare login and their yes | Node 22+, wrangler (in `relay/node_modules`) |
+| Installer | `./install.sh --dry-run` (with `--phone` or `--update` too); tests in a throwaway home, below | bash, curl, Node |
+| Relay | `cd relay && npm install`, then `npm test` (end to end, on spare ports), `npm run dev` (local relay on 8787); `./install.sh --phone` deploys it (`npx wrangler deploy` by hand), only with the user's Cloudflare login and their yes | Node 22+, wrangler (in `relay/node_modules`) |
 | Web app | Nothing to build: the relay serves `relay/app` as it is. `npm run dev` in `relay/`, then `http://127.0.0.1:8787` in a browser on this machine. `node test/shots.mjs` → `build/web/shots/*.png`. Icons: `swiftc -O -o build/web_icons tools/web_icons.swift && build/web_icons relay/app/icons` | A browser; Chrome or any Chromium over CDP for the shots |
 | iPhone app | `ios/Tools/check.sh` → `build/ios/shots/*.png` and `build/ios/interop`; the app itself: open `ios/AgentBuddy.xcodeproj` in Xcode | Command Line Tools for the check; Xcode 16 and an Apple team for the app |
 
@@ -74,6 +74,7 @@ BUDDY_PORT=7338 BUDDY_DEVICE=off BUDDY_STATE_FILE=/tmp/buddy-test/state.json nod
 | `BUDDY_CAFFEINATE` | the `caffeinate` that keeps the Mac awake while sessions work (default `/usr/bin/caffeinate`; setting it turns keep-awake on outside macOS too, for tests) |
 | `BUDDY_WEB_APP` | the file of web app hashes the bridge checks the relay against (default `bridge/web-app.json`) |
 | `BUDDY_NODE` | the node for `install.sh`, `app/build.sh` and the app (default: `scripts/find-node.sh`) |
+| `BUDDY_WRANGLER` | the `wrangler` that `install.sh --phone` and `--update` run, in place of the pinned one in `relay/node_modules`: a stand-in, for tests |
 | `BUDDY_PROJECT_URL` | `app/build.sh` only: where the app's *Build a Blip…* menu item leads (default: `BuddyProjectURL` in `app/Info.plist`, the build guide on GitHub; empty, no menu item) |
 
 Feed it events the way the hooks do, and read the result:
@@ -110,7 +111,14 @@ HOME=$H BUDDY_PORT=7338 ./uninstall.sh --purge
 - The plist and the systemd unit set `HOME` to the install's home, so the test bridge reads the
   throwaway home's `~/.claude.json` and transcripts (none), not the real ones.
 - `--menubar` can't be sandboxed this way: it replaces the user's real app.
-- Dry runs must write nothing: `sandbox-exec -p '(version 1)(allow default)(deny file-write* (subpath "'$HOME'"))' ./install.sh --dry-run`
+- The phone part never needs the real Cloudflare: give `install.sh` a stand-in with
+  `BUDDY_WRANGLER=/path/to/script`. It has to answer `whoami --json` (`{"loggedIn":true,"email":…,
+  "accounts":[{"id":<32 hex digits>,"name":…}]}`, or `{"loggedIn":false}` and exit 1), `login`, and
+  `deploy --name <name> --var RELAY_BUILD:<hash>`, which appends
+  `{"type":"deploy","targets":["http://127.0.0.1:<port>"]}` to `$WRANGLER_OUTPUT_FILE_PATH`. With a
+  `wrangler dev` of `relay/` on that port, started with the same `--var`, the rest is real: the relay
+  check, the bridge's connection, the pairing.
+- Dry runs must write nothing, and contact nobody: `sandbox-exec -p '(version 1)(allow default)(deny file-write* (subpath "'$HOME'"))' ./install.sh --dry-run`
   should end normally.
 - Linux: the `node:20` Docker image (no systemd) covers the background path; a systemd container
   covers the service. The bridge-only flow is the same there.
@@ -139,7 +147,9 @@ HOME=$H BUDDY_PORT=7338 ./uninstall.sh --purge
 - **Case**: `case/check.sh`; every `fit` and `clearance` line must be empty or touching.
 - **Installer**: dry run, the throwaway home above, idempotency (run it twice: no second backup of
   `settings.json`, same result), uninstall leaves nothing but `state.json` and `usage.json` (and
-  `remote.json` and `remote-log.jsonl`, if phone access was used).
+  `remote.json`, `relay.json` and `remote-log.jsonl`, if phone access was used). For `--phone` and
+  `--update`: a login refused, a deploy that fails, no terminal, an old Node; each has to say what's
+  left to do, and leave a Blip that works.
 - **Phone access** (`bridge/remote.js`, `bridge/e2e.js`, `relay/`, `ios/`):
   - `cd relay && npm test` must pass every check.
   - After touching `ios/`, also run `ios/Tools/check.sh`, then
@@ -171,6 +181,11 @@ HOME=$H BUDDY_PORT=7338 ./uninstall.sh --purge
   `~/Library/Logs/Claude Buddy.log`, `local.claude-buddy.bridge`, `claude-buddy-bridge.service`,
   `~/.local/share/claude-buddy`, the `settings.json.claude-buddy-backup-*` files and the firmware's
   `{"hello":"claude-buddy"}`. Renaming any of them needs a migration. Everything people read says Blip.
+  The relay had a name of its own, `agent-buddy-relay`, and is `blip-relay` since December 2026. The
+  Worker's name is in the relay's address, and the phones are paired at that address, so a relay that
+  exists keeps the old one: `install.sh` takes the name to deploy to from the address the bridge uses
+  (`scripts/phone.mjs worker`), and accepts both names from `/health`. The protocol's own `agentbuddy.v1`,
+  `agentbuddy://` and `AgentBuddy/1` are in every paired phone: leave them.
 
 - **Never edit the user's `~/.claude/settings.json`** except through `bridge/install-hooks.js` (which
   `install.sh` and `uninstall.sh` call), and only with the user's yes. For tests, use

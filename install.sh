@@ -292,7 +292,7 @@ if [ -n "$RELAY" ] && { [ "$PHONE" = 1 ] || [ "$UPDATE$PHONE_ON" = 11 ]; }; then
 is_current() {
   [ "$PHONE" = 1 ] && [ "$UPDATE" = 0 ] && [ "$NO_HARDWARE" = 0 ] && [ "$MODE" = "$installed" ] || return 1
   [ "$(probe_port)" = ours ] && [ "$(installed_node)" = "$NODE" ] || return 1
-  diff -rq -x node_modules -x '.*' "$ROOT/bridge" "$DATA/bridge" >/dev/null 2>&1 || return 1
+  diff -rq -x node_modules -x '.*' -x control.key "$ROOT/bridge" "$DATA/bridge" >/dev/null 2>&1 || return 1
   [ "$MODE" = bridge ] || { [ -d "$APP" ] && [ -z "$(find "$ROOT/app" -type f -newer "$APP/Contents/MacOS/ClaudeBuddy")" ]; }
 }
 CURRENT=0
@@ -319,7 +319,7 @@ copy_bridge() {
   rm -rf "$DATA/bridge.new"
   cp -R "$ROOT/bridge" "$DATA/bridge.new"
   # not what a bridge run by hand in this folder keeps there: its settings, keys and pairings
-  find "$DATA/bridge.new" -mindepth 1 -maxdepth 1 -name '.*' -exec rm -rf {} +
+  find "$DATA/bridge.new" -mindepth 1 -maxdepth 1 \( -name '.*' -o -name control.key \) -exec rm -rf {} +
   rm -rf "$DATA/bridge"
   mv "$DATA/bridge.new" "$DATA/bridge"
   ok "copied to $(tilde "$DATA/bridge")"

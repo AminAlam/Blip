@@ -538,6 +538,12 @@ posts to `/hook/permission` and lets the bridge answer.
 - **When the bridge isn't running**, the connection is refused, Claude Code shows no error, and the
   dialog works as usual.
 
+And one for [away mode](#away-mode): `Stop` is a command hook that Claude Code waits for, in place
+of the async one. It posts the event to `/hook/stop`, which records it like `/hook` and answers at
+once: `away`, or nothing. On `away` the command prints its one fixed answer, written into
+`settings.json` by the installer, which keeps the turn going. Whatever answers on the bridge's port
+can only make a session go on once a turn, never tell it what to do.
+
 `--check` says when an install is missing this hook (installed before it existed). Running the
 installer again adds it; the menu bar app's **Phone Access** menu offers to, after asking.
 
@@ -554,7 +560,7 @@ it. That session gets `macOnly: true`, and `remote.approvalHook` in `/api/state`
 ```bash
 node bridge/install-hooks.js --dry-run     # print the resulting settings.json; write nothing
 node bridge/install-hooks.js               # add the hooks (backs the file up first)
-node bridge/install-hooks.js --check       # are they there? (exit 0: yes)
+node bridge/install-hooks.js --check       # are they there? (exit 0: yes; 3: all but away mode's Stop hook)
 node bridge/install-hooks.js --uninstall   # remove only ours
 node bridge/install-hooks.js --stop-hook   # also the phone's stop hook ([05-phone.md](05-phone.md#set-it-up)); --no-stop-hook removes it
 ```
@@ -578,7 +584,7 @@ How hook events map to the display:
 | `PermissionRequest` | **needs you**: `Run?` / `Edit?` … with exactly what it wants to do (fires the moment Claude asks) |
 | `PostToolUse` / `PostToolUseFailure` | back to `Thinking` |
 | `Notification` `permission_prompt` / `idle_prompt` | needs you / idle |
-| `Stop` | **done** celebration, then the summary card (`Done`, duration, tools, files) for a minute |
+| `Stop` | **done** celebration, then the summary card (`Done`, duration, tools, files) for a minute (through `/hook/stop`, below) |
 | `StopFailure` | summary card with `Error` |
 | `SessionEnd` | session removed; if it was pinned, back to Follow |
 
@@ -588,6 +594,38 @@ Everything above comes from these 10 events, which carry `tool_name`, `tool_inpu
 later) or your next prompt clears the "working" face. As a last resort the bridge gives up on a silent
 "working" session after 10 minutes, unless Claude Code's list (below) says it is still busy: a long
 command, say.
+
+### Away mode
+
+For when you're away from the Mac and nobody will answer Claude for a while. Turn it on from the
+menu bar (**Away Mode**), the control panel, a paired phone (**Away**), or `POST /api/away
+{"on":true}`. It is a setting of the bridge, kept in `state.json`, and works with phone access off.
+`bridge/away.js` holds what it says.
+
+- **Approvals, questions and plans** that come to `/hook/permission` get a "no" at once, with a note
+  that says why and what to do instead:
+  - a command or an edit: carry on with any other work toward what you asked, leave this step,
+    and say at the end what is waiting for your approval;
+  - a question (`AskUserQuestion`): go with an answer if it is clearly safe and easy to change, and
+    say which; otherwise carry on without it;
+  - a plan (`ExitPlanMode`): don't start on it, keep it, and present it again when you're back.
+  The session doesn't show "needs you", and nothing goes to a phone. Requests already waiting on a
+  phone when it comes on get the same answer, and their notifications say so.
+- **The end of a turn**: the `Stop` hook (above) asks the session once to keep going with what it
+  can do on its own toward what you asked, to leave anything that needs you, and, if nothing is
+  left, to stop with a short list of what's waiting for you. Only the main thread's turn, and only
+  while `stop_hook_active` is false, so a turn is kept going once. Claude Code caps it too.
+- **What happened** is kept, in memory, from the moment it comes on until it comes on again: the
+  menu's **While You Were Away** list, the panel, and the phone's **What happened** show it.
+
+Measured with Claude Code 2.1.339 (`claude -p`, Sonnet): asked to delete a file and then write
+another while away mode was on, the session got the note for the first, went on to the second, got
+the note again, was asked to keep going once, and ended with a list of the two steps waiting for
+approval. Both answers came back in about 1 ms.
+
+Sessions started with the hooks of an earlier version end their turns through the old async `Stop`
+hook: away mode still answers their requests, but they simply stop. `away.hook` in `/api/state`
+turns `false` when that happens, and the menu offers to install the hook when you turn it on.
 
 ### Sessions that are open but quiet
 
@@ -723,7 +761,9 @@ The bridge's HTTP side, for anything else you want to build on it:
 | `POST /api/settings` | any of `{"brightness":0-255,"led":0-255,"showPrompts":true,"usageRefresh":true}`; `usageRefresh` on asks Claude Code at once if the figures are 10 minutes old (409 under `BUDDY_USAGE_REFRESH=off`) |
 | `POST /api/simulate` | `{"state":"sleep|idle|busy|waiting|done|peek|live"}`: Try the faces |
 | `POST /hook` | Claude Code hook events |
-| `POST /hook/permission` | Claude Code's `PermissionRequest` HTTP hook (above). Answers `{}` (no decision) unless phone access is on with a phone connected; then it holds the request until the phone answers |
+| `POST /hook/permission` | Claude Code's `PermissionRequest` HTTP hook (above). Answers `{}` (no decision) unless phone access is on with a phone connected; then it holds the request until the phone answers. While away mode is on, a "no" with a note, at once |
+| `POST /hook/stop` | away mode's `Stop` hook, a synchronous command (above). Counts as a `Stop` event, and answers `away` while away mode is on and the turn hasn't been kept going already (`stop_hook_active`); otherwise nothing |
+| `POST /api/away` | `{"on":true}` or `{"on":false}`: [away mode](#away-mode). `/api/state` has it as `away`: `on`, `since`, `hook` (`false` when the last turn ended through the old async hook, `null` before any) and `log` (the last 20: `at`, `session`, `label`, `kind` (`tool`, `question`, `plan` or `nudge`), `what`) |
 | `POST /hook/pretool` | the optional stop hook, a synchronous `PreToolUse` HTTP hook. Counts as a `PreToolUse` event, and answers `{}` unless a phone asked to stop that session in the last 10 minutes: then, once, it refuses the tool call and ends the turn (`continue: false`) |
 | `GET /api/remote` | phone access: `enabled`, `relay`, `online`, `error`, `name`, `pairing` (`{"expiresAt":…}` while a code is open), `devices` (`id`, `name`, `addedAt`, `lastSeen`, `online`, `push`), `waiting` (requests held for a phone). `/api/state` has a shorter form, as `remote`, with `approvalHook` (`false` when Claude Code's last request came without the phone's hook, `null` before any) |
 | `POST /api/remote` | any of `{"enabled":true,"relay":"wss://…","name":"Studio"}`, and the switches `conversations`, `startSessions` and `keepAwake` (true or false). The relay may be given as `https://`; it is stored as `wss://` |

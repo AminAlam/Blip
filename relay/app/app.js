@@ -127,6 +127,12 @@
     branch: 'M7 4.5v15M7 9.5c0 3 2 4 5 4h2.5M17 11.5a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM7 4.5a.01.01 0 1 0 0 .01',
     chat: 'M4.5 5.5h15v10h-8l-4.5 3.5v-3.5h-2.5z',
     diff: 'M8 4.5v8M4 8.5h8M12 17.5h8M15.5 3.5l-7 17',
+    screen: 'M3.5 5.5h17v11.5h-17zM8.5 20.5h7M12 17v3.5',
+    clock: 'M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 7.5V12l3 2',
+    bars: 'M5 19.5v-6M10 19.5v-11M15 19.5v-8M20 19.5v-14',
+    gauge: 'M4.5 17a8 8 0 1 1 15 0M12 13l3.5-4',
+    timer: 'M12 6.5a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM12 10v3.5M10 3.5h4',
+    face: 'M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM9 10v.01M15 10v.01M8.5 14.5c2 1.8 5 1.8 7 0',
   };
   const icon = (name, cls = 'icon') => s('svg', { viewBox: '0 0 24 24', class: cls, 'aria-hidden': 'true', fill: 'none', stroke: 'currentColor',
     'stroke-width': name === 'more' ? 3.2 : 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, s('path', { d: ICONS[name] || ICONS.circle }));
@@ -1055,13 +1061,56 @@
     fleet.classList.add('under');
     return h('section', { class: 'buddy-card' }, b.el,
       h('div', { class: 'row' }, h('div', { class: 'grow' }, fleet),
-        h('button', { class: 'iconbtn', 'aria-label': 'Leave a note on the buddy', title: 'Note', onclick: () => leaveNote(l) }, icon('note'))));
+        l.state?.screen
+          ? h('button', { class: 'iconbtn', 'aria-label': 'Change what the buddy shows', title: 'Screens', onclick: () => screenSheet(l) }, icon('screen'))
+          : h('button', { class: 'iconbtn', 'aria-label': 'Leave a note on the buddy', title: 'Note', onclick: () => leaveNote(l) }, icon('note'))));
+  }
+
+  // What the buddy shows: the screens of the control panel (MODES in bridge/server.js)
+  const SCREENS = [
+    { mode: 'auto', name: 'Auto', line: 'Claude at work, the clock when quiet', icon: 'sparkles' },
+    { mode: 'claude', name: 'Claude', line: 'The session in focus', icon: 'face' },
+    { mode: 'sessions', name: 'Sessions', line: 'Every session at a glance', icon: 'list' },
+    { mode: 'clock', name: 'Clock', line: 'A big clock', icon: 'clock' },
+    { mode: 'stats', name: 'Today', line: 'Prompts and time worked', icon: 'bars' },
+    { mode: 'usage', name: 'Usage', line: "What's left of your plan", icon: 'gauge' },
+    { mode: 'message', name: 'Note', line: 'Your own words', icon: 'note' },
+  ];
+  const TIMERS = [5, 15, 25, 50];
+
+  function screenSheet(l) {
+    const dlg = h('dialog', { class: 'sheet' });
+    const done = () => dlg.close();
+    const pick = async (fn, said) => {
+      done();
+      try { await fn(); toast(said); } catch (e) { toast(e.message || String(e)); }
+    };
+    const scr = l.state?.screen || { mode: 'auto', timer: null };
+    const t = scr.mode === 'timer' ? scr.timer : null;
+    const left = t ? Math.max(0, t.endsAt - l.macTime()) : 0;
+    dlg.append(h('div', { class: 'panel', tabindex: '-1', autofocus: true },
+      h('h3', {}, 'On the buddy'),
+      h('div', { class: 'tiles' }, SCREENS.map((x) => h('button', {
+        class: 'tile', 'aria-pressed': String(scr.mode === x.mode),
+        onclick: () => (x.mode === 'message' ? (done(), leaveNote(l)) : pick(() => l.show(x.mode), `Showing ${x.name}`)),
+      }, icon(x.icon), h('b', {}, x.name), h('span', {}, x.line)))),
+      h('div', { class: `timer-row${t ? ' on' : ''}` },
+        h('div', { class: 'timer-head' }, icon('timer'),
+          h('div', { class: 'grow' }, h('b', {}, 'Timer'), h('div', {}, t ? h('span', { class: 'dim num' }, `${Math.ceil(left / 60_000)} min left`) : h('span', { class: 'dim' }, 'Counts down, then goes back'))),
+          t ? h('button', { class: 'mins stop', onclick: () => pick(() => l.timer(0), 'Timer stopped') }, 'Stop') : null),
+        h('div', { class: 'pills' },
+          TIMERS.map((m) => h('button', { class: 'mins', onclick: () => pick(() => l.timer(m), `${m} minute timer`) }, `${m} min`)))),
+      h('button', { class: 'btn wide', onclick: done }, 'Close')));
+    dlg.addEventListener('click', (e) => { if (e.target === dlg) done(); });
+    dlg.addEventListener('close', () => dlg.remove());
+    document.body.append(dlg);
+    dlg.showModal();
   }
 
   async function leaveNote(l) {
     const title = h('input', { class: 'field', placeholder: 'Title', maxlength: 30 });
     const text = h('textarea', { class: 'field', placeholder: 'Back at 3, tests first', rows: 3, maxlength: 300 });
-    const v = await sheet({ title: 'A note on the buddy', message: 'It shows on the buddy (and on this screen) until you change the mode on the Mac.', body: [title, text],
+    const v = await sheet({ title: 'A note on the buddy', message: 'It shows on the buddy (and on this screen) until you pick another screen.', body: [title, text],
       actions: [{ value: () => 'ok', label: 'Show it', kind: 'primary' }, { value: null, label: 'Cancel' }] });
     if (v !== 'ok' || !(title.value.trim() || text.value.trim())) return;
     try { await l.note(title.value.trim(), text.value.trim()); toast('On the buddy'); } catch (e) { toast(e.message || String(e)); }
@@ -1074,9 +1123,13 @@
     const conv = ready.some((l) => features(l).conversations);
     const start = ready.some((l) => features(l).start);
     const held = ready.filter((l) => features(l).held);
+    const awayable = ready.filter((l) => l.state?.away);   // bridges with away mode
+    const away = awayable.filter((l) => l.state.away.on);
     const out = [];
-    if (conv || start) {
+    if (away.length) out.push(awayCard(away));
+    if (conv || start || (awayable.length && !away.length)) {
       out.push(h('div', { class: 'acts' },
+        awayable.length && !away.length ? h('button', { class: 'act', onclick: () => goAway(awayable) }, icon('moon'), 'Away') : null,
         start ? h('a', { class: 'act', href: '#/new' }, icon('plus'), 'New session') : null,
         conv ? h('a', { class: 'act', href: '#/digest' }, icon('list'), 'While away') : null,
         conv ? h('a', { class: 'act', href: '#/search' }, icon('search'), 'Search') : null));
@@ -1088,6 +1141,54 @@
         h('button', { class: 'iconbtn', 'aria-label': 'Never mind', onclick: () => { app.shared = null; render(); } }, icon('x')))));
     }
     return out.length ? h('div', { class: 'stack tight' }, out) : null;
+  }
+
+  // ---------------------------------------------------------------- away mode (bridge/away.js)
+  // While it's on, the Mac answers Claude for you: a "no" to each approval, question and plan, with
+  // a note to carry on with what it can do without you; and at the end of a turn, "keep going".
+
+  async function goAway(links) {
+    const ok = await sheet({
+      title: 'Turn on away mode?',
+      message: `Claude won't wait for you. Your Mac${links.length === 1 ? '' : 's'} will say no to every approval, question and plan, and tell Claude to carry on with whatever it can do without you. Nothing comes here to answer until you're back.`,
+      actions: [{ value: 'on', label: 'Turn on', kind: 'primary' }, { value: null, label: 'Cancel' }],
+    });
+    if (ok !== 'on') return;
+    await setAway(links, true);
+  }
+
+  async function setAway(links, on) {
+    try {
+      for (const l of links) {
+        const r = await l.setAway(on);
+        if (r && r.ok === false) throw new Error(r.error || "The Mac didn't take it");
+      }
+      toast(on ? 'Away mode on' : 'Welcome back');
+    } catch (e) { toast(e.message || String(e)); }
+  }
+
+  const AWAY_WHAT = { nudge: () => 'asked to keep going', plan: () => 'plan kept for later', question: () => 'question left to Claude', tool: (e) => `declined: ${e.what}` };
+  function awayCard(links) {
+    const log = links.flatMap((l) => l.state.away.log.map((e) => ({ ...e, mac: l.name }))).sort((a, b) => b.at - a.at);
+    const since = Math.min(...links.map((l) => l.state.away.since || Date.now()));
+    const n = log.length;
+    const noHook = links.some((l) => l.state.away.hook === false);
+    return h('div', { class: 'card accent' },
+      h('div', { class: 'notice' }, icon('moon'),
+        h('div', { class: 'grow' },
+          h('div', { class: 'headline' }, 'Away mode is on'),
+          h('div', { class: 'sub dim' }, `Since ${new Date(since).toTimeString().slice(0, 5)}. Claude carries on without you${n ? `: ${plural(n, 'time')} so far` : ''}.`,
+            noHook ? ' Sessions stop at the end of a turn: their Stop hook is older.' : '')),
+        h('button', { class: 'btn small primary', onclick: () => setAway(links, false) }, "I'm back")),
+      n ? h('button', {
+        class: 'link small',
+        onclick: () => sheet({
+          title: 'While you were away',
+          body: [h('ul', { class: 'rules' }, log.slice(0, 20).map((e) => h('li', {},
+            h('b', {}, e.label), ` ${(AWAY_WHAT[e.kind] || AWAY_WHAT.tool)(e)}`, h('span', { class: 'dim' }, ` · ${new Date(e.at).toTimeString().slice(0, 5)}`))))],
+          actions: [{ value: null, label: 'Done' }],
+        }),
+      }, 'What happened') : null);
   }
 
   // ---------------------------------------------------------------- a new session

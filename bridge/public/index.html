@@ -282,6 +282,8 @@
 
   <section>
     <h2>Settings</h2>
+    <label class="check"><input type="checkbox" id="away-mode"> Away mode: Claude doesn't wait for me</label>
+    <p class="hint" id="away-mode-note"></p>
     <label class="check"><input type="checkbox" id="show-prompts"> <span id="show-prompts-label">Show my prompt text</span></label>
     <label class="check"><input type="checkbox" id="hardware"> Look for a Blip on USB</label>
     <p class="hint" id="hardware-note"></p>
@@ -475,6 +477,7 @@ function render(s) {
   renderToday(s);
   renderUsage(s);
   $('#show-prompts').checked = s.settings.showPrompts !== false;
+  renderAwayMode(s.away);
   $('#entries').innerHTML = s.entries.length
     ? s.entries.map((e) => `<li><span>${esc(e.text)}</span><span class="meta">${new Date(e.at).toTimeString().slice(0, 5)}</span></li>`).join('')
     : '<li class="empty">Nothing yet.</li>';
@@ -484,6 +487,19 @@ function render(s) {
 // Rebuilt only when something other than the clocks changes, so a click never lands on a row
 // that is being replaced; the elapsed times are filled in separately, every second.
 let sessionsHtml = '', archivedHtml = '';
+// away mode (away.js): the switch, and what Claude was told since it came on
+function renderAwayMode(a) {
+  $('#away-mode').closest('label').hidden = !a;
+  if (!a) return;
+  $('#away-mode').checked = a.on;
+  const n = a.log.length;
+  $('#away-mode-note').textContent = (a.on
+    ? `On since ${new Date(a.since).toTimeString().slice(0, 5)}: Claude gets a "no" to each approval, question and plan, with a note to carry on with what it can do without you, and is asked once a turn to keep going.`
+    : 'Claude gets a "no" to each approval, with a note to carry on without you, instead of waiting.')
+    + (n ? ` ${a.on ? 'So far' : 'Last time'}: ${n} time${n === 1 ? '' : 's'} (${a.log.slice(0, 3).map((e) => `${e.label}: ${e.kind === 'nudge' ? 'kept going' : e.what}`).join('; ')}${n > 3 ? '; …' : ''}).` : '')
+    + (a.hook === false ? ' Sessions end their turns through an older Stop hook, so they are not asked to keep going: run node bridge/install-hooks.js, then start them again.' : '');
+}
+
 function renderSessions(s) {
   const following = s.focus.following;
   $('#follow').setAttribute('aria-pressed', String(following));
@@ -654,6 +670,7 @@ document.querySelectorAll('#timer [data-min]').forEach((b) => b.addEventListener
 $('#timer-go').addEventListener('click', () => { const m = Number($('#timer-min').value); if (m > 0) post('/api/timer', { minutes: m }); });
 $('#timer-stop').addEventListener('click', () => post('/api/timer', { minutes: 0 }));
 $('#show-prompts').addEventListener('change', (e) => post('/api/settings', { showPrompts: e.target.checked }));
+$('#away-mode').addEventListener('change', (e) => post('/api/away', { on: e.target.checked }));
 $('#hardware').addEventListener('change', (e) => post('/api/device', { enabled: e.target.checked }));
 $('#usage-refresh').addEventListener('change', (e) => post('/api/settings', { usageRefresh: e.target.checked }));
 $('#away-on').addEventListener('click', () => post('/api/device', { enabled: true }));

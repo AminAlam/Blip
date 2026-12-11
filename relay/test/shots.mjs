@@ -434,6 +434,62 @@ try {
   if (changed) { await p.eval("document.querySelector('.frow').click()"); console.log('ok   what changed, from git'); }
   await p.shot('changes');
 
+  // away mode: turned on from the home screen, what was waiting gets its answer, the card says
+  // what happened, and "I'm back" turns it off
+  await p.go(`${ORIGIN}/#/`);
+  await waitFor(() => p.has('.acts'), 5000, 'the home actions');
+  await p.click('Away');
+  await waitFor(() => p.has('dialog.sheet'), 5000, 'the away sheet');
+  await p.shot('away-confirm');
+  await p.click('Turn on', "document.querySelector('dialog.sheet')");
+  const awayOn = await waitFor(() => p.eval("[...document.querySelectorAll('.headline')].some((x) => x.textContent === 'Away mode is on')"), 8000, 'the away card').catch(() => false);
+  const declined = await post('/hook/permission', { hook_event_name: 'PermissionRequest', session_id: 'ops', cwd: '/Users/dev/ops', tool_name: 'Bash', tool_input: { command: 'terraform apply' } });
+  await post('/hook/stop', { hook_event_name: 'Stop', session_id: 'ops', cwd: '/Users/dev/ops', stop_hook_active: false });   // away mode's Stop hook: "keep going"
+  const asked = (await (await fetch(`${B}/api/state`)).json()).away;
+  const awayOk = awayOn && declined?.body?.hookSpecificOutput?.decision?.behavior === 'deny' && asked.on && asked.log.length >= 2
+    && !(await p.eval("document.querySelectorAll('article.card').length"));
+  console.log(`${awayOk ? 'ok  ' : 'FAIL'} away mode from the phone: what was waiting is answered, new requests get a "no" at once (${asked.log.length} so far)`);
+  if (!awayOk) failed = true;
+  await sleep(600);
+  await p.shot('home-away', { full: true });
+  await p.dark(true);
+  await p.shot('home-away-dark', { full: true });
+  await p.dark(false);
+  await p.click('What happened');
+  await waitFor(() => p.has('dialog.sheet'), 5000, 'the away log');
+  await p.shot('away-log');
+  await p.click('Done', "document.querySelector('dialog.sheet')");
+  await p.click("I'm back");
+  const back = await waitFor(async () => !(await (await fetch(`${B}/api/state`)).json()).away.on, 8000, 'away mode off').catch(() => false);
+  console.log(`${back ? 'ok  ' : 'FAIL'} "I'm back" turns it off`);
+  if (!back) failed = true;
+
+  // the buddy's screens, from the phone: the picker, the clock on the buddy, a timer
+  const openScreens = async () => {
+    await p.eval("document.querySelector('[aria-label=\"Change what the buddy shows\"]').click()");
+    await waitFor(() => p.has('dialog.sheet .tiles'), 5000, 'the screen picker');
+  };
+  await openScreens();
+  await p.shot('screens');
+  await p.eval("[...document.querySelectorAll('dialog.sheet .tile')].find((x) => x.querySelector('b').textContent === 'Clock').click()");
+  const clockOn = await waitFor(async () => (await (await fetch(`${B}/api/state`)).json()).settings.mode === 'clock', 8000, 'the clock').catch(() => false);
+  await sleep(1500);
+  await p.shot('home-clock');
+  await openScreens();
+  await p.click('25 min', "document.querySelector('dialog.sheet')");
+  const timerOn = await waitFor(async () => (await (await fetch(`${B}/api/state`)).json()).settings.timer?.total === 1500, 8000, 'the timer').catch(() => false);
+  await sleep(1500);
+  await openScreens();
+  await p.shot('screens-timer');
+  await p.dark(true);
+  await p.shot('screens-timer-dark');
+  await p.dark(false);
+  await p.click('Stop', "document.querySelector('dialog.sheet')");
+  const backToClock = await waitFor(async () => { const st = (await (await fetch(`${B}/api/state`)).json()).settings; return st.mode === 'clock' && !st.timer; }, 8000, 'back to the clock').catch(() => false);
+  console.log(`${clockOn && timerOn && backToClock ? 'ok  ' : 'FAIL'} the buddy's screens from the phone: the clock, a 25 minute timer, stopped`);
+  if (!(clockOn && timerOn && backToClock)) failed = true;
+  await post('/api/mode', { mode: 'auto' });
+
   await p.go(`${ORIGIN}/#/settings`);
   await waitFor(() => p.has('.list'), 5000, 'the settings');
   await p.shot('settings', { full: true });

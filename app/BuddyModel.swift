@@ -146,6 +146,16 @@ struct BuddyState: Decodable, Equatable {
     let approvalHook: Bool?
   }
   let remote: Lossy<Remote>?
+  /// Away mode (bridge/away.js): Claude gets a "no" and a note instead of waiting for you. nil from an older bridge.
+  struct Away: Decodable, Equatable {
+    struct Entry: Decodable, Equatable { let at: Double; let label: String; let kind: String; let what: String }
+    let on: Bool
+    let since: Double
+    /// Did the last turn end through away mode's Stop hook? false: through the older async one (nil: not known yet).
+    let hook: Bool?
+    let log: [Entry]
+  }
+  let away: Lossy<Away>?
   let lastHookAt: Double?   // when Claude Code last reported anything, ms (0 = not since the bridge started)
   let doneAt: Double?
   /// Whose screen GET /api/screen streams: "buddy", or "virtual" (the firmware running in the bridge,
@@ -359,6 +369,7 @@ final class BuddyModel: ObservableObject {
   func simulate(_ state: String) { post("api/simulate", ["state": state]) }
   func showMessage(title: String, text: String) { post("api/message", ["title": title, "text": text]) }
   /// Pick the session the buddy shows; nil goes back to following the active one.
+  func setAway(_ on: Bool) { post("api/away", ["on": on]) }
   func setFocus(_ session: String?) { post("api/focus", ["session": session ?? NSNull()]) }
   func setShowPrompts(_ on: Bool) { post("api/settings", ["showPrompts": on]) }
   /// Start a countdown on the buddy; 0 minutes stops it.

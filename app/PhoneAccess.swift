@@ -155,6 +155,8 @@ final class PhoneAccess: NSObject {
 
   /// What `install-hooks.js --check` said: true, installed with the approval hook (nil: not known yet).
   private var hooksReady: Bool?
+  /// And with away mode's Stop hook (the check's exit 3: everything else is there).
+  private(set) var awayHookReady: Bool?
   /// settings.json's modification date when that was asked: changed since, it's asked again.
   private var hooksCheckedFor: Date?
   private var checkingHooks = false
@@ -176,7 +178,7 @@ final class PhoneAccess: NSObject {
         self.checkingHooks = false
         self.hooksCheckedFor = date
         // no node, or no installer: say nothing rather than offer what can't work
-        if let result { self.hooksReady = result.ok }
+        if let result { self.heard(result) }
       }
     }
   }
@@ -188,7 +190,33 @@ final class PhoneAccess: NSObject {
     let date = Self.settingsDate()
     guard date != hooksCheckedFor else { return }
     hooksCheckedFor = date
-    if let result = Self.installer(["--check"]) { hooksReady = result.ok }
+    if let result = Self.installer(["--check"]) { heard(result) }
+  }
+
+  private func heard(_ check: (status: Int32, out: String)) {
+    hooksReady = check.status == 0 || check.status == 3
+    awayHookReady = check.status == 0
+  }
+
+  /// For away mode: is its Stop hook installed (asked again if settings.json changed)?
+  func awayHookInstalled() -> Bool? {
+    recheckHooksIfChanged()
+    return awayHookReady
+  }
+
+  /// Installs Blip's hooks (all of them: one installer) and says how it went, in the background.
+  func runInstaller(_ done: @escaping (_ ok: Bool, _ out: String) -> Void) {
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      let result = Self.installer([])
+      let check = Self.installer(["--check"])
+      let date = Self.settingsDate()
+      DispatchQueue.main.async {
+        guard let self else { return }
+        if let check { self.heard(check); self.hooksCheckedFor = date }
+        appLog("hooks: \(result?.out.trimmingCharacters(in: .whitespacesAndNewlines) ?? "couldn't run the installer")")
+        done(result?.status == 0 && check?.status == 0, result?.out ?? "")
+      }
+    }
   }
 
   @objc private func installHooks() {
@@ -199,33 +227,25 @@ final class PhoneAccess: NSObject {
     alert.addButton(withTitle: "Install")
     alert.addButton(withTitle: "Cancel")
     guard alert.runModal() == .alertFirstButtonReturn else { return }
-    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-      let result = Self.installer([])
-      let check = Self.installer(["--check"])
-      let date = Self.settingsDate()
-      DispatchQueue.main.async {
-        guard let self else { return }
-        if let check { self.hooksReady = check.ok; self.hooksCheckedFor = date }
-        appLog("approval hook: \(result?.out.trimmingCharacters(in: .whitespacesAndNewlines) ?? "couldn't run the installer")")
+    runInstaller { ok, out in
         NSApp.activate(ignoringOtherApps: true)
         let done = NSAlert()
-        if let result, result.ok, check?.ok == true {
+        if ok {
           done.messageText = "Phones can answer approvals"
           done.informativeText = "Claude Code sessions you start from now on send their approvals to your phones too. Sessions open now keep their old hooks until you start them again."
         } else {
           done.alertStyle = .warning
           done.messageText = "The hook wasn't installed"
-          done.informativeText = (result?.out.isEmpty == false ? result!.out : "Blip couldn't run its installer (no Node.js found).")
+          done.informativeText = (out.isEmpty ? "Blip couldn't run its installer (no Node.js found)." : out)
             + "\n\nFrom the Blip folder, node bridge/install-hooks.js installs it."
         }
         done.runModal()
-      }
     }
   }
 
   /// Runs the bridge's install-hooks.js (the only code that edits Claude Code's settings) with the
   /// node the bridge runs on. Its exit status and what it printed; nil if it couldn't run at all.
-  private static func installer(_ args: [String]) -> (ok: Bool, out: String)? {
+  private static func installer(_ args: [String]) -> (status: Int32, out: String)? {
     let script = bridgeDir.appendingPathComponent("install-hooks.js")
     guard FileManager.default.fileExists(atPath: script.path),
           let node = NodeFinder.find(home: home, recorded: nodePathFile, env: ProcessInfo.processInfo.environment) else { return nil }
@@ -240,7 +260,7 @@ final class PhoneAccess: NSObject {
     do { try p.run() } catch { return nil }
     let data = pipe.fileHandleForReading.readDataToEndOfFile()   // the installer prints a few lines, then exits
     p.waitUntilExit()
-    return (p.terminationStatus == 0, String(decoding: data, as: UTF8.self))
+    return (p.terminationStatus, String(decoding: data, as: UTF8.self))
   }
 
   @objc private func setRelay(_ sender: NSMenuItem) {

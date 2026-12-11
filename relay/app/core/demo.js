@@ -59,6 +59,8 @@
       ],
       today: { prompts: 23, tools: 412, workMs: 3.2 * 60 * min },
       features: { conversations: true, start: true, held: false, awake: false },
+      away: { on: false, since: 0, hook: true, log: [] },
+      screen: { mode: 'auto', timer: null },
       you: { passkey: null, prefs: { done: true, usage: true, digest: false, quick: ['Continue', 'Commit it'] } },
       usage: [
         { label: '5h', name: 'This session', used: 38, resetsAt: t + 140 * min },
@@ -117,6 +119,27 @@
       case 'watch': case 'unwatch': case 'screen': case 'visible': case 'note': return {};
       case 'full': return { text: 'The whole text, as the Mac has it.' };
       case 'stop': return { how: 'asked' };
+      case 'show': {   // the demo buddy on the home screen follows, as a real one would
+        const lines = [];
+        if (body.minutes !== undefined) {
+          const secs = Math.round(Number(body.minutes) * 60);
+          const back = state.screen.mode === 'timer' ? 'auto' : state.screen.mode;
+          state.screen = secs ? { mode: 'timer', timer: { endsAt: t + secs * 1000, total: secs, label: body.label || 'focus' } } : { mode: back, timer: null };
+          lines.push({ cmd: 'timer', left: secs, total: secs, label: body.label || 'focus' });
+        } else {
+          state.screen = { ...state.screen, mode: body.mode };
+        }
+        lines.push({ cmd: 'mode', mode: state.screen.mode });
+        setTimeout(() => link.emit('buddy', { t: 'buddy', lines: lines.map((o) => JSON.stringify(o)) }), 0);
+        return {};
+      }
+      case 'away':
+        state.away = body.on ? { on: true, since: t, hook: true, log: [
+          { at: t, session: 'd2', label: 'buddy-firmware', kind: 'tool', what: '$ pio run -t upload' },
+          { at: t, session: 'd1', label: 'website', kind: 'nudge', what: 'kept going' },
+        ] } : { ...state.away, on: false };
+        if (body.on) state.requests = [];   // what was waiting got away mode's answer
+        return {};
       case 'prefs': state.you = { ...state.you, prefs: { ...state.you.prefs, ...body } }; delete state.you.prefs.t; delete state.you.prefs.n; return { prefs: state.you.prefs };
       case 'diff': return {
         git: true, branch: 'faster-redraw', root: '~/code/buddy-firmware', files: [

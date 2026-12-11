@@ -27,6 +27,7 @@ import { createVirtualBuddy } from './virtual.js';
 import { createRemote } from './remote.js';
 import { claudeSessions, isOpenSession } from './claude-sessions.js';
 import { createKeepAwake } from './workspace.js';
+import { awayAnswer, kindOf, nudge } from './away.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const HTTP_PORT = Number(process.env.BUDDY_PORT || 7337);
@@ -60,6 +61,7 @@ const settings = {
   timer: null,          // { endsAt, total (s), label, backTo (mode) } while a countdown runs
   hardware: true,       // look for a buddy on USB (false: never touch a serial port)
   usageRefresh: true,   // ask Claude Code for fresh plan figures now and then (plan-refresh.js)
+  away: null,           // { since } while you're away: Claude gets a "no" and a note, not a dialog (away.js)
   buddy: null,          // { fw, at } once a buddy has connected and said hello: this Mac has one
   today: null,          // today's counters, so they survive a restart
 };
@@ -433,6 +435,41 @@ function checkApproval(sid, askedAt) {
   push();
 }
 
+// ------------------------------------------------------------------ away mode (away.js)
+// Turned on from the menu, the panel or a phone. What it answered, since it was turned on, is kept
+// (in memory) to show when you're back.
+const awayLog = [];      // [{ at, session, label, kind: 'tool' | 'question' | 'plan' | 'nudge', what }]
+let awayHook = null;     // null: no Stop since the bridge started; then, did the last one come to /hook/stop
+
+function setAway(on, by = 'mac') {
+  if (Boolean(on) === Boolean(settings.away)) return;
+  settings.away = on ? { since: Date.now() } : null;
+  if (on) {
+    awayLog.length = 0;
+    // what's already waiting on a phone
+    remote?.answerAll((r) => {
+      noteAway({ session_id: r.session, tool_name: r.tool, tool_input: r.input }, kindOf(r.tool));
+      return awayAnswer(r.tool);
+    }, 'away');
+  }
+  log(`away mode ${on ? 'on' : 'off'} (${by})`);
+  saveSettings();
+  push();
+}
+
+function noteAway(ev, kind) {
+  const s = sessions.get(String(ev.session_id || ''));
+  awayLog.unshift({
+    at: Date.now(), session: String(ev.session_id || ''), label: s ? label(s) : path.basename(ev.cwd || '') || 'claude', kind,
+    what: kind === 'nudge' ? 'kept going' : toolSummary(ev.tool_name, ev.tool_input),
+  });
+  awayLog.length = Math.min(awayLog.length, 50);
+}
+
+function publicAway() {
+  return { on: Boolean(settings.away), since: settings.away?.since || 0, hook: awayHook, log: awayLog.slice(0, 20) };
+}
+
 function onHook(ev) {
   if (!ev || typeof ev !== 'object' || !ev.hook_event_name) return;
   remote?.observe(ev);   // a request held for a phone may have been answered at the desk
@@ -491,6 +528,7 @@ function onHook(ev) {
       break;
     }
     case 'PermissionRequest': // fires the moment Claude asks
+      if (settings.away) { addEntry(project, `away: ${toolSummary(ev.tool_name, ev.tool_input)}`); break; }   // answered at once (awayRequest)
       setStatus(s, 'waiting');
       s.detail = toolSummary(ev.tool_name, ev.tool_input);
       setAction(s, toolAction(ev.tool_name, ev.tool_input));
@@ -968,6 +1006,23 @@ function startTimer(minutes, text) {
   armTimer();
 }
 
+// The buddy's screen, from a phone: {mode} shows one of MODES (the timer starts with minutes), {minutes}
+// starts a countdown (0 stops it). The note has its own message (setNote).
+function setScreen({ mode, minutes, label: text } = {}) {
+  if (minutes !== undefined) {
+    const m = Number(minutes);
+    if (!Number.isFinite(m) || m < 0 || m > 180) throw new Error('minutes must be 0 to 180');
+    startTimer(m, text);
+  } else if (MODES.includes(mode) && mode !== 'timer') {
+    settings.mode = mode;
+    send({ cmd: 'mode', mode });
+  } else {
+    throw new Error(`mode must be one of ${MODES.filter((m) => m !== 'timer').join(', ')}, or minutes for the timer`);
+  }
+  saveSettings();
+  push();
+}
+
 async function loadSerial() {
   if (serialport === undefined) {
     try {
@@ -1169,6 +1224,7 @@ function publicState() {
     today: { prompts: today.prompts, tools: today.tools, workMs: today.workMs + (simulate ? 0 : busyNowMs(Date.now())), hours: today.hours },
     usage: { ...usage.view(), refresh: refreshStatus() },
     remote: remote ? remoteSummary() : null,
+    away: publicAway(),
     lastHookAt,
     doneAt,
     now: Date.now(),
@@ -1195,6 +1251,8 @@ function phoneSnapshot() {
     sessions: byStart(sessions).map((s) => publicSession(s, focus.id)),
     today: { prompts: today.prompts, tools: today.tools, workMs: today.workMs + busyNowMs(Date.now()) },
     usage: plan ? plan.limits.slice(0, 4).map((l) => ({ label: l.label, name: l.name, used: l.used, resetsAt: l.resetsAt })) : [],
+    away: publicAway(),
+    screen: { mode: settings.mode, timer: settings.timer ? { endsAt: settings.timer.endsAt, total: settings.timer.total, label: settings.timer.label } : null },
   };
 }
 
@@ -1337,6 +1395,11 @@ const server = http.createServer(async (req, res) => {
     // Claude Code's PermissionRequest HTTP hook: answered by remote.js, now or once the phone answers
     if (url.pathname === '/hook/permission') {
       if (body?.hook_event_name === 'PermissionRequest') approvalArrived(String(body.session_id || 'unknown'));
+      if (settings.away && body?.hook_event_name === 'PermissionRequest') {
+        noteAway(body, kindOf(body.tool_name));
+        push();
+        return sendJson(res, 200, awayAnswer(body.tool_name));
+      }
       const s = sessions.get(String(body.session_id || ''));
       return remote.hold(body, req, res, { label: s ? label(s) : '' });
     }
@@ -1347,12 +1410,28 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
       return res.end(remote.pretool(body) ? 'stop\n' : '');
     }
+    // the Stop hook that waits for an answer (install-hooks.js): it records the end of the turn like
+    // /hook, and, while you're away, asks the session to keep going (away.js)
+    if (url.pathname === '/hook/stop') {
+      if (body?.hook_event_name === 'Stop') awayHook = true;
+      onHook(body);
+      const more = Boolean(settings.away) && nudge(body);
+      if (more) { noteAway(body, 'nudge'); push(); }
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end(more ? 'away\n' : '');
+    }
     if (url.pathname.startsWith('/api/remote')) return sendJson(res, 200, await remoteApi(url.pathname, body));
 
     switch (url.pathname) {
       case '/hook':
+        if (body?.hook_event_name === 'Stop' && awayHook !== false) { awayHook = false; push(); }   // hooks from before away mode
         onHook(body);
         return sendJson(res, 200, { ok: true });
+
+      case '/api/away':   // {"on": true} you're away: Claude doesn't wait for you (away.js)
+        if (typeof body.on !== 'boolean') return sendJson(res, 400, { error: 'on must be true or false' });
+        setAway(body.on);
+        break;
 
       case '/api/mode':
         if (!MODES.includes(body.mode)) return sendJson(res, 400, { error: `mode must be one of ${MODES.join(', ')}` });
@@ -1478,6 +1557,8 @@ remote = await createRemote({
     return s ? { transcript: s.transcript, cwd: s.cwd, label: label(s), status: s.status } : null;
   },
   setNote: (title, text) => { showMessage(title, text); saveSettings(); push(); },
+  setAway,
+  setScreen,
 });
 
 server.listen(HTTP_PORT, HOST, () => {

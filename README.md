@@ -6,7 +6,7 @@ build one, on a tiny robot head on top of your monitor.
 <p align="center">
   <img src="docs/media/buddy-modes.gif" width="607" alt="The buddy's screen: Claude edits theme.css, another session needs you, the turn finishes and the buddy celebrates. Then the menu bar app's buttons switch the screen to the sessions, today's numbers, plan usage, the clock and a timer">
 </p>
-<p align="center"><sub>Pick what the screen shows from the menu bar: what Claude is doing, every session, today, your plan, a clock or a timer.</sub></p>
+<p align="center"><sub>Pick what the screen shows from the menu bar or your phone: what Claude is doing, every session, today, your plan, a clock or a timer.</sub></p>
 
 <p align="center"><b>Give this to your coding agent</b> (Claude Code, or any agent that can run commands):</p>
 
@@ -36,11 +36,16 @@ shows you at a glance:
   soon as you use them again.
 - **How much of your plan is left:** the limit closest to running out, when it resets, and a chart
   of the last seven days.
+- **Away mode:** when nobody will answer for a while, Claude doesn't wait. Each approval, question
+  and plan gets a "no" with a note to carry on with what it can do without you, and a session that
+  ends its turn is asked once to keep going. Turn it on from the menu bar, the control panel or your
+  phone, and see what happened when you're back.
 - **From your phone (early, optional):** approve commands, answer Claude's questions, send
   messages and pictures to your sessions and stop them, from anywhere, with notifications when a
   session needs you or a long task finishes. Turn on more on the Mac, and the phone also shows each
   conversation live, what changed in `git`, a summary of what happened while you were away, and
-  starts new sessions. The buddy's screen sits at the top, its own firmware running in the phone.
+  starts new sessions. The buddy's screen sits at the top, its own firmware running in the phone,
+  and you can switch what it shows (the buddy on your desk follows).
   The app is a web app you add to your Home Screen, on an iPhone or an Android phone, and it can
   lock with Face ID or a fingerprint. The messages are end-to-end encrypted and go through a relay
   that you run for free on Cloudflare, which also serves the app. See

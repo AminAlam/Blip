@@ -60,6 +60,8 @@ Phone access is off until you turn it on.
 | Send a picture | Saved on the Mac (a private temporary folder, deleted after a day), then the session is told where | At most 6 MB; JPEG, PNG, WebP or GIF only. The app turns it into a JPEG of at most 1600 pixels first, which also drops its location data |
 | Start a session | `claude --bg` in the folder, with "ask first", "accept edits" or "plan first" | Needs **Start Sessions**, and the passkey when the phone has one. Never with permissions skipped. Only in a folder Claude Code has worked in, and has been trusted in (Claude Code refuses others). 6 per 10 minutes |
 | Pick a session up again | `claude --bg --resume <id>` | The same as starting one. Not while it's still open |
+| Change the buddy's screen | `{"t":"show","mode":"clock"}`, or `{"t":"show","minutes":25}` for a timer: the panel's screens and timer | The screen button under the buddy on the home screen: Auto, Claude, Sessions, Clock, Today, Usage, a note, and a timer of 5, 15, 25 or 50 minutes (or Stop). The buddy on the desk and the one on the phone both change. 60 per 10 minutes; no passkey, it only changes what's shown |
+| Away mode | `{"t":"away","on":true}`: the bridge answers Claude for you ([away mode](02-bridge.md#away-mode)) | **Away** on the home screen, and **I'm back**. While it's on, nothing comes to the phone to answer: each request gets a "no" with a note to carry on without you, and requests already waiting get the same. The card's **What happened** lists them. No passkey: it can only say no |
 | "Finished" and usage notifications | The bridge's own `Stop` hook; the plan figures | A turn of a minute or more, or one you started from the phone, while the app isn't on screen. The reply is in the notification only with **See Conversations** on |
 
 Limits:
@@ -395,6 +397,8 @@ with `{"t":"ack","n":…,"ok":true|false,"error":…}`.
 | `{"t":"visible","on":bool}` | the app is on screen (no "finished" notifications meanwhile) |
 | `{"t":"screen","on":bool}` | send the buddy's lines (below) while on |
 | `{"t":"note","title":"…","text":"…"}` | a note on the buddy's screen (30 and 300 characters at most) |
+| `{"t":"show","mode":"auto"\|"claude"\|"sessions"\|"clock"\|"stats"\|"usage"\|"message"}` | what the buddy shows (`message` is the last note) |
+| `{"t":"show","minutes":0-180,"label":"…"}` | a countdown on the buddy, then back to what it showed; `0` stops it. The label is 18 characters at most |
 | `{"t":"prefs","done":bool,"usage":bool,"digest":bool,"quick":["…"]}` | which notifications this phone wants beyond requests, and up to 3 quick replies |
 | `{"t":"challenge","purpose":"decide"\|"start"\|"resume"\|"passkey","ref":"…"}` | a one-time nonce for the passkey to sign; the ack has `nonce` |
 | `{"t":"passkey","key":{"id","publicKey","alg"},"proof":{…},"pk":{…}}` or `{"t":"passkey","remove":true,"pk":{…}}` | set, change or remove this phone's passkey. `proof` is the new passkey's assertion over `passkey:add:<nonce>`; `pk`, the old one's over `passkey:change:<nonce>` |
@@ -427,13 +431,16 @@ With **Start Sessions** on:
 | `{"t":"start","cwd":"…","prompt":"…","name":"…","mode":"ask"\|"edits"\|"plan","pk":{…}}` | a new background session; the ack has its short `id` |
 | `{"t":"resume","session":"…","mode":"…","pk":{…}}` | an old one, again |
 
-The Mac sends `{"t":"state","now":ms,"mac":"<name>","sessions":[…],"requests":[…],"today":{…},"usage":[…]}`.
+Any phone can also send `{"t":"away","on":true|false}`, [away mode](02-bridge.md#away-mode).
+
+The Mac sends `{"t":"state","now":ms,"mac":"<name>","sessions":[…],"requests":[…],"today":{…},"usage":[…],"away":{…},"screen":{"mode":"…","timer":{"endsAt":ms,"total":s,"label":"…"}|null}}`.
 - It sends it after hello, then at most every 250 ms while something changes, and only when the
   content changed.
 - Sessions are `publicSession` from `server.js`, plus `inbox` (it can take messages) and `surface`
   (`terminal`, `vscode`, `desktop` or `jetbrains`, from Claude Code's session registry). Sessions
   quiet for 12 hours come with `archived: true`; the app keeps them under **Archived**
   ([the archive](02-bridge.md#the-archive)).
+- `away`: `on`, `since`, `hook` and `log`, as `/api/state` has it ([away mode](02-bridge.md#away-mode)); null from an older bridge.
 - `features`: `{"conversations","start","held","awake"}`, what this Mac allows now (`held`: the
   relay check failed). `you`: this phone's `passkey` (its id, or null) and `prefs`.
 - Requests have these fields:
@@ -547,7 +554,12 @@ Claude Code checks `session_id`, so a message can't land in the wrong session.
 writes it (and an impostor on the bridge's port getting nothing through it), and the wider rules for
 what's risky. Plans: approved as they are, with Accept Edits (and never into another mode), and
 sent back to keep planning; a session whose request comes without the approval hook, marked for the
-phone and the menu. Answers at the desk seen from the hooks and the transcript, and the notification told. That makes 156 checks.
+phone and the menu. Answers at the desk seen from the hooks and the transcript, and the notification told.
+Away mode: turned on from a phone, what was waiting answered, each kind's note given at once and
+nothing sent to the phone, the Stop hook as the installer writes it (once a turn, main thread only,
+and an impostor on the port getting only the fixed note through), and off again. The buddy's screens:
+one picked from a phone, on the buddy and in the phone's state; a timer, with what comes back after
+it; stopped; and no unknown screen or overlong timer. That makes 182 checks.
 - `cd relay && node test/shots.mjs` drives the web app's real screens in Chromium (a local Chrome,
   or `--cdp <url>` for one elsewhere). It pairs through the pairing screen, answers a permission
   and a question and approves a plan with Accept Edits, with the app's buttons, and checks that the
@@ -555,7 +567,10 @@ phone and the menu. Answers at the desk seen from the hooks and the transcript, 
   worker three sealed pushes, and saves phone-sized screenshots, light and dark, to
   `build/web/shots`. It also checks that the buddy's firmware draws in the page, that a
   conversation loads and updates live, that a message shows as sent until Claude reads it, and,
-  with Chromium's virtual authenticator, that the passkey lock works end to end.
+  with Chromium's virtual authenticator, that the passkey lock works end to end. Away mode is turned
+on from the home screen, answers a request at once, shows its card and what happened, and goes off
+with **I'm back**. The screen picker changes the buddy to the clock, starts a 25 minute timer and
+stops it, each checked at the bridge.
 - `ios/Tools/check.sh` compiles the app's code for the Mac and renders its screens to
   `build/ios/shots`. `npm test -- --swift ../build/ios/interop` then runs the app's own Swift core
   through the same bridge and relay as a second phone. That adds 20 checks. It uses a real Secure

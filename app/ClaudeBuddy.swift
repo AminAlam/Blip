@@ -154,6 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
   private let bridge = Bridge()
   let model = BuddyModel()
   private lazy var phone = PhoneAccess(model: model)
+  private lazy var away = AwayMode(model: model, phone: phone)
   private lazy var notifier = Notifier(model: model,
                                        isLooking: { [weak self] in self?.popover.isShown ?? false },
                                        open: { [weak self] in self?.showPopover() })
@@ -324,6 +325,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
       }
     } else {
       menu.addItem(info("Starting the bridge…"))
+    }
+    if let s = state {
+      let items = away.menuItems(s.away?.value)
+      if !items.isEmpty { menu.addItem(.separator()) }
+      items.forEach(menu.addItem)
     }
 
     // what the screen shows, the buddy's or the virtual buddy's; brightness only with a buddy

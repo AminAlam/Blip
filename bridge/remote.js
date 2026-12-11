@@ -270,8 +270,9 @@ async function postToInbox(sessionId, text) {
 }
 
 // session(id): what server.js knows of a session ({ transcript, cwd, label, status, title });
-// buddyLines(): the lines that bring a buddy's screen up to date; setNote(title, text): the buddy's note
-export async function createRemote({ stateFile, log = console.log, snapshot, onChange = () => {}, session = () => null, buddyLines = () => [], setNote = () => {} }) {
+// buddyLines(): the lines that bring a buddy's screen up to date; setNote(title, text): the buddy's note;
+// setScreen({mode} | {minutes, label}): what the buddy shows, or a countdown on it
+export async function createRemote({ stateFile, log = console.log, snapshot, onChange = () => {}, session = () => null, buddyLines = () => [], setNote = () => {}, setAway = () => {}, setScreen = () => {} }) {
   // next to the state file, hidden when it is (bridge/.remote.json in a checkout)
   const dir = path.dirname(stateFile);
   const dot = path.basename(stateFile).startsWith('.') ? '.' : '';
@@ -310,6 +311,7 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
   const startLog = new Map();   // device id -> recent session starts
   const readLog = new Map();    // device id -> recent diffs, searches and summaries
   const noteLog = new Map();    // device id -> recent notes on the buddy
+  const showLog = new Map();    // device id -> recent changes to what the buddy shows
   const stops = new Map();      // session id -> when a phone asked it to stop
   const phonePrompts = new Map(); // session id -> when a phone last wrote to it
   const uploads = new Map();    // device id -> a picture on its way, in parts
@@ -791,6 +793,20 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
         audit('note', { device: id, chars: title.length + text.length });
         return ack();
       }
+      case 'show': {   // what the buddy shows: {mode} or {minutes, label} for the timer
+        rateLimit(showLog, id, 60, 'screen changes');
+        const minutes = msg.minutes === undefined ? undefined : Number(msg.minutes);
+        const label = clip(String(msg.label ?? '').replace(/\s+/g, ' ').trim(), 18);
+        setScreen(minutes === undefined ? { mode: String(msg.mode ?? '') } : { minutes, label });
+        audit('screen', { device: id, mode: minutes === undefined ? String(msg.mode ?? '') : 'timer', minutes });
+        return ack();
+      }
+      case 'away': {   // you're away (or back): Claude doesn't wait for you (away.js)
+        if (typeof msg.on !== 'boolean') throw new Error('on must be true or false');
+        audit(`away-${msg.on ? 'on' : 'off'}`, { device: id });
+        setAway(msg.on, `from ${device(id)?.name || 'a phone'}`);
+        return ack();
+      }
       case 'prefs': {
         if (!dev) throw new Error('not paired');
         const p = prefsOf(dev);
@@ -1048,6 +1064,7 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
     const targets = cfg.devices.filter((d) => r.pushed.includes(d.id) && d.push?.web && d.id !== by
       && !(channels.get(d.id)?.ready && channels.get(d.id).visible && phonesOnline.has(d.id)));
     const body = how === 'timeout' ? 'The phone can no longer answer this one: answer it at your Mac.'
+      : how === 'away' ? 'Away mode is on: Claude was told to carry on without it.'
       : by ? 'Answered on another phone.' : 'Answered at your Mac.';
     pushTo(targets, () => ({ v: 2, id: r.id, session: r.session, kind: 'settled', exp: Date.now() + 12 * 3600_000, title: r.pushTitle || r.label, body, mac: macName() }));
   }
@@ -1230,7 +1247,7 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
       awake: cfg.keepAwake,
     };
     const you = { passkey: dev?.passkey ? { id: dev.passkey.id } : null, prefs: prefsOf(dev) };
-    const body = { mac: macName(), sessions, requests: [...requests.values()].map(publicRequest), today: snap.today, usage: snap.usage, features, you };
+    const body = { mac: macName(), sessions, requests: [...requests.values()].map(publicRequest), today: snap.today, usage: snap.usage, away: snap.away || null, screen: snap.screen || null, features, you };
     const key = JSON.stringify(body);
     if (!force && key === c.lastState) return;
     c.lastState = key;
@@ -1292,6 +1309,11 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
     return status();
   }
 
+  // Away mode turned on: whatever is waiting on a phone gets away mode's answer now
+  function answerAll(answerFor, how) {
+    for (const r of [...requests.values()]) finish(r, answerFor(r), how);
+  }
+
   function openPairing() {
     if (!cfg.enabled) throw new Error('turn remote control on first');
     if (!cfg.relay) throw new Error('set the relay address first');
@@ -1319,5 +1341,5 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
   }
 
   connect();
-  return { status, configure, openPairing, closePairing, removeDevice, hold, observe, changed, pending: () => requests.size, turnDone, buddyLine, pretool, recheck: runCheck, keepAwake: () => Boolean(cfg.keepAwake) };
+  return { status, configure, openPairing, closePairing, removeDevice, hold, observe, changed, pending: () => requests.size, turnDone, buddyLine, pretool, answerAll, recheck: runCheck, keepAwake: () => Boolean(cfg.keepAwake) };
 }

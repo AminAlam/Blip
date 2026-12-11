@@ -332,6 +332,15 @@
           today: msg.today || null, usage: Array.isArray(msg.usage) ? msg.usage : [],
           features: msg.features && typeof msg.features === 'object' ? msg.features : {},
           you: msg.you && typeof msg.you === 'object' ? msg.you : {},
+          // away mode (bridge/away.js); null from an older bridge
+          away: msg.away && typeof msg.away === 'object'
+            ? { on: Boolean(msg.away.on), since: Number(msg.away.since) || 0, hook: msg.away.hook ?? null, log: Array.isArray(msg.away.log) ? msg.away.log.slice(0, 50) : [] }
+            : null,
+          // what the buddy shows (MODES in bridge/server.js) and its countdown; null from an older bridge
+          screen: msg.screen && typeof msg.screen === 'object' && typeof msg.screen.mode === 'string'
+            ? { mode: msg.screen.mode, timer: msg.screen.timer && typeof msg.screen.timer === 'object'
+              ? { endsAt: Number(msg.screen.timer.endsAt) || 0, total: Number(msg.screen.timer.total) || 0, label: String(msg.screen.timer.label || '') } : null }
+            : null,
         };
         // The first state after pairing: the Mac has checked our hello and kept this phone
         if (this.psk) {
@@ -464,6 +473,11 @@
     recent() { return this.ask({ t: 'recent' }, 20_000); }
     note(title, text) { return this.ask({ t: 'note', title, text }); }
     setPrefs(prefs) { return this.ask({ t: 'prefs', ...prefs }); }
+    // away mode (bridge/away.js): Claude gets a "no" and a note to carry on, instead of waiting
+    setAway(on) { return this.ask({ t: 'away', on: Boolean(on) }); }
+    // what the buddy shows: a mode, or a countdown of so many minutes (0 stops it)
+    show(mode) { return this.ask({ t: 'show', mode }); }
+    timer(minutes, label = '') { return this.ask({ t: 'show', minutes: Number(minutes), label }); }
     challenge(purpose, ref) { return this.ask({ t: 'challenge', purpose, ref }); }
     // pk: a passkey's signature, when this phone has one (app.js signs)
     start({ cwd, prompt, name = '', mode = 'ask', pk = null }) { return this.ask({ t: 'start', cwd, prompt, name, mode, ...(pk ? { pk } : {}) }, 40_000); }

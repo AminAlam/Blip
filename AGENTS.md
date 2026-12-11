@@ -169,7 +169,11 @@ HOME=$H BUDDY_PORT=7338 ./uninstall.sh --purge
   `remote.json`, `relay.json` and `remote-log.jsonl`, if phone access was used, with
   `remote-waiting.json` if a request was waiting on a phone). For `--phone` and
   `--update`: a login refused, a deploy that fails, no terminal, an old Node; each has to say what's
-  left to do, and leave a Blip that works.
+  left to do, and leave a Blip that works. And the upgrade people run first: install the last release
+  (`git archive` it into a scratch folder) in a throwaway home, turn phone access on against its own
+  relay under `wrangler dev`, then run the new `./install.sh --phone --deploy` and `--update --deploy`.
+  The old bridge can't prove it has a key, so the order matters: the relay, then the new bridge (which
+  makes `control.key` if there was none), and only then the proof. `remote.json` must come out the same.
 - **Phone access** (`bridge/remote.js`, `bridge/e2e.js`, `relay/`, `ios/`):
   - `cd relay && npm test` must pass every check.
   - After touching `ios/`, also run `ios/Tools/check.sh`, then

@@ -56,7 +56,7 @@ Sessions that were already open need a restart before Blip can hear them.
 
 **You need** macOS 14 or newer with the Xcode command line tools, Node 22.12 or newer, and a Cloudflare
 account (the free plan is enough). Without the phone, Node 20 will do and there is no account. On Linux
-you get everything but the menu bar app, with fewer miles on it. To update later: `./install.sh --update`.
+you get everything but the menu bar app, though it has been tested less. To update later: `./install.sh --update`.
 
 ## From your phone
 
@@ -136,7 +136,7 @@ want the robot. We understand if it's the robot.
 |---|---|---|---|---|---|
 | Sessions you started as usual | Yes | Yes, with `/rc` or a setting | No, it starts them | No, it starts them | Yes |
 | What's between computer and phone | Your relay, encrypted | Anthropic's servers | Their relay or yours, encrypted | Your hub, or a relay | iPhone: your iCloud, encrypted |
-| With an API key instead of a claude.ai login | Yes | No | Not stated | Not stated | Not stated |
+| Without a claude.ai login | Yes, with an API key or gateway | No | With Bedrock, in its desktop app | Not stated | Not stated |
 | Allow button on iPhone notifications | **No**, tap to open | Not stated | Not stated | Yes, in a paid app | Yes |
 | Agents besides Claude Code | **No** | No | Yes | Yes | Yes |
 | Phone setup | Deploy a relay, scan two codes | One command | Install, scan a code | Two commands, scan a code | TestFlight |

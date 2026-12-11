@@ -4,6 +4,7 @@
 #
 #   scripts/find-node.sh            the path, on stdout
 #   BUDDY_NODE=/path/to/node ...    use this one (it still has to be 20 or newer)
+#   BUDDY_NODE_MIN=22.12 ...        ask for a newer one than 20 (install.sh does, for the phone)
 #
 # Where it looks, in order:
 #   1. $BUDDY_NODE
@@ -20,11 +21,19 @@
 # (process.execPath).
 set -u
 
-MIN_MAJOR=20
+MIN=${BUDDY_NODE_MIN:-20}
 too_old=""
 
-# "22" for a node that says v22.11.0
-major() { "$1" --version 2>/dev/null | sed -n 's/^v\([0-9][0-9]*\)\..*/\1/p'; }
+# "22.11.0" for a node that says v22.11.0
+version() { "$1" --version 2>/dev/null | sed -n 's/^v\([0-9][0-9]*\.[0-9][0-9.]*\).*/\1/p'; }
+
+# is version $1 (22.11.0) at least $2 (22.12, or 20)?
+at_least() {
+  major=${1%%.*}; rest=${1#*.}; minor=${rest%%.*}
+  want=${2%%.*}; want_minor=0
+  case "$2" in *.*) want_minor=${2#*.} ;; esac
+  [ "$major" -gt "$want" ] || { [ "$major" -eq "$want" ] && [ "$minor" -ge "$want_minor" ]; }
+}
 
 # a place where a `node` link outlives upgrades
 stable() {
@@ -37,11 +46,11 @@ stable() {
 # $1: a node. Prints a path for it that works outside a shell, if it is new enough.
 accept() {
   [ -n "$1" ] && [ -x "$1" ] || return 1
-  m=$(major "$1")
-  [ -n "$m" ] || return 1
-  if [ "$m" -lt "$MIN_MAJOR" ]; then
-    too_old="$too_old
-  $1 is Node $m"
+  v=$(version "$1")
+  [ -n "$v" ] || return 1
+  if ! at_least "$v" "$MIN"; then
+    case "$too_old" in *"  $1 is Node $v"*) ;; *) too_old="$too_old
+  $1 is Node $v" ;; esac
     return 1
   fi
   if stable "$1"; then
@@ -65,7 +74,7 @@ newest() {
 # 1. asked for by name
 if [ -n "${BUDDY_NODE:-}" ]; then
   accept "$BUDDY_NODE" && exit 0
-  echo "BUDDY_NODE=$BUDDY_NODE is not a Node.js $MIN_MAJOR or newer.$too_old" >&2
+  echo "BUDDY_NODE=$BUDDY_NODE is not a Node.js $MIN or newer.$too_old" >&2
   exit 1
 fi
 
@@ -115,9 +124,9 @@ EOF
 # none: say how to get one, with the tools this machine already has
 {
   if [ -n "$too_old" ]; then
-    echo "Blip needs Node.js $MIN_MAJOR or newer. Found only:$too_old"
+    echo "Blip needs Node.js $MIN or newer. Found only:$too_old"
   else
-    echo "Blip needs Node.js $MIN_MAJOR or newer, and found none."
+    echo "Blip needs Node.js $MIN or newer, and found none."
   fi
   echo "Install a current one, open a new terminal, then run this again. With what you have here:"
   any=""
@@ -135,7 +144,7 @@ EOF
       echo "  Homebrew (https://brew.sh), then: brew install node"
       echo "  or the macOS installer from https://nodejs.org"
     else
-      echo "  your distribution's nodejs package, if it is $MIN_MAJOR or newer (Debian/Ubuntu: https://github.com/nodesource/distributions)"
+      echo "  your distribution's nodejs package, if it is $MIN or newer (Debian/Ubuntu: https://github.com/nodesource/distributions)"
       echo "  or nvm (https://github.com/nvm-sh/nvm), then: nvm install --lts"
     fi
   fi

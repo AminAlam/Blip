@@ -10,9 +10,12 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 usage() {
   cat <<'EOF'
-Installs Blip, which shows what your Claude Code sessions are doing.
+Installs Blip, which shows what your Claude Code sessions are doing, and lets you answer them
+from your phone.
 
-Usage: ./install.sh [setup] [options]
+Usage: ./install.sh [setup] [options]       install, or update what is there
+       ./install.sh --phone [options]       the same, and set up your phone
+       ./install.sh --update [--deploy]     get the newest version and update everything
 
 Setup, one of:
   --menubar       the macOS menu bar app. It runs the bridge itself and starts at login.
@@ -28,23 +31,48 @@ Options:
   --no-hardware   never look for a buddy on USB. This is saved; turn it back on in the
                   control panel (Settings).
   --dry-run       check what's needed and show what would happen, including the exact change
-                  to ~/.claude/settings.json. Changes nothing.
+                  to ~/.claude/settings.json. Changes nothing, and contacts nobody.
   -h, --help      this help
+
+Your phone (needs Node.js 22.12 or newer, and a Cloudflare account; the free plan is enough):
+  --phone         also deploy a relay to your own Cloudflare account, turn on phone access and pair
+                  your phone. It explains each step and asks before it deploys. Run it again to
+                  pair another phone, or to carry on where it stopped.
+  --deploy        yes to that question: deploy the relay without asking
+  --relay URL     use a relay you already have (from another computer) instead of a new one
+  --conversations, --no-conversations
+                  show conversations on your phone, or stop showing them. Off unless you turn it on.
+  --start-sessions, --no-start-sessions
+                  let your phone start Claude Code sessions, or stop letting it. Off unless you
+                  turn it on.
+                  Without these four, the installer asks; when there is no terminal to ask in, it
+                  leaves both as they are.
+  Any of these sets up the phone, as if you had said --phone.
+
+Updating:
+  --update        git pull, then the relay (if you have one, and it changed), then Blip on this
+                  computer, with the setup it was installed with. It asks before it deploys the
+                  relay; --deploy says yes.
 
 Environment:
   BUDDY_PORT=7338         the bridge's port (default 7337; the menu bar app always uses 7337)
   BUDDY_NODE=/path/node   the Node.js to use (default: found for you, see scripts/find-node.sh)
+  CLOUDFLARE_ACCOUNT_ID   which account gets the relay, when your Cloudflare login has several
+  CLOUDFLARE_API_TOKEN    log in to Cloudflare with a token instead of a browser (wrangler reads it)
 
-What the hooks do: after each Claude Code event (a session starts, you send a prompt, a tool
-runs, Claude finishes) a one-line curl posts the event to the bridge on 127.0.0.1. Nothing
-leaves your machine.
+What the hooks do: on each Claude Code event (a session starts, you send a prompt, a tool runs,
+Claude finishes) a one-line curl posts the event to the bridge on 127.0.0.1. One more lets a paired
+phone, or away mode, answer permission requests. Nothing leaves your machine unless you set up the
+phone.
 
 Uninstall: ./uninstall.sh
 EOF
 }
 
-MODE="" HOOKS=ask NO_HARDWARE=0 DRY=0
+MODE="" HOOKS=ask NO_HARDWARE=0 DRY=0 PHONE=0 UPDATE=0 DEPLOY=ask RELAY_ARG="" CONVERSATIONS=ask START_SESSIONS=ask
+want_relay=0
 for arg in "$@"; do
+  if [ "$want_relay" = 1 ]; then RELAY_ARG=$arg; want_relay=0; continue; fi
   case "$arg" in
     --menubar|--menu-bar) MODE=menubar ;;
     --bridge-only) MODE=bridge ;;
@@ -52,19 +80,59 @@ for arg in "$@"; do
     --no-hooks) HOOKS=no ;;
     --no-hardware) NO_HARDWARE=1 ;;
     --dry-run) DRY=1 ;;
+    --phone) PHONE=1 ;;
+    --update) UPDATE=1 ;;
+    --deploy) DEPLOY=yes ;;
+    --relay) PHONE=1; want_relay=1 ;;
+    --relay=*) PHONE=1; RELAY_ARG=${arg#--relay=} ;;
+    --conversations) PHONE=1; CONVERSATIONS=yes ;;
+    --no-conversations) PHONE=1; CONVERSATIONS=no ;;
+    --start-sessions) PHONE=1; START_SESSIONS=yes ;;
+    --no-start-sessions) PHONE=1; START_SESSIONS=no ;;
     -h|--help) usage; exit 0 ;;
     *) printf 'Unknown option: %s\n\n' "$arg" >&2; usage >&2; exit 2 ;;
   esac
 done
 
+[ "$want_relay" = 0 ] || die "--relay needs the relay's address: --relay https://blip-relay.you.workers.dev"
+[ "$DEPLOY" = ask ] || [ "$UPDATE" = 1 ] || PHONE=1
+
 [ "$(id -u)" != 0 ] || die "Run this as yourself, not as root or with sudo: Blip installs into your home folder."
+
+# --update: the newest version first. Then this script again, as it may have changed too.
+if [ "$UPDATE" = 1 ] && [ -z "${BLIP_PULLED:-}" ]; then
+  say "Getting the newest version (git pull)"
+  if [ "$DRY" = 1 ]; then would "run git pull --ff-only in $(tilde "$ROOT"), then go on with the new version"
+  else
+    git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1 ||
+      die "$(tilde "$ROOT") isn't a git clone, so there is nothing to pull. Download Blip again, or clone it, and run ./install.sh there."
+    git -C "$ROOT" pull --ff-only ||
+      die "git pull didn't work (above), so nothing was updated. If your own changes are in the way, commit or stash them, then run this again."
+    export BLIP_PULLED=1
+    exec "$BASH" "$ROOT/install.sh" "$@"
+  fi
+fi
+
+# --phone and --update keep the setup that is installed: its kind, and its port
+installed=""
+if [ -n "$PLIST" ] && [ -f "$PLIST" ]; then installed=bridge
+elif [ -n "$APP" ] && { [ -d "$APP" ] || [ -d "$OLD_APP" ]; }; then installed=menubar
+elif [ -n "$UNIT" ] && { [ -f "$UNIT" ] || [ -d "$DATA/bridge" ]; }; then installed=bridge
+fi
+if [ "$UPDATE" = 1 ] || [ "$PHONE" = 1 ]; then
+  [ "$UPDATE" = 0 ] || [ -n "$installed" ] || die "Blip isn't installed for this user, so there is nothing to update. To install it: ./install.sh"
+  if [ -n "$installed" ] && [ "${MODE:-$installed}" = "$installed" ]; then
+    MODE=$installed
+    [ "$MODE" = menubar ] || [ -n "${BUDDY_PORT:-}" ] || PORT=$(installed_port)
+  fi
+fi
 case "$OS" in
   Darwin) MODE=${MODE:-menubar} ;;
   Linux)
     MODE=${MODE:-bridge}
     [ "$MODE" = bridge ] || die "The menu bar app is for macOS. On Linux: ./install.sh --bridge-only"
     ;;
-  *) die "This installer is for macOS and Linux ($OS here). On Windows, run it inside WSL: see INSTALL.md." ;;
+  *) die "This installer is for macOS and Linux ($OS here). Nobody has tried Blip on Windows yet: see INSTALL.md." ;;
 esac
 [[ "$PORT" =~ ^[0-9]+$ ]] && [ "$PORT" -ge 1024 ] && [ "$PORT" -le 65535 ] ||
   die "BUDDY_PORT=$PORT is not a port number from 1024 to 65535."
@@ -78,7 +146,9 @@ if [ "$MODE" = menubar ]; then what="the menu bar app (with the bridge inside)"
 elif [ "$OS" = Darwin ]; then what="the bridge, as a launchd agent"
 else what="the bridge, as a systemd user service"
 fi
-echo "Blip: installing $what on port $PORT."
+if [ "$UPDATE" = 1 ]; then echo "Blip: updating $what on port $PORT."
+else echo "Blip: installing $what on port $PORT$([ "$PHONE" = 0 ] || echo ", and setting up your phone")."
+fi
 [ "$DRY" = 0 ] || echo "Dry run: nothing will be changed."
 
 # ------------------------------------------------------------------ what's needed
@@ -102,8 +172,18 @@ if command -v curl >/dev/null 2>&1; then ok "curl: $(command -v curl)"
 else need "curl: the hooks use it to reach the bridge" "Install it with your package manager, e.g. sudo apt install curl"
 fi
 
+# Node.js 20 runs the bridge. Phone access needs 22 (its WebSocket), and wrangler, which deploys the
+# relay, 22.12 (relay/package-lock.json).
+phone_was_on=0
+if grep -q '^  "enabled": true' "$DATA/remote.json" 2>/dev/null; then phone_was_on=1; fi
+node_min=20
+if [ "$PHONE" = 1 ] || [ "$UPDATE$phone_was_on" = 11 ]; then node_min=22.12; fi
 NODE="" NPM=""
-if NODE=$("$ROOT/scripts/find-node.sh" 2>"$TMP/node.err"); then
+if [ "$node_min" = 20 ] && [ "$phone_was_on" = 1 ]; then
+  NODE=$(BUDDY_NODE_MIN=22 "$ROOT/scripts/find-node.sh" 2>/dev/null) ||
+    warn "phone access is on, and needs Node.js 22 or newer: with an older one, your phone stops working"
+fi
+if [ -n "$NODE" ] || NODE=$(BUDDY_NODE_MIN=$node_min "$ROOT/scripts/find-node.sh" 2>"$TMP/node.err"); then
   ok "node $("$NODE" --version): $NODE"
   if [ -x "$(dirname "$NODE")/npm" ]; then NPM="$(dirname "$NODE")/npm"
   else NPM=$(command -v npm 2>/dev/null || true)
@@ -113,14 +193,16 @@ if NODE=$("$ROOT/scripts/find-node.sh" 2>"$TMP/node.err"); then
   fi
 else
   NODE=""
-  need "Node.js 20 or newer"
+  if [ "$node_min" = 20 ]; then need "Node.js 20 or newer"
+  else need "Node.js $node_min or newer, for your phone (Blip without it runs on 20)"
+  fi
   sed 's/^/       /' "$TMP/node.err"
 fi
 
 if [ "$OS" = Linux ]; then
   if has_systemd; then ok "systemd --user"
-  else warn "no systemd user session (WSL without systemd?): the bridge will run in the background until you log out"
-    note "To keep it running, enable systemd (on WSL: [boot] systemd=true in /etc/wsl.conf), then run this again."
+  else warn "no systemd user session: the bridge will run in the background until you log out"
+    note "To keep it running, enable systemd, then run this again."
   fi
 fi
 
@@ -191,8 +273,36 @@ case "$(probe_port)" in
 esac
 [ "$switching" = 0 ] || note "the bridge service from --bridge-only will be removed: the app runs the bridge itself"
 
+# ------------------------------------------------------------------ the phone: the relay that's there
+
+. "$ROOT/scripts/phone.sh"
+phone_state
+if [ -n "$RELAY_ARG" ]; then
+  address=$(phone_helper normal "$RELAY_ARG") || die "That isn't a relay's address (above)."
+  if [ -n "$RELAY" ] && [ "$RELAY" != "$address" ] && [ "$PHONES" != 0 ]; then
+    warn "Blip uses the relay at $RELAY now. Phones paired through it have to pair again, at the new one."
+  fi
+  RELAY=$address
+fi
+if [ -n "$RELAY" ] && { [ "$PHONE" = 1 ] || [ "$UPDATE$PHONE_ON" = 11 ]; }; then relay_first; fi
+
 # ------------------------------------------------------------------ install
 
+# --phone over an install that is this folder's version already: nothing to build or restart
+is_current() {
+  [ "$PHONE" = 1 ] && [ "$UPDATE" = 0 ] && [ "$NO_HARDWARE" = 0 ] && [ "$MODE" = "$installed" ] || return 1
+  [ "$(probe_port)" = ours ] && [ "$(installed_node)" = "$NODE" ] || return 1
+  diff -rq -x node_modules -x '.*' "$ROOT/bridge" "$DATA/bridge" >/dev/null 2>&1 || return 1
+  [ "$MODE" = bridge ] || { [ -d "$APP" ] && [ -z "$(find "$ROOT/app" -type f -newer "$APP/Contents/MacOS/ClaudeBuddy")" ]; }
+}
+CURRENT=0
+if is_current; then
+  CURRENT=1
+  say "Blip on this computer"
+  ok "installed already, and up to date"
+fi
+
+if [ "$CURRENT" = 0 ]; then   # ---- to the end of "is it up?"
 say "Installing the bridge's dependencies (npm ci, in $(tilde "$ROOT/bridge"))"
 if [ "$DRY" = 1 ]; then would "run: npm ci --omit=dev"
 elif (cd "$ROOT/bridge" && "$NPM" ci --omit=dev --no-audit --no-fund --no-update-notifier); then ok "done"
@@ -208,7 +318,8 @@ copy_bridge() {
   mkdir -p "$DATA"
   rm -rf "$DATA/bridge.new"
   cp -R "$ROOT/bridge" "$DATA/bridge.new"
-  rm -f "$DATA/bridge.new/.state.json" "$DATA/bridge.new"/.usage.json*
+  # not what a bridge run by hand in this folder keeps there: its settings, keys and pairings
+  find "$DATA/bridge.new" -mindepth 1 -maxdepth 1 -name '.*' -exec rm -rf {} +
   rm -rf "$DATA/bridge"
   mv "$DATA/bridge.new" "$DATA/bridge"
   ok "copied to $(tilde "$DATA/bridge")"
@@ -365,6 +476,7 @@ else
   fi
   ok "it answers"
 fi
+fi   # ---- CURRENT = 0
 
 if [ "$NO_HARDWARE" = 1 ] && [ "$DRY" = 0 ] &&
    curl -s -m 5 "http://127.0.0.1:$PORT/api/state" 2>/dev/null | grep -F '"hardware":true' >/dev/null; then
@@ -389,12 +501,12 @@ hooks_diff() {
 }
 
 say "Connecting Claude Code (hooks)"
-note "After each Claude Code event (a session starts, you send a prompt, a tool runs, Claude finishes)"
-note "a one-line curl posts the event to the bridge on 127.0.0.1:$PORT. Nothing leaves your machine."
-hooks_status=""
+note "On each Claude Code event (a session starts, you send a prompt, a tool runs, Claude finishes)"
+note "a one-line curl posts the event to the bridge on 127.0.0.1:$PORT, on this computer."
+hooks_status="" hooks_new=1
 if hooks --check >/dev/null 2>&1; then
   ok "already in $(tilde "$SETTINGS"); nothing to change"
-  hooks_status=installed
+  hooks_status=installed hooks_new=0
 elif [ "$HOOKS" = no ]; then
   note "left alone (--no-hooks). To connect Claude Code later: ./install.sh --hooks"
 else
@@ -403,11 +515,15 @@ else
   if [ -f "$SETTINGS" ]; then keep="Everything else in the file stays as it is, and a backup is made first."
   else keep="The file doesn't exist yet: it will be created."
   fi
-  echo "  The change to $(tilde "$SETTINGS"): one hook on each of 10 Claude Code events (sessions"
-  echo "  starting and ending, prompts, tool use, permission requests, notifications, Claude stopping),"
-  echo "  each sending the event to http://127.0.0.1:$PORT/hook with curl, in the background; and one"
-  echo "  more on permission requests that lets a paired phone answer (Phone Access). While that is off"
-  echo "  the bridge answers it at once, and Claude Code shows its own dialog either way."
+  echo "  The change to $(tilde "$SETTINGS"): 11 hooks on 10 Claude Code events (sessions starting"
+  echo "  and ending, prompts, tool use, permission requests, notifications, Claude stopping). They send the"
+  echo "  event to http://127.0.0.1:$PORT. Nine run in the background. Claude Code waits for these two:"
+  echo "   - Permission requests: a second hook asks the bridge whether a paired phone answers. Without one, the"
+  echo "     bridge has no opinion and says so at once. With one, Claude Code shows its own dialog as well, and"
+  echo "     the first answer wins. In away mode the bridge says no at once, for you."
+  echo "   - Claude stopping: the bridge answers at once (the hook gives up after 2 seconds). In away mode it can"
+  echo "     have Claude carry on once per turn, with a note that is fixed in this file. It can't allow anything."
+  echo "  Phone access and away mode are both off until you turn them on."
   if [ "$HOOKS" = yes ] && [ "$DRY" = 0 ]; then
     echo "  $keep ($(grep -c '^    +[^+]' "$TMP/hooks.diff") lines added; ./install.sh --dry-run shows them.)"
   else
@@ -436,22 +552,33 @@ else
   fi
 fi
 
+# ------------------------------------------------------------------ the phone: a first relay
+
+if [ "$PHONE" = 1 ] && [ -z "$RELAY" ]; then relay_new; fi
+if [ "$PHONE" = 1 ] && [ "$DRY" = 1 ]; then phone_on; phone_pair; fi
+
 # ------------------------------------------------------------------ summary
 
 command_line="./install.sh"
 [ "$MODE" = bridge ] && command_line="$command_line --bridge-only"
 [ "$HOOKS" = yes ] && command_line="$command_line --hooks"
 [ "$NO_HARDWARE" = 1 ] && command_line="$command_line --no-hardware"
+[ "$HOOKS" = no ] && command_line="$command_line --no-hooks"
+[ "$PHONE" = 1 ] && command_line="$command_line --phone"
+[ -z "$RELAY_ARG" ] || command_line="$command_line --relay $RELAY_ARG"
+[ "$DEPLOY" = yes ] && command_line="$command_line --deploy"
+case "$CONVERSATIONS" in yes) command_line="$command_line --conversations" ;; no) command_line="$command_line --no-conversations" ;; esac
+case "$START_SESSIONS" in yes) command_line="$command_line --start-sessions" ;; no) command_line="$command_line --no-start-sessions" ;; esac
+[ "$UPDATE" = 0 ] || command_line="./install.sh --update$([ "$DEPLOY" = ask ] || echo " --deploy")"
 [ "$PORT" = 7337 ] || command_line="BUDDY_PORT=$PORT $command_line"
-
-[ "$HOOKS" != no ] || command_line="$command_line --no-hooks"
 
 if [ "$DRY" = 1 ]; then
   echo
+  do_it="To install"; [ "$UPDATE" = 0 ] || do_it="To update"
   if [ "$HOOKS" = ask ] && [ "$hooks_status" != installed ]; then
-    echo "Dry run finished: nothing was changed. To install: $command_line --hooks   (or --no-hooks)"
+    echo "Dry run finished: nothing was changed. $do_it: $command_line --hooks   (or --no-hooks)"
   else
-    echo "Dry run finished: nothing was changed. To install: $command_line"
+    echo "Dry run finished: nothing was changed. $do_it: $command_line"
   fi
   exit 0
 fi
@@ -498,21 +625,33 @@ if hooks --check >/dev/null; then hooks_line="installed in $(tilde "$SETTINGS")"
 else hooks_line="not installed: ./install.sh --hooks"
 fi
 
+if [ "$PHONE" = 1 ]; then phone_on
+elif [ "$PHONE_ON" = 1 ]; then phone_connected 20
+fi
+if [ "$PHONE_ON" = 1 ]; then
+  phone_line="on, through $RELAY"
+  [ "$HAS_CONVERSATIONS" = 0 ] || phone_line="$phone_line, with conversations"
+  [ "$HAS_START" = 0 ] || phone_line="$phone_line, can start sessions"
+else phone_line="not set up: $(rerun --phone)"
+fi
+
 cat <<EOF
 
-Blip is installed.
+Blip is $([ "$UPDATE" = 1 ] && echo "up to date" || echo installed).
 
   Running:        $running
   Control panel:  http://127.0.0.1:$PORT
   Hardware:       $hardware
   Hooks:          $hooks_line
+  Phone:          $phone_line
   Logs:           $logs
   Uninstall:      $(tilde "$ROOT")/uninstall.sh   (keeps your settings; --purge deletes them too)
 
 EOF
 if [ "$hooks_status" = installed ]; then
-  echo "Start a new Claude Code session so the hooks load: sessions that are already open won't report."
+  [ "$hooks_new" = 0 ] || echo "Start a new Claude Code session so the hooks load: sessions that are already open won't report."
 else
   echo "Claude Code isn't connected yet. Run ./install.sh --hooks, then start a new Claude Code session."
 fi
 [ "$MODE" != menubar ] || echo "Look for the little face in the menu bar: click it for details, right-click for a menu."
+if [ "$PHONE" = 1 ]; then phone_pair; fi

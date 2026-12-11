@@ -9,6 +9,10 @@
 //                                             the real popover (PopoverView), fed by a bridge at
 //                                             BUDDY_PORT, while the script posts hook events to it:
 //                                             <outdir>/seq/f%04d.png at 20 fps
+//   harness live <outdir> <width> <height>    the same popover, under commands on stdin, for the
+//                                             README's main animation (tools/media_story.py): a
+//                                             picture of the desk <width> x <height> points big, and
+//                                             when it was taken, for every tick while it records
 //   harness modes <outdir> <width px> <pixels per point>
 //                                             the popover's mode buttons (ModeGrid) on a panel, once
 //                                             per mode picked, and the arrow pointer: raw pixels for
@@ -283,33 +287,114 @@ func withPresentationValues(_ root: CALayer, _ draw: () -> Void) {
   CATransaction.commit()
 }
 
+/// The app's popover in a window that is never shown, fed by the bridge, and the menu bar icon that
+/// goes with it (it holds still while the popover is open: MenuBarFace.holdStill).
+final class OffscreenPopover {
+  let model = BuddyModel()
+  let host: NSHostingView<PopoverView>
+  let window: RetinaWindow
+  let button = NSStatusBarButton(frame: NSRect(x: 0, y: 0, width: 24, height: 22))
+  let icon: MenuBarFace
+
+  init(dark: Bool) {
+    NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    model.start()
+    model.watchScreen(true)   // as the app does when its popover opens (only a buddy has a screen to watch)
+    host = NSHostingView(rootView: PopoverView(model: model, form: PopoverForm(), stage: FaceStage(),
+                                               setAnimateIcon: { _ in }, openPanel: {}, openLog: {}, quit: {}))
+    window = RetinaWindow(contentRect: NSRect(x: -20000, y: -20000, width: 352, height: 700),
+                          styleMask: [.borderless], backing: .buffered, defer: false)
+    window.appearance = NSApp.appearance
+    window.isOpaque = false
+    window.backgroundColor = .clear
+    window.contentView = host
+    icon = MenuBarFace(button: button)
+    icon.holdStill = true
+    // wait for the bridge's first state, and a moment for the views to settle
+    let deadline = CACurrentMediaTime() + 10
+    while model.state == nil && CACurrentMediaTime() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05)) }
+    guard model.state != nil else { fatalError("no state from the bridge at \(bridgeURL)") }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+  }
+
+  /// The popover's content as it is now (only its top `keep` points, if that's all that shows), and
+  /// its whole height.
+  func shot(keep: CGFloat = .infinity) -> (CGImage, CGFloat) {
+    let fit = host.fittingSize
+    if host.frame.size != fit {
+      window.setContentSize(fit)
+      host.frame = NSRect(origin: .zero, size: fit)
+      host.layoutSubtreeIfNeeded()
+    }
+    icon.show(model.face)
+    let part = min(keep, fit.height)
+    let w = Int(fit.width * scale), h = Int(part * scale)
+    let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.scaleBy(x: scale, y: scale)
+    let layer = host.layer!
+    if layer.isGeometryFlipped || host.isFlipped {   // (otherwise the layer's y runs up like the context's)
+      ctx.translateBy(x: 0, y: part)
+      ctx.scaleBy(x: 1, y: -1)
+    } else {
+      ctx.translateBy(x: 0, y: part - fit.height)
+    }
+    withPresentationValues(layer) { layer.render(in: ctx) }
+    return (ctx.makeImage()!, fit.height)
+  }
+}
+
+func writeCGImage(_ img: CGImage, _ path: String) {
+  let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL, "public.png" as CFString, 1, nil)!
+  CGImageDestinationAddImage(dest, img, nil)
+  CGImageDestinationFinalize(dest)
+}
+
+let popoverWidth: CGFloat = 352, popoverArrow: CGFloat = 9
+
+func clockWords(_ date: Date) -> String {
+  let f = DateFormatter()
+  f.locale = Locale(identifier: "en_GB")
+  f.dateFormat = "EEE d MMM  HH:mm"
+  return f.string(from: date)
+}
+
+/// The desktop, the menu bar and the popover hanging from its icon, in a picture `size` points big.
+func drawPopover(_ content: NSImage, height h: CGFloat, size: CGSize, bar: MenuBar, icon: NSImage, dark: Bool) {
+  let margin = (size.width - popoverWidth) / 2, arrow = popoverArrow
+  let material = dark ? NSColor(srgbRed: 0.165, green: 0.165, blue: 0.17, alpha: 1) : NSColor(srgbRed: 0.955, green: 0.955, blue: 0.96, alpha: 1)
+  desktop(NSRect(origin: .zero, size: size), dark: dark)
+  // the popover hangs under the icon, moved left as far as it must to stay on screen
+  let iconX = bar.iconX(width: size.width)
+  bar.draw(width: size.width, height: size.height, icon: icon)
+  // the popover: a rounded panel with an arrow up to the icon, and a soft shadow
+  let top = size.height - MenuBar.height - 2 - arrow
+  let body = NSRect(x: margin, y: top - h, width: popoverWidth, height: h)
+  let shape = NSBezierPath(roundedRect: body, xRadius: 11, yRadius: 11)
+  let tip = NSBezierPath()
+  tip.move(to: NSPoint(x: iconX - arrow - 2, y: top - 0.5))
+  tip.curve(to: NSPoint(x: iconX, y: top + arrow), controlPoint1: NSPoint(x: iconX - arrow / 2, y: top), controlPoint2: NSPoint(x: iconX - 2.2, y: top + arrow))
+  tip.curve(to: NSPoint(x: iconX + arrow + 2, y: top - 0.5), controlPoint1: NSPoint(x: iconX + 2.2, y: top + arrow), controlPoint2: NSPoint(x: iconX + arrow / 2, y: top))
+  tip.close()
+  shape.append(tip)
+  NSGraphicsContext.saveGraphicsState()
+  let shadow = NSShadow()
+  shadow.shadowColor = NSColor(white: 0, alpha: dark ? 0.55 : 0.22)
+  shadow.shadowBlurRadius = 14
+  shadow.shadowOffset = NSSize(width: 0, height: -4)
+  shadow.set()
+  material.setFill()
+  shape.fill()
+  NSGraphicsContext.restoreGraphicsState()
+  (dark ? NSColor(white: 1, alpha: 0.12) : NSColor(white: 0, alpha: 0.12)).setStroke()
+  shape.lineWidth = 0.5
+  shape.stroke()
+  content.draw(in: body)
+}
+
 func popover(scriptPath: String, out: String, dark: Bool) {
   let script = try! JSONDecoder().decode(Script.self, from: Data(contentsOf: URL(fileURLWithPath: scriptPath)))
-  NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-
-  let model = BuddyModel()
-  model.start()
-  model.watchScreen(true)   // as the app does when its popover opens (only a buddy has a screen to watch)
-  let root = PopoverView(model: model, form: PopoverForm(), stage: FaceStage(),
-                         setAnimateIcon: { _ in }, openPanel: {}, openLog: {}, quit: {})
-  let host = NSHostingView(rootView: root)
-  let window = RetinaWindow(contentRect: NSRect(x: -20000, y: -20000, width: 352, height: 700),
-                            styleMask: [.borderless], backing: .buffered, defer: false)
-  window.appearance = NSApp.appearance
-  window.isOpaque = false
-  window.backgroundColor = .clear
-  window.contentView = host
-
-  // the menu bar icon holds still while the popover is open (MenuBarFace.holdStill)
-  let button = NSStatusBarButton(frame: NSRect(x: 0, y: 0, width: 24, height: 22))
-  let icon = MenuBarFace(button: button)
-  icon.holdStill = true
-
-  // wait for the bridge's first state, and a moment for the views to settle
-  let deadline = Date().addingTimeInterval(10)
-  while model.state == nil && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
-  guard model.state != nil else { fatalError("no state from the bridge at \(bridgeURL)") }
-  RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+  let pop = OffscreenPopover(dark: dark)
 
   try? FileManager.default.removeItem(atPath: out)
   try! FileManager.default.createDirectory(atPath: out + "/raw", withIntermediateDirectories: true)
@@ -326,34 +411,11 @@ func popover(scriptPath: String, out: String, dark: Bool) {
   var k = 0
   let tick = Timer(timeInterval: 1 / fps, repeats: true) { _ in
     let t = Date().timeIntervalSince(start)
-    let fit = host.fittingSize
-    if host.frame.size != fit {
-      window.setContentSize(fit)
-      host.frame = NSRect(origin: .zero, size: fit)
-      host.layoutSubtreeIfNeeded()
-    }
-    icon.show(model.face)
-    let w = Int(fit.width * scale), h = Int(fit.height * scale)
-    let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
-                        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-    ctx.scaleBy(x: scale, y: scale)
-    let layer = host.layer!
-    if !layer.isGeometryFlipped && !host.isFlipped {
-      // nothing to do: layer y runs up like the context's
-    } else {
-      ctx.translateBy(x: 0, y: fit.height)
-      ctx.scaleBy(x: 1, y: -1)
-    }
-    withPresentationValues(layer) { layer.render(in: ctx) }
-    let img = ctx.makeImage()!
+    let (img, height) = pop.shot()
     let path = String(format: "\(out)/raw/c%04d.png", k)
     k += 1
-    frames.append((t, fit.height, button.image!))
-    writer.async(group: group) {
-      let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL, "public.png" as CFString, 1, nil)!
-      CGImageDestinationAddImage(dest, img, nil)
-      CGImageDestinationFinalize(dest)
-    }
+    frames.append((t, height, pop.button.image!))
+    writer.async(group: group) { writeCGImage(img, path) }
   }
   RunLoop.main.add(tick, forMode: .common)
   RunLoop.main.run(until: start.addingTimeInterval(script.end))
@@ -361,48 +423,15 @@ func popover(scriptPath: String, out: String, dark: Bool) {
   group.wait()
 
   // phase 2: each content picture in its popover, hanging from the menu bar
-  let margin: CGFloat = 22, arrow: CGFloat = 9
-  let popW: CGFloat = 352
+  let margin: CGFloat = 22
   let maxH = frames.map(\.1).max()!
-  let size = CGSize(width: popW + 2 * margin, height: MenuBar.height + 2 + arrow + maxH + margin)
-  let f = DateFormatter()
-  f.locale = Locale(identifier: "en_GB")
-  f.dateFormat = "EEE d MMM  HH:mm"
-  let bar = MenuBar(dark: dark, clock: f.string(from: start))
-  let material = dark ? NSColor(srgbRed: 0.165, green: 0.165, blue: 0.17, alpha: 1) : NSColor(srgbRed: 0.955, green: 0.955, blue: 0.96, alpha: 1)
+  let size = CGSize(width: popoverWidth + 2 * margin, height: MenuBar.height + 2 + popoverArrow + maxH + margin)
+  let bar = MenuBar(dark: dark, clock: clockWords(start))
   try! FileManager.default.createDirectory(atPath: out + "/seq", withIntermediateDirectories: true)
   for (i, (_, h, iconImage)) in frames.enumerated() {
     let content = NSImage(contentsOfFile: String(format: "\(out)/raw/c%04d.png", i))!
-    content.size = NSSize(width: popW, height: h)
-    let rep = picture(size, corner: 12) {
-      desktop(NSRect(origin: .zero, size: size), dark: dark)
-      // the popover hangs under the icon, moved left as far as it must to stay on screen
-      let iconX = bar.iconX(width: size.width)
-      bar.draw(width: size.width, height: size.height, icon: iconImage)
-      // the popover: a rounded panel with an arrow up to the icon, and a soft shadow
-      let top = size.height - MenuBar.height - 2 - arrow
-      let body = NSRect(x: margin, y: top - h, width: popW, height: h)
-      let shape = NSBezierPath(roundedRect: body, xRadius: 11, yRadius: 11)
-      let tip = NSBezierPath()
-      tip.move(to: NSPoint(x: iconX - arrow - 2, y: top - 0.5))
-      tip.curve(to: NSPoint(x: iconX, y: top + arrow), controlPoint1: NSPoint(x: iconX - arrow / 2, y: top), controlPoint2: NSPoint(x: iconX - 2.2, y: top + arrow))
-      tip.curve(to: NSPoint(x: iconX + arrow + 2, y: top - 0.5), controlPoint1: NSPoint(x: iconX + 2.2, y: top + arrow), controlPoint2: NSPoint(x: iconX + arrow / 2, y: top))
-      tip.close()
-      shape.append(tip)
-      NSGraphicsContext.saveGraphicsState()
-      let shadow = NSShadow()
-      shadow.shadowColor = NSColor(white: 0, alpha: dark ? 0.55 : 0.22)
-      shadow.shadowBlurRadius = 14
-      shadow.shadowOffset = NSSize(width: 0, height: -4)
-      shadow.set()
-      material.setFill()
-      shape.fill()
-      NSGraphicsContext.restoreGraphicsState()
-      (dark ? NSColor(white: 1, alpha: 0.12) : NSColor(white: 0, alpha: 0.12)).setStroke()
-      shape.lineWidth = 0.5
-      shape.stroke()
-      content.draw(in: body)
-    }
+    content.size = NSSize(width: popoverWidth, height: h)
+    let rep = picture(size, corner: 12) { drawPopover(content, height: h, size: size, bar: bar, icon: iconImage, dark: dark) }
     writePNG(rep, String(format: "\(out)/u%04d.png", i))
   }
   // the sequence goes by when each picture was taken, in case the timer ever came late
@@ -415,6 +444,71 @@ func popover(scriptPath: String, out: String, dark: Bool) {
                                                 withDestinationPath: String(format: "../u%04d.png", j))
   }
   print("popover: \(frames.count) pictures, \(n) frames, \(String(format: "%.2f", script.end)) s, \(Int(size.width * scale))x\(Int(size.height * scale))")
+}
+
+// MARK: - live: the popover on a desk, recorded on command
+
+/// Commands, one a line: `rec` and `pause` (start and stop keeping pictures), `quit` (finish writing,
+/// then end). Pictures go to <out>/m%05d.png; <out>/frames.jsonl has one line per tick, {"t", "f"}:
+/// the machine's uptime in seconds (CACurrentMediaTime, which the phone's recorder notes too) and the
+/// picture. A tick that looks like the one before names its picture again. The menu bar's clock is
+/// the time of day, which tools/media_clock.c can move.
+func live(out: String, size: CGSize, fps: Double) {
+  try? FileManager.default.removeItem(atPath: out)
+  try! FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)
+  let pop = OffscreenPopover(dark: true)
+  let writer = DispatchQueue(label: "png", qos: .userInitiated, attributes: .concurrent)
+  let group = DispatchGroup()
+  let room = DispatchSemaphore(value: 12)   // pictures waiting to be drawn and written, at most
+  FileManager.default.createFile(atPath: out + "/frames.jsonl", contents: nil)
+  let index = FileHandle(forWritingAtPath: out + "/frames.jsonl")!
+  var recording = false, n = 0, last = Data(), lastRest: [AnyHashable] = []
+  let keep = size.height - MenuBar.height - 2 - popoverArrow + 20   // the rest hangs below the picture
+  let tick = Timer(timeInterval: 1 / fps, repeats: true) { _ in
+    guard recording else { return }
+    autoreleasepool {
+      let t = CACurrentMediaTime()
+      let (img, h) = pop.shot(keep: keep)
+      let bytes = img.dataProvider!.data! as Data, icon = pop.button.image!, clock = clockWords(Date())
+      let rest: [AnyHashable] = [icon, clock, h]
+      if bytes != last || rest != lastRest {
+        (last, lastRest) = (bytes, rest)
+        n += 1
+        let path = String(format: "\(out)/m%05d.png", n)
+        room.wait()
+        writer.async(group: group) {
+          let part = CGFloat(img.height) / scale
+          let content = NSImage(size: NSSize(width: popoverWidth, height: h), flipped: false) { _ in
+            NSImage(cgImage: img, size: NSSize(width: popoverWidth, height: part)).draw(in: NSRect(x: 0, y: h - part, width: popoverWidth, height: part))
+            return true
+          }
+          writePNG(picture(size, corner: 0) {
+            drawPopover(content, height: h, size: size, bar: MenuBar(dark: true, clock: clock), icon: icon, dark: true)
+          }, path)
+          room.signal()
+        }
+      }
+      index.write("{\"t\":\(t),\"f\":\(n)}\n".data(using: .utf8)!)
+    }
+  }
+  RunLoop.main.add(tick, forMode: .common)
+  Thread.detachNewThread {
+    while let line = readLine() {
+      DispatchQueue.main.async {
+        switch line {
+        case "rec": recording = true
+        case "pause": recording = false
+        default: tick.invalidate(); group.wait(); print("bye"); fflush(stdout); exit(0)
+        }
+        print("ok \(CACurrentMediaTime())")
+        fflush(stdout)
+      }
+    }
+    exit(0)   // the script is gone
+  }
+  print("ready")
+  fflush(stdout)
+  RunLoop.main.run()
 }
 
 // MARK: - modes: the popover's mode buttons, for the README's screen animation
@@ -487,10 +581,12 @@ enum MediaHarness {
       menubar(out: args[2])
     case "popover" where args.count >= 4:
       popover(scriptPath: args[2], out: args[3], dark: !(args.count > 4 && args[4] == "light"))
+    case "live" where args.count >= 5:
+      live(out: args[2], size: CGSize(width: Double(args[3])!, height: Double(args[4])!), fps: 30)
     case "modes" where args.count >= 5:
       MainActor.assumeIsolated { modes(out: args[2], width: Int(args[3])!, pixels: CGFloat(Double(args[4])!)) }
     default:
-      print("usage: harness menubar <outdir> | harness popover <script.json> <outdir> [light] | harness modes <outdir> <width px> <pixels per point>")
+      print("usage: harness menubar <outdir> | harness popover <script.json> <outdir> [light] | harness live <outdir> <width> <height> | harness modes <outdir> <width px> <pixels per point>")
       exit(2)
     }
     exit(0)

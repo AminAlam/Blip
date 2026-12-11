@@ -747,9 +747,9 @@ try {
   ok(true, 'its message reaches the session\'s inbox');
 
   // ---- another phone asks while this one is paired: it hears nothing, by the relay or by push
-  const code = async () => (await post('/api/remote/pair', {})).body.link;
+  const newCode = async () => (await post('/api/remote/pair', {})).body.link;
   const guestSub = { web: { ...sub.web, endpoint: `http://127.0.0.1:${PUSH_PORT}/push/guest` } };
-  const g = await phone(await code(), { name: 'Not\u202Emine\u001b[2J\n 123456', push: guestSub }).ready;
+  const g = await phone(await newCode(), { name: 'Not\u202Emine\u001b[2J\n 123456', push: guestSub }).ready;
   await waitFor(() => g.pending.length, 5000, 'the guest to wait');
   ok((await remote()).pending[0].name === 'Notmine[2J 123456', `a name can't hide anything: ${JSON.stringify((await remote()).pending[0].name)}`);
   pushed.length = 0;
@@ -769,16 +769,16 @@ try {
   ok(g.states.length === 0, 'the phone is told, and never got anything');
   const g2 = phone(link3, { keys: g.keys, pair: false });
   ok(await g2.ready.then(() => false, () => true) && !g2.channel, "its key doesn't get in afterwards");
-  const g3 = await webPhone(await code());
+  const g3 = await webPhone(await newCode());
   await waitFor(() => g3.link.phase === 'waiting', 10000, 'a web app to wait');
   await post('/api/remote/devices', { remove: (await remote()).pending[0].id });
   await waitFor(() => g3.link.phase === 'failed', 5000, 'the web app to hear no');
   ok(/turned this phone down/.test(g3.link.error) && !g3.link.state, `the web app says so: ${g3.link.error}`);
 
   // a new code while a phone waits: that one came with the old code, and is turned away
-  const g4 = await phone(await code()).ready;
+  const g4 = await phone(await newCode()).ready;
   await waitFor(() => g4.pending.length, 5000, 'one more to wait');
-  const g5 = phone(await code());
+  const g5 = phone(await newCode());
   await waitFor(() => g4.errors.includes('removed'), 3000, 'the older one to be turned away');
   await g5.ready;
   await waitFor(() => g5.pending.length, 5000, 'the newer one to wait');
@@ -1184,8 +1184,7 @@ try {
   if (SWIFT) {
     const { link: link2 } = (await post('/api/remote/pair', {})).body;
     const before = inboxLines.length;
-    const yes = sayYes('the Swift phone to ask');
-    yes.catch(() => {});
+    let asked = 0;
     const sw = spawn(SWIFT, [link2, B], { stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '';
     sw.stderr.on('data', (d) => { out += d; });
@@ -1193,6 +1192,13 @@ try {
       out += d;
       for (const l of String(d).split('\n')) {
         if (l.startsWith('ok  ') || l.startsWith('FAIL')) console.log(l);
+        const ask = /^WAITING (\S+) (\d{6})/.exec(l);
+        if (ask) {
+          const p = (await remote()).pending[0];
+          ok(p?.id === ask[1] && p.code === ask[2] && p.name === 'Swift iPhone' && !(await remote()).devices.some((x) => x.id === p.id), `swift: the Mac asks about it, with the same six digits (${ask[2]})`);
+          await post('/api/remote/devices', { [asked++ ? 'approve' : 'remove']: p.id });   // no first, then yes
+        }
+        if (l === 'AGAIN') sw.stdin.write(`LINK ${await newCode()}\n`);
         const m = /^DEVICE (\S+) (\d{6})/.exec(l);
         if (m) {
           const cfg = JSON.parse(await (await import('node:fs/promises')).readFile(path.join(tmp, 'remote.json'), 'utf8'));
@@ -1213,7 +1219,7 @@ try {
   // ---- the bridge starts again: who was paired still is, who was waiting isn't
   const w4 = await webPhone(link3, { key: w.key });
   await w4.link.ready(10000);
-  const g7 = await webPhone(await code());
+  const g7 = await webPhone(await newCode());
   await waitFor(() => g7.link.phase === 'waiting', 10000, 'a web app to wait');
   const pairedBefore = (await remote()).devices.map((d) => d.id).join();
   bridge.stopping = true;
@@ -1231,7 +1237,7 @@ try {
   ok(/wasn't paired/.test(g7.link.error), `and the waiting one is told to start over: ${g7.link.error}`);
 
   // nobody answers
-  const g8 = await phone(await code()).ready;
+  const g8 = await phone(await newCode()).ready;
   await waitFor(() => g8.pending.length, 5000, 'the wait');
   ok(g8.pending[0].expiresAt - g8.pending[0].now <= 1500, 'a phone waits only so long');
   await waitFor(() => g8.errors.includes('pairing-closed'), 5000, 'the time to run out');

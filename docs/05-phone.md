@@ -650,7 +650,8 @@ about a minute. The waits in them are seconds long: the hours were measured by h
   with Chromium's virtual authenticator, that the passkey lock works end to end. Away mode is turned
 on from the home screen, answers a request at once, shows its card and what happened, and goes off
 with **I'm back**. The screen picker changes the buddy to the clock, starts a 25 minute timer and
-stops it, each checked at the bridge.
+stops it, each checked at the bridge. A request with 20 minutes left says so; with the bridge stopped it
+goes from the screen; and with the bridge started again the session says to answer it at the Mac.
 - `ios/Tools/check.sh` compiles the app's code for the Mac and renders its screens to
   `build/ios/shots`. `npm test -- --swift ../build/ios/interop` then runs the app's own Swift core
   through the same bridge and relay as a second phone. That adds 20 checks. It uses a real Secure

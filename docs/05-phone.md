@@ -479,8 +479,12 @@ off until you turn it on.
 - **What changed** runs `git status` and `git diff` in the session's own folder, with hooks, the
   pager and the fsmonitor turned off, and the diff goes through `redact()` too, before it's cut.
   The session's folder is the one it started in (Claude Code's list of open sessions, or the
-  transcript's first record), not wherever a `cd` took it last; but when the start folder isn't a
-  repository and the current one is, the current one. When there's nothing to compare, the phone
+  transcript's first record), not wherever a `cd` took it last (`/tmp`, a scratch folder, another
+  repository), with two exceptions. When the current folder is in the same repository (the same
+  `git rev-parse --git-common-dir`, as a real path) but another worktree of it, as after
+  `EnterWorktree` or a `cd` into `.claude/worktrees/x`, it's that worktree's top folder. And when
+  the start folder isn't a repository and the current one is, it's the current one. Resuming a
+  session from a phone always runs in the folder it started in. When there's nothing to compare, the phone
   says why: no such folder any more, not a repository (git's own words, and only those), git taking
   too long, git missing, the Mac refusing the folder, or the first line git wrote.
 - **Pictures** are checked to be pictures by their first bytes, and saved in a folder of the Mac's
@@ -866,9 +870,9 @@ Claude Code checks `session_id`, so a message can't land in the wrong session.
 
   Then, with a sample transcript, a `git` folder and a stand-in `claude`: the switches (off, on,
   held back by a changed web app), the conversation's items, secrets hidden in output and in diffs,
-  live items, cut and whole texts, what changed (in the folder a session started in, after a `cd` out of
-  it, and why not, for a folder that isn't a repository or isn't there), the project's files (a
-  listing with git's letters, locks and links; text with a token hidden; Markdown; a picture as it
+  live items, cut and whole texts, what changed (in the folder a session started in, after a `cd`
+  out of it or into another repository; in a worktree of its repository that it went into; and why
+  not, for a folder that isn't a repository or isn't there), the project's files (a listing with git's letters, locks and links; text with a token hidden; Markdown; a picture as it
   is; an SVG as text; a binary file; a big text cut in parts at 200 KB; a big picture made smaller;
   a folder of 650 files and a filter; and refused: `..`, an absolute path, a link out, a locked
   file and a link to it, `.ssh`, `.git`, the home folder, a deleted folder, the switch off, the
@@ -894,7 +898,7 @@ while Blip is on that phone's screen. Its 15 minutes are 3 seconds in the test.
 How long requests wait: the installer's hook and the bridge agree on 12 hours; an older hook and a
 program get ten minutes; a short wait that runs out leaves the session "at the Mac"; Claude Code's list
 saying the dialog is gone; the relay stopped and started again with a request waiting and another
-asked meanwhile; the bridge killed with one waiting; and a hundred at once. That makes 358 checks, in
+asked meanwhile; the bridge killed with one waiting; and a hundred at once. That makes 362 checks, in
 about three minutes. The waits in them are seconds long: the hours were measured by hand, above.
 - `cd relay && node test/shots.mjs` drives the web app's real screens in Chromium (a local Chrome,
   or `--cdp <url>` for one elsewhere). It pairs through the pairing screen, with the waiting screen's

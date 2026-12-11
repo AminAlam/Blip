@@ -1252,6 +1252,39 @@ try {
     const ren = await L.diff(SID);
     ok(ren.files?.map((x) => `${x.st} ${x.path}`).sort().join(', ') === 'A c.txt, D b.txt, M a.js', `a rename (${ren.files?.map((x) => `${x.st} ${x.path}`).join(', ')})`);
     git('mv', 'c.txt', 'b.txt');
+    // into a worktree of its own repository (EnterWorktree, a `cd` into .claude/worktrees/x): that
+    // worktree, its changes and its files
+    const wt = path.join(proj, '.claude', 'worktrees', 'wt');
+    git('worktree', 'add', '-q', '-b', 'wt', wt);
+    await writeFile(path.join(wt, 'a.js'), 'in the worktree();\n');
+    await writeFile(path.join(wt, 'wt-only.txt'), 'new here\n');
+    await shook({ hook_event_name: 'PostToolUse', cwd: wt, tool_name: 'EnterWorktree', tool_input: { name: 'wt' } });
+    const inWt = await L.diff(SID);
+    const wtA = inWt.files?.find((x) => x.path === 'a.js');
+    ok(inWt.git && inWt.branch === 'wt' && /\+in the worktree\(\);/.test(wtA?.diff || '') && inWt.files.some((x) => x.path === 'wt-only.txt'), `a session that went into a worktree of its repository shows the worktree's changes (on ${inWt.branch}: ${inWt.files?.map((x) => `${x.st} ${x.path}`).join(', ')})`);
+    const wtTop = await L.files(SID);
+    ok(wtTop.root === 'wt' && wtTop.git?.branch === 'wt' && wtTop.entries.some((x) => x.name === 'wt-only.txt' && x.st === '??') && new TextDecoder().decode((await L.openFile(SID, 'a.js')).bytes) === 'in the worktree();\n', `and its files (${wtTop.root}: ${wtTop.entries.map((x) => x.name).join(' ')})`);
+    await mkdir(path.join(wt, 'deep', 'er'), { recursive: true });
+    await shook({ hook_event_name: 'PostToolUse', cwd: path.join(wt, 'deep', 'er'), tool_name: 'Bash', tool_input: { command: 'cd deep/er' } });
+    ok((await L.files(SID)).root === 'wt' && (await L.diff(SID)).branch === 'wt', 'from a folder deep in the worktree too: the whole worktree');
+    // into another repository: still the one it started in
+    const other = path.join(tmp, 'other');
+    await mkdir(other);
+    const otherGit = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-C', other, ...a], { stdio: 'pipe' });
+    otherGit('init', '-q');
+    await writeFile(path.join(other, 'theirs.txt'), 'one\n');
+    otherGit('add', '.');
+    otherGit('commit', '-qm', 'one');
+    await writeFile(path.join(other, 'theirs.txt'), 'two\n');
+    await shook({ hook_event_name: 'PostToolUse', cwd: other, tool_name: 'Bash', tool_input: { command: 'cd ../other' } });
+    const inOther = await L.diff(SID);
+    const otherTop = await L.files(SID);
+    ok(inOther.git && inOther.files?.some((x) => x.path === 'a.js' && /\+fast\(\);/.test(x.diff)) && !inOther.files.some((x) => x.path === 'theirs.txt') && otherTop.root === 'proj', `one that went into an unrelated repository still shows the one it started in (${inOther.files?.map((x) => x.path).join(', ')}; files of ${otherTop.root})`);
+    await shook({ hook_event_name: 'PostToolUse', cwd: proj, tool_name: 'Bash', tool_input: { command: 'cd ../proj' } });
+    git('worktree', 'remove', '--force', wt);
+    git('branch', '-q', '-D', 'wt');
+    await rm(path.join(proj, '.claude'), { recursive: true, force: true });
+    await sleep(5100);   // the bridge keeps git's view of a folder for 5 s: the files below are new
   } else console.log('skip  what changed: no git here');
 
   // ---- the project's files: a folder at a time, a file at a time, read-only

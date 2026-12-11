@@ -695,13 +695,21 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
     return { ...info, id: sid, cwd: started || now, started, now, file, reg };
   }
 
-  // The session's project folder, for what changed (and its files): where it started, unless that
-  // isn't a git repository and where it is now is one. Where it is now when nothing else is known.
+  // The session's project folder, for what changed (and its files):
+  //   1. where it is now, when that's the same repository as where it started: another worktree of
+  //      it (EnterWorktree, a `cd` into .claude/worktrees/x) gives that worktree's top folder
+  //   2. else where it started, if that's a repository (it's now in /tmp, a scratch folder or
+  //      another repository)
+  //   3. else where it is now, if that's a repository
+  //   4. else where it started (and the diff says why there's nothing to compare)
+  // Where it is now when nothing else is known. Resuming always uses where it started (sessionOf).
   async function projectOf(s) {
     const { started, now } = s;
     if (!started || !now || started === now) return started || now;
     const [a, b] = await Promise.all([work.gitTop(started), work.gitTop(now)]);
-    return !a.ok && b.ok ? now : started;
+    if (a.ok && b.ok && a.common && a.common === b.common) return a.top === b.top ? started : b.top;
+    if (a.ok) return started;
+    return b.ok ? now : started;
   }
 
   // Items to a phone, in messages of at most CHAT_FRAME of JSON

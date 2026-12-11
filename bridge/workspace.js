@@ -13,7 +13,7 @@
 // prompt, after `--`.
 
 import { execFile, spawn } from 'node:child_process';
-import { mkdir, writeFile, readdir, stat, lstat, unlink, chmod } from 'node:fs/promises';
+import { mkdir, writeFile, readdir, stat, lstat, unlink, chmod, realpath } from 'node:fs/promises';
 import { statSync } from 'node:fs';
 import crypto from 'node:crypto';
 import os from 'node:os';
@@ -106,8 +106,9 @@ function gitBins() {
 
 const gitEnv = () => ({ ...cleanEnv(), GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GIT_PAGER: 'cat', LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1' });
 
-// Whether a folder is in a git repository: { ok, bin, top, prefix } (prefix: the folder's path from
-// the top, "" or "app/"), or { ok: false, reason, why } with what went wrong. `reason` is one word
+// Whether a folder is in a git repository: { ok, bin, top, prefix, common } (prefix: the folder's
+// path from the top, "" or "app/"; common: the real path of the repository's own folder, the same
+// for all its worktrees), or { ok: false, reason, why } with what went wrong. `reason` is one word
 // for the app to put in its own words: gone (no such folder), not-folder, denied (the Mac won't let
 // Blip read it), no-git, timeout, not-repo (git's own "not a git repository", and only that), or git
 // (anything else git said: `why` has its first line, as git wrote it).
@@ -122,10 +123,12 @@ export async function gitTop(cwd) {
   }
   let first = null;
   for (const b of bins) {
-    const r = await run(b, [...GIT_SAFE, '-C', cwd, 'rev-parse', '--show-toplevel', '--show-prefix'], { env: gitEnv(), timeout: 8000 });
+    const r = await run(b, [...GIT_SAFE, '-C', cwd, 'rev-parse', '--show-toplevel', '--show-prefix', '--git-common-dir'], { env: gitEnv(), timeout: 8000 });
     if (r.code === 0) {
-      const [top, prefix = ''] = r.out.split('\n');
-      return { ok: true, bin: b, top: top.trim(), prefix: prefix.trim() };
+      const [top, prefix = '', dir = ''] = r.out.split('\n').map((l) => l.trim());
+      // relative to the folder asked about (".git", "../.git") in the main checkout
+      const common = dir ? await realpath(path.resolve(cwd, dir)).catch(() => path.resolve(cwd, dir)) : '';
+      return { ok: true, bin: b, top, prefix, common };
     }
     if (!r.missing) first ||= r;
   }

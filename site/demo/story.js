@@ -446,6 +446,8 @@
       return () => listeners.delete(fn);
     },
     get pending() { return pending ? { session: pending.scene.session, kind: pending.scene.ask.kind } : null; },
+    // the pretend clock, which runs ahead while Claude is kept waiting
+    get now() { return now(); },
     // seconds the open question has waited, on the pretend clock
     get waited() { return pending ? (now() - pending.at) / 1000 : 0; },
     set lag(ms) { lag = ms; },

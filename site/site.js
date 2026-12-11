@@ -519,9 +519,10 @@
 
   // ---------------------------------------------------------------- small things
 
-  const clock = () => { $('time').textContent = new Date().toTimeString().slice(0, 5); };
+  // the phone's clock: the same pretend time as Blip's
+  const clock = () => { const t = new Date(story ? story.now : Date.now()).toTimeString().slice(0, 5); if ($('time').textContent !== t) $('time').textContent = t; };
   clock();
-  setInterval(clock, 10_000);
+  setInterval(clock, 250);
 
   $('copy').addEventListener('click', async () => {
     const text = $('line').textContent;

@@ -19,7 +19,7 @@ It needs Node 20+ and nothing else. It works under any path, so it can live at `
 | `site/demo/story.js` | the pretend sessions, what they ask and what happens when you answer. It loads inside the phone app, before `app.js` |
 | `site/demo/framed.css` | a few fixes to the phone app's looks, for the demo and for the page's phone |
 | `site/build.mjs` | puts `build/site` together |
-| `site/fonts`, `site/img` | Nunito (a subset, SIL OFL 1.1), and the pictures |
+| `site/fonts`, `site/img` | Nunito (a subset, SIL OFL 1.1), and the pictures (`desk.webp` is rendered by `tools/media_robot.py cutout`) |
 
 The rest is taken from the repository at build time: the phone app from `relay/app`, the firmware from
 `relay/app/buddy.wasm`, the notices from `THIRD_PARTY_NOTICES.md`, and `docs/media/social.png` (or

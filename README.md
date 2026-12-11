@@ -108,8 +108,9 @@ about €50 in parts, with no soldering and no screws. It runs the same firmware
 bar and on your phone, so you get the face either way. **[Build one](docs/hardware.md)**.
 
 <p align="center">
-  <img src="docs/media/case-assembly.gif" width="480" alt="The robot's head assembling itself: display, frame, board, clip, cover, ears and antenna">
+  <img src="docs/media/robot-moods.webp" width="480" alt="The printed robot clipped on top of a monitor, kept waiting by a question on its screen. It jumps when the question comes, looks at its watch, drums its fingers, sighs and slumps, and collects a cobweb. When the answer comes it hops: finally!">
 </p>
+<p align="center"><sub>A render, not a photo: the case's printed parts and the real firmware, with half an hour in six seconds.</sub></p>
 
 ## Security
 

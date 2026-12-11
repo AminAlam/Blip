@@ -20,7 +20,7 @@ hardware and is set up separately, with [INSTALL.md](../INSTALL.md). You only ne
 
 ## What you'll build
 
-![The buddy on the top edge of a monitor](img/case/assembly.png)
+![The buddy clipped on the top edge of a monitor, its screen asking a question](media/robot.webp)
 
 The buddy is a small robot head that sits on the top edge of your monitor. Its face is a 0.96" OLED,
 128 × 64 pixels. The top 16 rows are yellow and the rest are blue. An Arduino Nano ESP32 drives the
@@ -28,6 +28,8 @@ screen over four jumper wires. The head has six printed parts: front shell, back
 frame, clip, two ears and an antenna. They snap together. The clip hooks over the monitor's front
 bezel, and a springy arm presses on the back. One USB-C cable powers the buddy and carries its data.
 The cable leaves through the floor of the head, behind the monitor.
+
+![The clip on a monitor, seen through it: the fingers on the front bezel, the arm on the back](img/case/assembly.png)
 
 The parts cost about €50 (US$45). Printing takes about 3 hours, and most of that runs unattended.
 

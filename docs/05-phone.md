@@ -268,7 +268,8 @@ Two things differ:
 - **Sessions started from the phone** run with what the bridge can see, and the menu bar app and a
   service don't see what your shell profile exports. If the key or the gateway is set only there, the new
   session says "Not logged in". Put it in the `env` block of `~/.claude/settings.json` instead
-  (measured: that works).
+  (measured
+  with a gateway's address and token: that works).
 - **Plan usage** stays empty: an API key has no plan limits. The token counts work.
 
 ## Security

@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/media/hero.webp" width="420" alt="A Claude Code session asks which cache to use and nobody is at the desk. The robot checks its watch, sighs and gathers cobwebs while 47 minutes go by. The answer comes from a phone, and the robot cheers: finally!">
+  <img src="docs/media/hero.webp" width="420" alt="A Claude Code session asks which cache to use while nobody is at the desk, and the phone shows the question at once. Nobody looks. The robot checks its watch, drums its fingers and sighs, and at 15 minutes the phone gets one reminder. The answer comes from the phone, and the robot cheers: finally!">
 </p>
 <p align="center"><sub>The real Mac app and phone app, with made-up sessions, a drawn lock screen and a clock in a hurry.<br>Conversations on the phone are off until you turn them on.</sub></p>
 

@@ -19,7 +19,7 @@
 #include <ArduinoJson.h>
 #include <time.h>
 
-#define FW_VERSION "0.4.2"
+#define FW_VERSION "0.5.0"
 
 U8G2_SSD1306_128X64_NONAME_F_HW_I2C oled(U8G2_R0, U8X8_PIN_NONE);
 
@@ -53,6 +53,7 @@ struct ClaudeStatus {
   uint32_t promptsToday = 0;
   uint32_t toolsToday = 0;
   uint32_t workToday = 0;   // seconds Claude spent working today
+  int32_t waitToday = -1;   // seconds Claude spent waiting for you today (-1: the bridge doesn't say)
   uint16_t hours[24] = {};  // tool calls per hour today
   bool rich = false;        // the bridge speaks the 0.3 protocol ("sess" present)
 } claude;
@@ -97,6 +98,12 @@ uint32_t lastActiveMs = 0;   // last time Claude was busy / waiting / done
 uint32_t focusChangedMs = 0; // the strip's name tag slides in from here
 uint32_t actionChangedMs = 0;  // the little face glances at new text
 
+// A long wait has ended ({"evt":"answered"}): Blip comes back to life (see drawFinally)
+uint32_t finallyAt = 0;       // millis() when the answer came; 0 = nothing to celebrate
+uint8_t finallyStage = 0;     // how far it had got
+uint32_t finallySecs = 0;     // ... after how long
+char finallyName[28] = "";    // which session
+
 uint32_t timerEndMs = 0, timerTotalMs = 0, timerDoneMs = 0;  // countdown ("timer" mode)
 bool timerOn = false;
 char timerLabel[20] = "focus";
@@ -131,6 +138,31 @@ struct Usage {
   uint8_t wd = 0;          // today's weekday, 0 = Sunday
   uint8_t wk = 0;          // how many days, counted from today, are in the plan's current week
 } usage;
+
+// ============================================================ kept waiting
+// The longer a session waits for you, the less patient Blip gets. Nothing here is told to it as a
+// stage: it follows from how long the request has been open, which every heartbeat says ("t" of the
+// session in focus, and the seconds in "sess"), so it is right again a moment after a reconnect.
+// How each stage looks is under "the scene", below; docs/04-screens.md has the pictures.
+
+enum Wait : uint8_t { W_FINE, W_WATCH, W_DRUM, W_SIGH, W_WEB, W_BONES, W_COUNT };
+const uint32_t WAIT_FROM[W_COUNT] = {0, 120, 300, 900, 1800, 7200};  // seconds: 2 min, 5, 15, 30, 2 h
+
+Wait waitStage(uint32_t secs) {
+  uint8_t w = W_COUNT - 1;
+  while (w && secs < WAIT_FROM[w]) w--;
+  return (Wait)w;
+}
+
+// {"evt":"answered","name":"api","waited":2460}: you answered. Short waits pass without a fuss.
+void startFinally(const char *name, uint32_t waited) {
+  finallyStage = waitStage(waited);
+  if (finallyStage == W_FINE) return;
+  finallySecs = waited;
+  finallyAt = millis() ? millis() : 1;
+  lastActiveMs = finallyAt;
+  copyStr(finallyName, sizeof(finallyName), name);
+}
 
 uint32_t strHash(const char *s) {
   uint32_t h = 2166136261u;
@@ -209,6 +241,7 @@ void applyHeartbeat(JsonDocument &doc) {
   claude.promptsToday = doc["prompts_today"] | 0;
   claude.toolsToday = doc["tools_today"] | 0;
   claude.workToday = doc["work_today"] | 0;
+  claude.waitToday = doc["wait_today"] | -1;
   claude.rich = !doc["sess"].isNull();
 
   uint8_t h = 0;
@@ -408,6 +441,7 @@ void handleLine(const char *line) {
     lastActiveMs = millis();
     copyStr(doneName, sizeof(doneName), doc["name"] | "");
   }
+  if (evt && !strcmp(evt, "answered")) startFinally(doc["name"] | "", doc["waited"] | 0);
   const char *cmd = doc["cmd"];
   if (cmd) handleCommand(cmd, doc);
 }
@@ -790,27 +824,47 @@ void drawStrip(const char *title, bool pips = true) {
   drawTitle(title, 1, right - 2);
 }
 
-// Who needs you, if anyone.
-const char *alarmName() {
+// Who needs you, if anyone, and for how many seconds (0 when the bridge doesn't say): the session
+// on the card if it's that one, else the one that has waited longest.
+const char *alarmName(uint32_t &secs) {
+  secs = 0;
   if (claude.waiting <= 0 || !bridgeAlive()) return nullptr;
-  for (uint8_t i = 0; i < sessCount; i++)
-    if (sess[i].st == S_WAITING) return sess[i].name;
-  return "Claude";
+  const Sess *who = nullptr;
+  for (uint8_t i = 0; i < sessCount; i++) {
+    if (sess[i].st != S_WAITING) continue;
+    uint32_t s = (millis() - sess[i].startMs) / 1000;
+    if (who && !sess[i].focused && s <= secs) continue;
+    who = &sess[i];
+    secs = s;
+    if (who->focused) break;
+  }
+  return who ? who->name : "Claude";
 }
 
-// The lamp: for the first half of every 1.4 s the strip is solid yellow and says "<who> needs you".
+// The lamp: for the first half of every 1.4 s the strip is solid yellow and says "<who> needs you",
+// and for how long if that's a while and there is room ("41m"; not where the card says it: `timed`).
 // Returns true when it drew the strip, false when the caller should draw its own.
-bool drawAlarmStrip() {
-  const char *who = alarmName();
+bool drawAlarmStrip(bool timed = true) {
+  uint32_t secs;
+  const char *who = alarmName(secs);
   if (!who || (millis() / 700) % 2) return false;
   oled.drawBox(0, 0, 128, 16);
   oled.setDrawColor(0);
-  char b[48];
+  char b[48], age[12] = "";
   snprintf(b, sizeof(b), "%s needs you", who);
   oled.setFont(FONT_TAG);
   if (oled.getStrWidth(b) > 122) oled.setFont(FONT_BOLD);
   if (oled.getStrWidth(b) > 122) copyStr(b, sizeof(b), "NEEDS YOU"), oled.setFont(FONT_TAG);
-  oled.drawStr((128 - oled.getStrWidth(b)) / 2, 12, b);
+  int w = oled.getStrWidth(b), x = (128 - w) / 2;
+  if (timed && waitStage(secs) != W_FINE) {
+    fmtAge(age, sizeof(age), secs);
+    int aw = strlen(age) * 5;
+    if (w + aw + 12 <= 128) x = (128 - aw - 6 - w) / 2 + 1;
+    else age[0] = 0;
+  }
+  oled.drawStr(x, 12, b);
+  oled.setFont(FONT_SMALL);
+  if (age[0]) oled.drawStr(127 - strlen(age) * 5, 11, age);
   oled.setDrawColor(1);
   return true;
 }
@@ -1007,9 +1061,290 @@ void drawFace(Face f, Geo g, FaceOpts o = FaceOpts()) {
   }
 }
 
+// ============================================================ kept waiting: the scene
+// While a session has been waiting for you for two minutes or more, the heading gives up some room
+// and Blip gets a stage: 82 pixels wide, between the strip and the text (rows 16-37). What it asks
+// stays where it was, in full, below. Every scene is drawn from the time alone, so each loops.
+
+constexpr int SCENE_W = 82, FLOOR_Y = 37;
+constexpr int FACE_X = 24, FACE_Y = 25;   // between the eyes
+Wait sceneStage = W_FINE;
+uint32_t sceneMs = 0;        // when this stage came on
+
+const Art ART_SPIDER = {9, 5,
+   ".#.###.#."
+   "#.#####.#"
+   ".#######."
+   "#.#####.#"
+   ".#.....#."};
+
+const Art ART_SPIDER_2 = {9, 5,   // its legs, the other way
+   "#..###..#"
+   ".#######."
+   "#.#####.#"
+   ".#######."
+   "#.......#"};
+
+const Art ART_BONE = {7, 3, "##...##" ".#####." "##...##"};
+const Art ART_FIST = {13, 11,     // a fist from the right, its wrist on the right edge
+   "..#####......"
+   ".########...."
+   "##########..."
+   "#...########."
+   "#############"
+   "#...#########"
+   "#############"
+   "#...#########"
+   "###########.."
+   ".########...."
+   "..#####......"};
+
+// 0 -> 1 -> 0 while p goes from 0 to 1, and 0 outside
+float bump(float p) { return p <= 0 || p >= 1 ? 0 : sinf(p * (float)PI); }
+
+void sceneClip() { oled.setClipWindow(0, 16, SCENE_W, FLOOR_Y + 1); }
+
+// An eye whose upper `lid` rows are shut, with a pupil at (px, py) from its middle (px 99: none)
+void lidEye(int cx, int cy, int w, int h, int lid, int px = 99, int py = 0) {
+  eye(cx, cy, w, h);
+  oled.setDrawColor(0);
+  if (lid > 0) oled.drawBox(cx - w / 2, cy - h / 2, w, lid);
+  if (px != 99) oled.drawBox(cx + px - 1, cy + py - 1, 3, 3);
+  oled.setDrawColor(1);
+}
+
+// An eye shut from tiredness: a shallow bowl
+void shutEye(int cx, int cy) {
+  oled.drawBox(cx - 3, cy + 2, 7, 2);
+  oled.drawBox(cx - 4, cy + 1, 2, 2);
+  oled.drawBox(cx + 3, cy + 1, 2, 2);
+  oled.drawVLine(cx - 5, cy - 1, 3);
+  oled.drawVLine(cx + 5, cy - 1, 3);
+}
+
+// A clock hand from (cx, cy): n of 12
+void clockHand(int cx, int cy, int n, float len) {
+  float a = n * TWO_PI / 12;
+  oled.drawLine(cx, cy, cx + (int)lroundf(sinf(a) * len), cy - (int)lroundf(cosf(a) * len));
+}
+
+// 2 min: it looks at its watch, then at you, then at its watch
+void sceneWatch(uint32_t t, uint32_t in, int dx) {
+  uint32_t p = t % 4200;
+  bool you = p > 2500 && p < 3900;
+  bool blink = p > 2500 && p < 2620;
+  int cx = FACE_X + dx, h = blink ? 2 : 12;
+  for (int s = -1; s <= 1; s += 2) {
+    int up = you && !blink && s > 0 ? 1 : 0;
+    lidEye(cx + s * 10, FACE_Y + 2 - up, 9, h, 0, blink ? 99 : you ? 0 : 2, you ? 0 : 3);
+    if (up) oled.drawHLine(cx + 6, FACE_Y - 7, 9);       // one eyebrow goes up
+  }
+  oled.drawHLine(cx - 3, FLOOR_Y - 1, 6);
+  // the arm comes in from below, the watch on its wrist; it sinks a little while it looks at you
+  float up = ease(min(1.0f, in / 350.0f));
+  int y = FLOOR_Y - 10 + (int)((1 - up) * 24) + (you ? (int)(bump((p - 2500) / 1400.0f) * 5) : 0);
+  sceneClip();
+  drawArt(42 + dx, y - 5, ART_FIST);
+  oled.drawBox(55 + dx, y - 2, 30, 6);
+  oled.drawBox(74 + dx, y - 5, 12, 12);                  // the sleeve
+  oled.setDrawColor(0);
+  oled.drawVLine(73 + dx, y - 5, 12);
+  oled.drawDisc(63 + dx, y + 1, 9);
+  oled.setDrawColor(1);
+  oled.drawDisc(63 + dx, y + 1, 8);
+  oled.setDrawColor(0);
+  clockHand(63 + dx, y + 1, (t / 2400) % 12, 4);
+  clockHand(63 + dx, y + 1, (t / 200) % 12, 6);
+  oled.setDrawColor(1);
+  oled.setMaxClipWindow();
+}
+
+// 5 min: it drums its fingers
+void sceneDrum(uint32_t t, uint32_t in, int dx) {
+  int cx = FACE_X + dx;
+  uint32_t p = t % 5200;
+  int px = p > 3600 && p < 4600 ? -2 : 1;                // a look away, and back at you
+  bool blink = p > 3500 && p < 3620;
+  lidEye(cx - 10, FACE_Y, 10, 12, blink ? 10 : 5, blink ? 99 : px, 2);
+  lidEye(cx + 10, FACE_Y, 10, 12, blink ? 10 : 5, blink ? 99 : px, 2);
+  oled.drawHLine(cx - 5, FLOOR_Y - 3, 8);                // a mouth pulled to one side
+  oled.drawPixel(cx + 3, FLOOR_Y - 4);
+  oled.drawPixel(cx + 4, FLOOR_Y - 5);
+
+  int hx = 46 + dx + (int)((1 - ease(min(1.0f, in / 350.0f))) * 40);
+  sceneClip();
+  oled.drawHLine(42 + dx, FLOOR_Y, SCENE_W);             // the table
+  uint32_t beat = t % 900;
+  for (int i = 0; i < 4; i++) {                          // little finger first
+    float up = bump(((int)beat - i * 110) / 200.0f);
+    int tip = FLOOR_Y - 1 - (int)(up * 6);
+    oled.drawRBox(hx + i * 6, 23, 5, tip - 23, 2);
+  }
+  oled.drawRBox(hx - 1, 19, 25, 8, 3);                   // the back of the hand, and the arm
+  oled.drawBox(hx + 18, 20, 40, 6);
+  oled.setMaxClipWindow();
+}
+
+// 15 min: it sighs
+void sceneSigh(uint32_t t, uint32_t in, int dx) {
+  (void)in;
+  uint32_t p = t % 5200;
+  int cx = FACE_X + dx;
+  sceneClip();
+  if (p < 900) {                                         // breathing in: up, eyes shut
+    int y = FACE_Y - (int)(ease(p / 900.0f) * 4);
+    shutEye(cx - 10, y);
+    shutEye(cx + 10, y);
+    oled.drawHLine(cx - 2, y + 8, 5);
+  } else if (p < 2700) {                                 // and all the way out
+    int y = FACE_Y - 4 + (int)(ease(min(1.0f, (p - 900) / 700.0f)) * 8);
+    shutEye(cx - 10, y);
+    shutEye(cx + 10, y);
+    oled.drawCircle(cx, y + 7, 2);
+  } else {                                               // then its eyes go round, the long way
+    float a = (p - 2900) / 1400.0f;
+    int px = 2, py = 3;
+    bool roll = a > 0 && a < 1;
+    if (a <= 0) px = -3, py = 1;
+    if (roll) px = (int)lroundf(-cosf(a * (float)PI) * 3), py = 1 - (int)lroundf(sinf(a * (float)PI) * 4);
+    lidEye(cx - 10, FACE_Y + 2, 10, 12, a < 1 ? 0 : 6, px, py);
+    lidEye(cx + 10, FACE_Y + 2, 10, 12, a < 1 ? 0 : 6, px, py);
+    oled.drawHLine(cx - 4, FLOOR_Y - 1, 9);
+  }
+  if (p >= 1000 && p < 4000) {                           // the sigh itself, on its way out
+    float q = (p - 1000) / 3000.0f;
+    char word[7];
+    copyStr(word, min(7, 2 + (int)(q * 24)), "*sigh*");
+    oled.setFont(FONT_TEXT);
+    if (q < 0.8f || (t / 66) % 2) oled.drawStr(cx + 20, FLOOR_Y - 1 - (int)(q * 10), word);
+  }
+  oled.setMaxClipWindow();
+}
+
+// A cobweb in a corner, r across: spokes, and rings that sag toward the corner. sx: 1 opens to the right
+void cobweb(int x, int y, int r, int sx, int rings) {
+  const float A[4] = {0.06f, 0.52f, 1.05f, 1.51f};
+  for (int i = 0; i < 4; i++) {
+    float q = i == 0 || i == 3 ? r : r * 0.96f;
+    oled.drawLine(x, y, x + sx * (int)lroundf(cosf(A[i]) * q), y + (int)lroundf(sinf(A[i]) * q));
+  }
+  for (int n = 1; n <= rings; n++) {
+    float q = r * (n + 0.25f) / (rings + 0.6f);
+    for (int i = 0; i < 3; i++)
+      oled.drawLine(x + sx * (int)lroundf(cosf(A[i]) * q), y + (int)lroundf(sinf(A[i]) * q),
+                    x + sx * (int)lroundf(cosf(A[i + 1]) * q), y + (int)lroundf(sinf(A[i + 1]) * q));
+  }
+}
+
+// 30 min: cobwebs, and somebody has moved in
+void sceneWeb(uint32_t t, uint32_t in, int dx) {
+  int cx = FACE_X + 12 + dx;
+  // down on its thread, a look around, and up again
+  uint32_t p = t % 7000;
+  float d = p < 1600 ? ease(p / 1600.0f) : p < 4800 ? 1 : p < 6400 ? 1 - ease((p - 4800) / 1600.0f) : 0;
+  if (in < 900) d = min(d, in / 900.0f);
+  int sy = 15 + (int)(d * 15);
+  int sx = 66 + (p > 1600 && p < 4800 ? (int)lroundf(sinf((p - 1600) * TWO_PI / 1600.0f) * 2) : 0);
+
+  sceneClip();
+  cobweb(0, 16, 25, 1, 3);
+  cobweb(SCENE_W - 1, 16, 11, -1, 1);
+  bool blink = p > 5200 && p < 5500;
+  for (int s = -1; s <= 1; s += 2) {
+    int ex = cx + s * 10;
+    oled.setDrawColor(0);                                // the threads stop short of its eyes
+    oled.drawBox(ex - 6, FACE_Y, 12, 10);
+    oled.setDrawColor(1);
+    lidEye(ex, FACE_Y + 2, 10, 12, blink ? 10 : 5, blink ? 99 : 2, sy < 24 ? 1 : 2);
+  }
+  oled.drawHLine(cx - 3, FLOOR_Y - 1, 7);
+  oled.drawLine(66, 16, sx, sy);
+  drawArt(sx - 4, sy, (t / 260) % 2 ? ART_SPIDER : ART_SPIDER_2);
+  oled.setMaxClipWindow();
+}
+
+// Blip's skull, antenna and all. jaw: how far it hangs open; glow: a light in its eyes
+void skull(int x, int y, int jaw, bool glow) {
+  oled.drawLine(x + 16, y, x + 18, y - 2);
+  oled.drawBox(x + 18, y - 4, 2, 2);
+  oled.drawRBox(x, y, 24, 13, 4);
+  oled.drawBox(x + 4, y + 13 + jaw, 16, 4);
+  oled.setDrawColor(0);
+  oled.drawRBox(x + 3, y + 3, 7, 7, 2);
+  oled.drawRBox(x + 14, y + 3, 7, 7, 2);
+  oled.drawPixel(x + 12, y + 9);
+  oled.drawHLine(x + 11, y + 10, 3);
+  for (int i = 0; i < 4; i++) oled.drawVLine(x + 6 + i * 4, y + 13 + jaw, 3);
+  oled.drawHLine(x + 4, y + 12, 16);
+  oled.setDrawColor(1);
+  if (glow) {
+    oled.drawBox(x + 5, y + 5, 3, 3);
+    oled.drawBox(x + 16, y + 5, 3, 3);
+  }
+}
+
+// 2 h: what is left of it. The fingers still drum.
+void sceneBones(uint32_t t, uint32_t in, int dx) {
+  (void)in;
+  bool start = dx != 0;                                  // you answered: a light goes on in there
+  uint32_t p = t % 6000;
+  int jaw = p > 3000 && p < 3900 && (t / 90) % 2 ? 1 : 0;   // its teeth chatter
+  sceneClip();
+  skull(2 + dx, 20, start ? 1 : jaw, start);
+  // lying on its back: spine, ribs
+  int x = 29 + dx, by = FLOOR_Y - 4;
+  oled.drawHLine(x, by, 25);
+  oled.drawHLine(x, by + 1, 25);
+  for (int i = 0; i < 4; i++) {
+    int rx = x + 4 + i * 5, h = i == 3 ? 6 : 8;
+    oled.drawVLine(rx, by - h, h + 4);
+    oled.drawHLine(rx + 1, by - h - 1, 2);
+  }
+  // an arm, up from the elbow, and the hand that drummed
+  oled.drawLine(x + 25, by, x + 31, by - 11);
+  oled.drawLine(x + 26, by, x + 32, by - 11);
+  oled.drawBox(x + 30, by - 13, 4, 3);
+  oled.drawLine(x + 34, by - 11, x + 40, by - 4);
+  oled.drawLine(x + 34, by - 10, x + 40, by - 3);
+  uint32_t beat = t % 1500;
+  for (int i = 0; i < 4; i++) {
+    float up = bump(((int)beat - i * 130) / 240.0f);
+    int fx = x + 40 + i * 4;
+    oled.drawLine(fx - 1, by - 4, fx + 1, FLOOR_Y - (int)(up * 4));
+    oled.drawPixel(fx, by - 4);
+  }
+  oled.drawHLine(x + 39, by - 4, 14);
+  oled.setMaxClipWindow();
+}
+
+void drawScene(Wait stage, int dx = 0) {
+  uint32_t t = millis();
+  if (stage != sceneStage) sceneStage = stage, sceneMs = t;
+  uint32_t in = t - sceneMs;
+  switch (stage) {
+    case W_WATCH: sceneWatch(t, in, dx); break;
+    case W_DRUM:  sceneDrum(t, in, dx); break;
+    case W_SIGH:  sceneSigh(t, in, dx); break;
+    case W_WEB:   sceneWeb(t, in, dx); break;
+    case W_BONES: sceneBones(t, in, dx); break;
+    default: break;
+  }
+}
+
 // ============================================================ Claude: the session in focus
 
 uint32_t focusSecs() { return (millis() - focus.startMs) / 1000; }
+
+// How long the request on this card has been open; on another session's card, the one that has
+// waited longest. 0: nobody waits.
+uint32_t waitedSecs() {
+  if (!bridgeAlive() || claude.waiting <= 0) return 0;
+  if (focus.present && focus.st == S_WAITING) return focusSecs();
+  uint32_t most = 0;
+  for (uint8_t i = 0; i < sessCount; i++)
+    if (sess[i].st == S_WAITING) most = max<uint32_t>(most, (millis() - sess[i].startMs) / 1000);
+  return most;
+}
 
 // Segmented progress: one segment per todo. Done = solid, the one in progress beats, the rest hollow.
 void drawTodoBar(int x, int y, int w, int h) {
@@ -1073,11 +1408,20 @@ void drawHeading(int x, int left, const Art *icon, const char *word, const char 
   drawFit(tx, 30, end - tx, word);
 }
 
+// The same beside a scene (kept waiting): both in the corner, the word over the time
+void drawCornerHeading(int x, const char *word, const char *right) {
+  oled.setFont(FONT_BOLD);
+  oled.drawStr(x + 128 - oled.getStrWidth(word), 26, word);
+  oled.setFont(FONT_SMALL);
+  oled.drawStr(x + 128 - oled.getStrWidth(right), 35, right);
+}
+
 // Working: what it is doing right now, for how long, and how far along.
-void drawNowCard(int x) {
+void drawNowCard(int x, bool scene) {
   char el[12];
   fmtClock(el, sizeof(el), focusSecs());
-  drawHeading(x, 40, &ICONS[focus.icon], focus.verb[0] ? focus.verb : "Working", el);
+  if (scene) drawCornerHeading(x, focus.verb[0] ? focus.verb : "Working", el);
+  else drawHeading(x, 40, &ICONS[focus.icon], focus.verb[0] ? focus.verb : "Working", el);
   if (focus.obj[0]) {
     oled.setFont(FONT_TEXT);
     drawTicker(1, x + 1, 46, 127, focus.obj);
@@ -1100,11 +1444,12 @@ void drawNowCard(int x) {
 }
 
 // Needs you: what it wants to do, in full, and how long it has been asking.
-void drawAskCard(int x) {
+void drawAskCard(int x, bool scene) {
   char el[12], word[20];
   fmtClock(el, sizeof(el), focusSecs());
   snprintf(word, sizeof(word), "%s?", focus.verb[0] ? focus.verb : "Allow");
-  drawHeading(x, 46, nullptr, word, el);  // the bouncing "!" stands where the icon would be
+  if (scene) drawCornerHeading(x, word, el);
+  else drawHeading(x, 46, nullptr, word, el);  // the bouncing "!" stands where the icon would be
   static char lines[2][26];
   bool more = false;
   int n = wrapText(focus.obj[0] ? focus.obj : "Claude is waiting for your answer", lines, 2, 21, &more);
@@ -1154,7 +1499,7 @@ Face focusFace() {
 
 void drawClaudeStrip(Face f) {
   if (!bridgeAlive()) return drawBand(everConnected ? "bridge offline" : "waiting for bridge...");
-  if (drawAlarmStrip()) return;
+  if (drawAlarmStrip(!(focus.present && focus.st == S_WAITING))) return;
   if (!claude.rich) {  // an older bridge: its one-line summary
     const char *band = claude.msg;
     if (!band[0]) band = f == F_BUSY ? "working..." : f == F_ATTENTION ? "needs you" : f == F_DONE ? "done!" : f == F_SLEEP ? "no sessions" : "idle";
@@ -1187,7 +1532,15 @@ void drawClaudeStrip(Face f) {
   drawTitle(title, x, right - x - 1, yOff);
 }
 
+bool finallyOn();
+void drawFinally();
+
 void drawClaude() {
+  if (finallyOn()) {       // the answer came after a long wait
+    cardK = 0.35f;         // when it's over, the face shrinks from here and the next card slides in
+    shownCard = CARD_NONE;
+    return drawFinally();
+  }
   Face f = focusFace();
   Card want = CARD_NONE;
   if (claude.rich && focus.present) {
@@ -1207,20 +1560,126 @@ void drawClaude() {
 
   drawClaudeStrip(f);
 
+  Wait stage = cardK >= 1 && (shownCard == CARD_ASK || shownCard == CARD_NOW) ? waitStage(waitedSecs()) : W_FINE;
+  if (stage == W_FINE) sceneStage = W_FINE;
+  bool scene = stage != W_FINE;
   if (shownCard != CARD_NONE && cardK > 0.4f) {
     int x = (int)((1 - ease((cardK - 0.4f) / 0.6f)) * 110);
     switch (shownCard) {
-      case CARD_NOW: drawNowCard(x); break;
-      case CARD_ASK: drawAskCard(x); break;
+      case CARD_NOW: drawNowCard(x, scene); break;
+      case CARD_ASK: drawAskCard(x, scene); break;
       case CARD_SUMMARY: drawSummaryCard(x); break;
       default: break;
     }
   }
+  if (scene) return drawScene(stage);
   FaceOpts o;
   o.thinking = focus.present && focus.icon == IC_THINK;
   o.sad = shownCard == CARD_SUMMARY && focus.res == 2;
   o.glance = cardK >= 1 && millis() - actionChangedMs < 450;
   drawFace(f, faceGeo(cardK), o);
+}
+
+// ============================================================ finally!
+// You answered, after two minutes or more. What was left of Blip gives a start, pulls itself
+// together, and jumps for joy with both hands up, while bits of the wait rain down: cogs, dust,
+// cobwebs, bones. Then the card of what Claude does next slides in.
+
+constexpr uint32_t START_MS = 420, FINALLY_MS = 3200;
+
+bool finallyOn() {
+  if (!finallyAt) return false;
+  uint32_t t = millis() - finallyAt;
+  // another session is still waiting: its question comes first (a moment later, once the bridge has said so)
+  if (t >= FINALLY_MS || (t > 200 && claude.waiting > 0 && focus.present && focus.st == S_WAITING)) finallyAt = 0;
+  return finallyAt != 0;
+}
+
+void drawFinallyStrip(uint32_t t) {
+  if (t < START_MS + 900) {   // the lamp, one last time, steady
+    oled.drawBox(0, 0, 128, 16);
+    oled.setDrawColor(0);
+    oled.setFont(FONT_TAG);
+    const char *w = t < START_MS ? "!" : "finally!";
+    oled.drawStr((128 - oled.getStrWidth(w)) / 2, 12, w);
+    oled.setDrawColor(1);
+    return;
+  }
+  char b[16], age[12];
+  fmtAge(age, sizeof(age), finallySecs);
+  snprintf(b, sizeof(b), "after %s", age);
+  oled.setFont(FONT_TEXT);
+  int right = 127 - oled.getStrWidth(b);
+  oled.drawStr(right, 11, b);
+  drawTitle(finallyName[0] ? finallyName : "finally!", 1, right - 6);
+}
+
+// A hand in the air: an open mitten on an arm that comes up from the bottom edge
+void cheerHand(int x, int y, int side) {
+  oled.drawRBox(x - 5, y - 6, 11, 11, 4);
+  oled.drawRBox(x - side * 7 - 1, y - 2, 4, 6, 1);
+  for (int i = 0; i < 4; i++) oled.drawLine(x - 2 + i, y + 4, x - 2 + i - side * 5, 64);
+}
+
+void drawFinally() {
+  uint32_t t = millis() - finallyAt;
+  drawFinallyStrip(t);
+  if (t < START_MS) {   // a start: everything rattles
+    drawScene((Wait)finallyStage, (t / 45) % 2 ? 1 : -1);
+    return;
+  }
+  t -= START_MS;
+  oled.setClipWindow(0, 16, 128, 64);
+  // out of a ring of sparks
+  if (t < 330) {
+    float q = t / 330.0f;
+    for (int i = 0; i < 12; i++) {
+      float a = i * TWO_PI / 12, r0 = 8 + q * 44, r1 = r0 + 10 * (1 - q) + 2;
+      oled.drawLine(64 + (int)(cosf(a) * r0 * 1.4f), 40 + (int)(sinf(a) * r0), 64 + (int)(cosf(a) * r1 * 1.4f), 40 + (int)(sinf(a) * r1));
+    }
+  }
+  // bits of the wait, thrown up and falling
+  uint32_t seed = finallyAt;
+  for (int i = 0; i < 14; i++) {
+    seed = seed * 1103515245u + 12345u;
+    float vx = (int)((seed >> 16) % 100) - 50, vy = -60 - (int)((seed >> 8) % 60), s = t / 1000.0f;
+    int x = 64 + (i % 2 ? 16 : -16) + (int)(vx * s * 1.3f), y = 44 + (int)(vy * s + 62 * s * s);
+    if (y > 68) continue;
+    int spin = (t / 110 + i) % 2;
+    switch (finallyStage) {
+      case W_BONES:
+        if (i % 2) { drawArt(x - 3, y - 1, ART_BONE); break; }
+        oled.drawVLine(x, y - 3, 6);
+        oled.drawBox(x - 1, y - 4, 3, 2);
+        oled.drawBox(x - 1, y + 2, 3, 2);
+        break;
+      case W_WEB:
+        if (i == 0) drawArt(x - 4, y - 2, spin ? ART_SPIDER : ART_SPIDER_2);
+        else if (spin) oled.drawLine(x - 3, y, x + 3, y - 2);
+        else oled.drawLine(x - 2, y - 2, x + 2, y + 2);
+        break;
+      case W_WATCH:
+        if (i == 0) { oled.drawDisc(x, y, 6); oled.setDrawColor(0); clockHand(x, y, t / 60 % 12, 4); oled.setDrawColor(1); break; }
+        // fall through
+      default:
+        if (spin) oled.drawBox(x - 1, y - 1, 3, 3);
+        else oled.drawHLine(x - 2, y, 5);
+    }
+  }
+  // Blip, jumping: higher at first
+  float beat = t / 400.0f, hop = fabsf(sinf(beat * (float)PI)) * max(2.0f, 9 - beat * 1.4f);
+  float pop = t < 260 ? ease(t / 260.0f) : 1;
+  Geo g = {64, 40 - hop, 0.5f + 0.5f * pop};
+  oled.setDrawColor(0);
+  oled.drawRBox(36, 24 - (int)hop, 57, 40, 8);   // nothing falls in front of its face
+  oled.setDrawColor(1);
+  drawFace(F_DONE, g);
+  if (t > 160) {
+    int w = (int)lroundf(sinf(t * TWO_PI / 420.0f) * 3), in = t < 420 ? (int)((1 - ease((t - 160) / 260.0f)) * 34) : 0;
+    cheerHand(18 + w, 36 - (int)hop + in, -1);
+    cheerHand(110 + w, 36 - (int)hop + in, 1);
+  }
+  oled.setMaxClipWindow();
 }
 
 // ============================================================ sessions: everyone at a glance
@@ -1364,6 +1823,7 @@ void drawMessage() {
 
 void drawStatColumn(int cx, const char *value, const char *label) {
   oled.setFont(FONT_TAG);
+  if (oled.getStrWidth(value) > 31) oled.setFont(FONT_BOLD);
   oled.drawStr(cx - oled.getStrWidth(value) / 2, 29, value);
   oled.setFont(FONT_TINY);
   oled.drawStr(cx - oled.getStrWidth(label) / 2, 37, label);
@@ -1371,13 +1831,19 @@ void drawStatColumn(int cx, const char *value, const char *label) {
 
 void drawStats() {
   if (!drawAlarmStrip()) drawStrip("today");
+  // the time Claude worked, and the time it waited for you; three columns when the bridge is too old to say
+  bool waits = claude.waitToday >= 0;
   char b[16];
   snprintf(b, sizeof(b), "%lu", (unsigned long)claude.promptsToday);
-  drawStatColumn(21, b, claude.promptsToday == 1 ? "prompt" : "prompts");
+  drawStatColumn(waits ? 15 : 21, b, claude.promptsToday == 1 ? "prompt" : "prompts");
   snprintf(b, sizeof(b), "%lu", (unsigned long)claude.toolsToday);
-  drawStatColumn(64, b, claude.toolsToday == 1 ? "tool" : "tools");
+  drawStatColumn(waits ? 46 : 64, b, claude.toolsToday == 1 ? "tool" : "tools");
   fmtWork(b, sizeof(b), claude.workToday);
-  drawStatColumn(106, b, "working");
+  drawStatColumn(waits ? 77 : 106, b, "working");
+  if (waits) {
+    fmtWork(b, sizeof(b), claude.waitToday);
+    drawStatColumn(111, b, "waiting");
+  }
 
   // the day as 24 bars of tool calls, one an hour; the current hour beats
   int hour = -1;
@@ -1564,6 +2030,10 @@ void drawTimer(Face f) {
 
 void ledUpdate(Face f) {
   uint32_t t = millis();
+  if (finallyAt && t - finallyAt < FINALLY_MS && f != F_ATTENTION) {   // you answered: green, fading out
+    rgbScaled(0, 255, 60, 1 - (t - finallyAt) / (float)FINALLY_MS);
+    return;
+  }
   switch (f) {
     case F_IDLE:  // slow, dim breathing in Claude orange
       rgbScaled(217, 119, 87, 0.05f + 0.07f * (0.5f + 0.5f * sinf(t * TWO_PI / 4000.0f)));

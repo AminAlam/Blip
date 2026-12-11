@@ -61,6 +61,27 @@ THREE_ASK = [("website", "b", 0, 154, "Edit"), ("api", "w", 1, 42, "Run"), ("doc
 THREE_PIN_ASK = [("website", "b", 1, 154, "Edit"), ("api", "w", 0, 42, "Run"), ("docs", "i", 0, 900, "")]
 
 
+def waited(secs, ask=API_ASK, **kw):
+    """Blip loses its patience: how long the request has been open is all it goes by."""
+    return hb([("website", "b", 0, 154, "Edit"), ("api", "w", 1, secs, "Run"), ("docs", "i", 0, 900, "")],
+              dict(ask, t=secs, **kw))
+
+
+def elsewhere(secs):
+    """The same, while the buddy is pinned to another session."""
+    return hb([("website", "b", 1, 154, "Edit"), ("api", "w", 0, secs, "Run"), ("docs", "i", 0, 900, "")],
+              dict(WEB_BUSY, pin=True))
+
+
+def answered(secs, ms):
+    """You answered: the bridge says so once, and the session works again."""
+    return [mode("claude"), waited(secs), 2000, {"evt": "answered", "name": "api", "waited": secs},
+            hb(THREE, focus("api", "b", verb="Thinking", ic="think", t=secs, prompt="ship it")), ms]
+
+
+QUESTION = focus("api", "w", verb="Answer", obj="Should the old endpoint keep working for a month?", ic="ask", tools=9, files=2)
+
+
 WEEK = ["week", 11.7, 14, "resets Fri 03:00", 1, "left this week"]
 FABLE = ["Fable", 3.6, 14, "resets Fri 03:00", 0, "left: Fable week"]
 
@@ -98,6 +119,19 @@ SCENES = {
     "ask-b": [mode("claude"), hb(THREE_ASK, API_ASK), 3550],
     "ask-long": [mode("claude"), hb(THREE_ASK, API_ASK_LONG), 3550],
     "ask-elsewhere": [mode("claude"), hb(THREE_PIN_ASK, dict(WEB_BUSY, pin=True)), 2850],
+    "wait-1-watch": [mode("claude"), waited(130), 2850],
+    "wait-2-drum": [mode("claude"), waited(310), 2850],
+    "wait-2-drum-question": [mode("claude"), waited(330, QUESTION), 1650],
+    "wait-3-sigh": [mode("claude"), waited(910), 4500],
+    "wait-4-web": [mode("claude"), waited(1860), 2850],
+    "wait-4-web-long": [mode("claude"), waited(1860, API_ASK_LONG), 2850],
+    "wait-5-bones": [mode("claude"), waited(7260), 2850],
+    "wait-elsewhere": [mode("claude"), elsewhere(2460), 2850],
+    "wait-elsewhere-clock": [mode("clock"), elsewhere(2460), 2850],
+    "finally-1": answered(2460, 200),
+    "finally-2": answered(2460, 520),
+    "finally-3": answered(2460, 900),
+    "finally-4": answered(2460, 1900),
     "done": [mode("claude"), hb(ONE, WEB_BUSY), 1500, hb([("website", "i", 1, 0, "")], dict(WEB_DONE, t=0)),
              {"evt": "done", "name": "website"}, 1200],
     "summary": [mode("claude"), hb([("website", "i", 1, 12, "")], WEB_DONE), 2000],
@@ -108,6 +142,8 @@ SCENES = {
     "clock-quiet": [mode("clock"), hb(), 1000],
     "clock-peek": [mode("clock"), hb([("website", "i", 1, 600, "")], WEB_IDLE), "peek", 1500],
     "today": [mode("stats"), hb(THREE, WEB_BUSY), 1000],
+    "today-waited": [mode("stats"), hb(THREE, WEB_BUSY, wait_today=840), 1000],
+    "today-waited-long": [mode("stats"), hb(THREE, WEB_BUSY, wait_today=11040, work_today=41220, tools_today=1287, prompts_today=104), 1000],
     "timer": [mode("timer"), hb(THREE, WEB_BUSY), {"cmd": "timer", "left": 1500, "total": 1500, "label": "focus"}, 61000],
     "timer-up": [mode("timer"), hb(), {"cmd": "timer", "left": 2, "total": 1500, "label": "focus"}, 3200],
     "message": [mode("message"), {"cmd": "message", "title": "hello", "text": "Back in 10 minutes. Coffee first, then code."}, hb(), 500],

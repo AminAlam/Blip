@@ -100,16 +100,13 @@ Limits:
    **Let Phones Answer Approvals…**, which runs the installer after you say yes. A session keeps
    the hooks it started with, so start open sessions again afterwards.
 3. **Turn it on.** In the menu bar, choose Blip → **Phone Access** → **Turn On Phone
-   Access**, and give it the relay's address. Without the app:
-   `curl -X POST -d '{"enabled":true,"relay":"wss://…"}' http://127.0.0.1:7337/api/remote`.
+   Access**, and give it the relay's address. In a terminal, `node bridge/pair.js --relay wss://…`
+   does this step and pairs a phone ([without the app](#without-the-app)).
    Under **What Phones Can Do**, the same menu has three more switches, all off at first:
    - **See Conversations**: the conversations, what changed, pictures, search and the summary;
    - **Start Sessions**: new sessions, and old ones picked up again;
    - **Keep This Mac Awake While Claude Works**: `caffeinate -i` while any session works, so the
      Mac doesn't sleep under a long task (macOS only).
-
-   Without the app: `{"conversations":true}`, `{"startSessions":true}` or `{"keepAwake":true}` to
-   the same address.
 4. **Put the app on your phone.** Open the relay's address on the phone,
    `https://agent-buddy-relay.<you>.workers.dev`. The Mac's pairing window (next step) shows it
    as a QR code for the camera too. Then add it to the Home Screen, and open Blip from there:
@@ -119,7 +116,10 @@ Limits:
    Or build the native iPhone app instead: [ios/README.md](../ios/README.md). It needs Xcode, and
    the Apple Developer Program for push notifications.
 5. **Pair.** On the Mac, choose **Phone Access → Pair a Phone…**. Then, in the app, tap **Scan the
-   code** and scan the big code.
+   code** and scan the big code. The Mac asks **Pair this phone?**, with the phone's name and six
+   digits. The phone shows six digits too. If they're the same, choose **Pair**.
+   - Until you do, the phone gets nothing and can do nothing. Blip waits 5 minutes for your answer;
+     **Don't Pair**, closing the window and no answer are all a no.
    - The code works once, for 10 minutes.
    - **Copy Link** gives the same thing as an `agentbuddy://pair/…` link, to paste into the app.
    - On an iPhone, pair in the Home Screen app, not in Safari. The Home Screen app keeps its own
@@ -132,7 +132,45 @@ Limits:
 To remove a phone, choose **Phone Access → Phones → Remove…** on the Mac. To stop everything,
 choose **Turn Off Phone Access**. Any request still waiting is released to the desk at once.
 
-**The stop hook (optional).** To stop any session from the phone at its very next step, not only
+### Without the app
+
+On Linux, or on a Mac without the menu bar app, pair from a terminal, as the user who runs the
+bridge:
+
+```bash
+node bridge/pair.js --relay wss://agent-buddy-relay.<you>.workers.dev   # the first time
+node bridge/pair.js                                                     # after that
+```
+
+It shows the app's address as a QR code, then the pairing code. Once a phone has scanned it, it
+shows the phone's name and the six digits, and asks. Only `y` or `yes` is a yes; Return, Ctrl-C and
+no answer in 5 minutes are a no. The pairing code needs a window of about 75 by 40 characters;
+in a smaller one it waits until you enlarge it. `--link` prints the link to paste instead. The link
+is as good as the code: whoever has it can ask to pair.
+
+It finds an installed bridge, or one run by hand from this folder. For any other, say which:
+`BUDDY_PORT`, and `BUDDY_STATE_FILE` for its state file.
+
+Everything else in the Phone Access menu is one request to the bridge, with its
+[local key](#the-local-key):
+
+```bash
+KEYFILE=~/.local/share/claude-buddy/control.key
+# on a Mac: KEYFILE=~/"Library/Application Support/Claude Buddy/control.key"
+# a bridge run by hand: KEYFILE=bridge/control.key
+remote() {   # the key goes in through a file, so it doesn't show in the list of processes
+  curl -s -X POST -H @<(printf 'X-Blip-Key: %s\n' "$(cat "$KEYFILE")") -d "$2" "http://127.0.0.1:7337/api/remote$1"
+}
+
+remote '' '{"conversations":true}'            # or startSessions, or keepAwake; false turns it off
+remote '' '{"enabled":false}'                 # phone access off
+curl -s http://127.0.0.1:7337/api/remote      # the phones ("devices"), each with its id
+remote /devices '{"remove":"<id>"}'           # remove one
+```
+
+### The stop hook
+
+**Optional.** To stop any session from the phone at its very next step, not only
 the background ones or those waiting on you, add a hook that asks the bridge before each tool call:
 `node bridge/install-hooks.js --stop-hook` (and `--no-stop-hook` to take it out again). It's a
 command with a 5 second timeout: `curl` asks the bridge, and only when the bridge says `stop` does
@@ -156,18 +194,19 @@ This is remote control of your Mac, so:
   - It can drop messages, but can't read, forge or replay them.
   - It does serve the web app's code, which is a reason to trust it more than the above: see
     [the web app](#the-web-app) below.
-- **Pairing** happens by QR code, shown on the Mac. The code holds:
+- **Pairing takes a QR code and a yes.** The code is shown on the Mac, and holds:
   - the relay's address;
   - the room's secret (to get into the relay room at all);
   - the Mac's public key;
   - a one-time pairing secret.
 
-  A phone becomes a device only when it proves that it knows the pairing secret and holds the
-  private key it presented. The code works once, for 10 minutes. Closing the window cancels it,
-  and so does making a new one.
-- **Check the pairing code.** After pairing, the Mac and the phone both show six digits. They're
-  derived from the two keys. If someone else saw the QR code and paired first, the Mac shows their
-  code, not yours: remove that phone.
+  A phone that proves it knows the pairing secret, and holds the private key it presented, may ask.
+  It becomes a device only when someone at the Mac says yes ([below](#a-yes-at-the-computer)). The
+  code works once, for 10 minutes. Closing the window cancels it, and so does making a new one.
+- **Compare the six digits.** Each end works them out from the two keys. If someone else saw the QR
+  code and scanned it first, the Mac asks about their phone, with their digits, and yours says the
+  code was already used: choose **Don't Pair**, and make a new code.
+- **Changing phone access takes the [local key](#the-local-key)**, which only your user can read.
 - **Keys.**
   - Each phone makes its own P-256 key for each Mac. In the iPhone app it lives in the Secure
     Enclave and never leaves it. In the web app it's a WebCrypto key made non-extractable, kept in
@@ -217,9 +256,9 @@ This is remote control of your Mac, so:
   - The buttons, and the request they act on, come from inside the sealed payload, never from
     what the relay sends. A notification for a request that has run out has no buttons.
   - Deny comes first.
-- **A record.** Every pairing, decision and message is appended to `remote-log.jsonl` next to
-  `remote.json`. Commands are cut to 300 characters there, and message text is not logged, only
-  its length.
+- **A record.** Every phone that asked to pair, your answer, and every decision and message is
+  appended to `remote-log.jsonl` next to `remote.json`. Commands are cut to 300 characters there,
+  and message text is not logged, only its length.
 - **Limits.** At most 20 messages (and pictures) per phone per 10 minutes, and at most 30 pushes a
   minute per relay room (both kinds together). With conversations on: what reads transcripts, runs
   `git` or starts `claude` runs one request at a time per phone, with 16 at most waiting; 120 diffs,
@@ -231,6 +270,65 @@ This is remote control of your Mac, so:
   - When you remove a phone, the Mac asks the relay to block that phone's ID too.
   - The Mac's credential comes from its private key, and each phone's from the key it shares with
     the Mac.
+
+### A yes at the computer
+
+A phone that has scanned the code waits. The Mac app asks about it (or `pair.js`, in a terminal).
+Until the yes:
+
+- It gets nothing: no sessions, no requests, no notification. The bridge tells it the Mac's name and
+  how long it will wait for you, and the phone shows its six digits and what to do at the computer.
+- It can do nothing: every request it sends is refused.
+- It isn't stored. The bridge keeps it in memory only.
+
+What ends the wait:
+
+| | |
+|---|---|
+| **Yes** | The phone is saved as a device and gets the sessions. If its connection had dropped, it finds itself paired when it comes back |
+| **No** | It's turned away, and the relay blocks its ID. To try again it needs a new code, and makes a new key |
+| **5 minutes** without an answer | Turned away. To try again: a new code |
+| **A second phone**, with the same code | Told that the code was used. The first one goes on waiting |
+| **A new code** on the Mac | The phone that waited with the old one is turned away. One waits at a time |
+| **Phone access off**, or another relay | Turned away |
+| **The bridge restarts** | It forgets the waiting phone and any open code, and the phone is told to start over. Paired phones stay paired |
+
+A phone that drops off while it waits (its screen locks on the way to the Mac) can come back and
+wait on; its 5 minutes don't start again. In `remote-log.jsonl`, `pairing-asked` is a phone asking,
+`paired` a yes, and `pairing-refused` the rest, with the reason (a restart leaves no line).
+
+Phones paired before this version stay paired.
+
+### The local key
+
+The bridge listens on 127.0.0.1, and that address isn't yours alone: any program, and any other user
+of the computer, can reach it. So a request that changes phone access (any `POST` to `/api/remote`
+or below it) must carry the key in `control.key`, next to the bridge's `state.json`. Without it the
+answer is 403, and nothing changes.
+
+- The key is 32 random bytes. The bridge makes it when there's none, with mode 0600: only your user
+  can read it. If it can't write the file, it refuses every change.
+- The menu bar app and `pair.js` read it there. To change it, delete the file and restart the bridge.
+
+**What it stops:** another user of this computer, and a program that can reach the port but not your
+files (a sandboxed app, a container), from setting the relay, turning a switch on, opening a pairing
+code, saying yes to a phone, or removing one.
+
+**What it doesn't stop:**
+
+- **A program running as you.** It can read `control.key`, and say yes to its own phone. It could as
+  well change Blip's own files, or `~/.claude/settings.json`. macOS and Linux give your programs
+  your files, and no key in a file changes that.
+- **Reading.** `GET /api/state`, `/api/events`, `/api/remote` and the control panel need no key, so
+  any user of this computer can read what they show: session names, each session's last prompt
+  (unless you turned prompts off), commands, file names, usage, the relay's address and the names of
+  your phones. Not a conversation, and not a pairing code.
+- **The rest of the API.** Any user of this computer can still send the bridge events, change what
+  the buddy shows, or switch away mode. A made-up event shows up as a session, and a made-up approval
+  request can reach your phone; your answer goes to whoever made it up, not to Claude Code.
+- **A bridge that isn't the bridge.** While Blip isn't running, another program could listen on its
+  port, and the menu bar app or `pair.js` would send it the key. If you share the computer with
+  people you don't trust, phone access isn't for that computer.
 
 ### Conversations on phones
 
@@ -374,14 +472,21 @@ keys = HKDF-SHA256(ikm, salt = h, info = "AgentBuddy/1 session", 64 bytes)
   Mac holds M.
 - **The phone's first message** must be `{"t":"hello","name":…}`, counter 0. It proves the phone
   holds P, and, while pairing, that it knows psk. Until it arrives, nothing else is accepted.
+- **While pairing, the Mac answers the hello** with
+  `{"t":"pending","now":ms,"expiresAt":ms}`: it waits for a yes at the computer until then. Every
+  request gets `{"t":"ack","n":…,"ok":false,"error":"Waiting for a yes at the computer."}`. The first
+  `state` is the yes. The Mac doesn't send the six digits: the phone works them out itself.
+- **Coming back while it waits**, the phone shakes hands with `"pair": false`: the Mac knows its key
+  by then. If it hadn't heard `pending` yet, it uses the pairing secret again, which goes on working
+  for that one key.
 - **Sealed frames** look like `{"t":"x","s":session id,"n":counter,"x":base64url(ciphertext|tag)}`:
   - AES-256-GCM;
   - the nonce is 4 zero bytes and the counter as a big-endian u64.
 - **Errors in clear** are `{"t":"err","code":…}`, with one of these codes:
-  - `unknown-device`
-  - `pairing-closed`
+  - `unknown-device` (also to a phone whose wait a bridge restart ended)
+  - `pairing-closed`: the code was used, closed or ran out; or nobody said yes in time
   - `rehandshake` (also the answer to anything the Mac can't open)
-  - `removed`
+  - `removed`: removed, or turned away while it waited
 
 Inside the sealed frames, the phone sends requests, each with a number `n`. The Mac answers each
 with `{"t":"ack","n":…,"ok":true|false,"error":…}`.
@@ -528,7 +633,13 @@ Claude Code checks `session_id`, so a message can't land in the wrong session.
 
 - `cd relay && npm test` starts a throwaway bridge and the relay under `wrangler dev`, both on spare
   ports, with a stand-in inbox. A scripted phone then checks:
-  - pairing, and the pairing code;
+  - the local key: without it, or with a wrong one, every change is refused and nothing changes;
+  - pairing, and the six digits, the same at both ends;
+  - the wait for a yes: a waiting phone gets nothing (no state, no push) and every request it makes is
+    refused; a yes, a no, no answer in time, a second phone, a new code, phone access turned off, a
+    lost connection and a bridge restart; devices paired before still connect;
+  - `pair.js`: the QR codes it prints (read back with the app's own reader), a yes, a no, the end of
+    input, and a key that doesn't fit;
   - strangers, used codes, and impostors at the relay;
   - the real command, the risky flag, invisible characters and cut commands;
   - allow, deny, "always" (only the rules shown) and answers (long questions included);
@@ -559,9 +670,10 @@ Away mode: turned on from a phone, what was waiting answered, each kind's note g
 nothing sent to the phone, the Stop hook as the installer writes it (once a turn, main thread only,
 and an impostor on the port getting only the fixed note through), and off again. The buddy's screens:
 one picked from a phone, on the buddy and in the phone's state; a timer, with what comes back after
-it; stopped; and no unknown screen or overlong timer. That makes 182 checks.
+it; stopped; and no unknown screen or overlong timer. That makes 235 checks.
 - `cd relay && node test/shots.mjs` drives the web app's real screens in Chromium (a local Chrome,
-  or `--cdp <url>` for one elsewhere). It pairs through the pairing screen, answers a permission
+  or `--cdp <url>` for one elsewhere). It pairs through the pairing screen, with the waiting screen's
+  six digits checked against the bridge's before the yes, answers a permission
   and a question and approves a plan with Accept Edits, with the app's buttons, and checks that the
   hook gets them. It shows a session without the approval hook as "at the Mac", hands the service
   worker three sealed pushes, and saves phone-sized screenshots, light and dark, to
@@ -573,6 +685,6 @@ with **I'm back**. The screen picker changes the buddy to the clock, starts a 25
 stops it, each checked at the bridge.
 - `ios/Tools/check.sh` compiles the app's code for the Mac and renders its screens to
   `build/ios/shots`. `npm test -- --swift ../build/ios/interop` then runs the app's own Swift core
-  through the same bridge and relay as a second phone. That adds 20 checks. It uses a real Secure
-  Enclave key on Apple silicon, and checks that it opens a push the bridge sealed and reads the
-  request inside.
+  through the same bridge and relay as a second phone: first turned down, then paired with a yes. That
+  adds 26 checks. It uses a real Secure Enclave key on Apple silicon, and checks that it opens a
+  push the bridge sealed and reads the request inside.

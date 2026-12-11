@@ -36,6 +36,8 @@ Then:
 3. Choose your iPhone and press Run.
 4. In the app, tap **Scan the code**. On the Mac, choose **Blip → Phone Access → Pair a
    Phone…** and point the camera at the code.
+5. Both show six digits. If they're the same, choose **Pair** on the Mac. Until then the phone gets
+   nothing.
 
 **Look around first, with a demo** fills the app with made-up sessions. You can try it without a
 Mac.

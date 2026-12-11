@@ -1,0 +1,8 @@
+/* The link at the end of the demo's banner, where the app has a button. */
+.banner > .link:last-child { margin-right: 10px; }
+/* The phone app inside the page's phone (site.js adds .framed): no scrollbar over the glass, and
+   room for the phone's own bar. */
+.framed { scrollbar-width: none; }
+.framed::-webkit-scrollbar { display: none; }
+/* Chat scrolls under the bar, not in the gap between it and the tabs. */
+.framed .tabs::before { content: ""; position: absolute; inset: -8px 0 100%; background: var(--page); }

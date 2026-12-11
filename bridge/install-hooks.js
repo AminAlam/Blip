@@ -3,8 +3,10 @@
 //   node install-hooks.js              add hooks (idempotent; backs the file up first)
 //   node install-hooks.js --uninstall  remove only our hooks
 //   node install-hooks.js --dry-run    print the resulting settings.json without writing it
-//   node install-hooks.js --check      say whether they are installed (exit 0: yes, 1: no, 3: all but
-//                                      away mode's Stop hook, which came later)
+//   node install-hooks.js --check      say whether they are installed. Exit 0: yes. 1: no. Installed
+//                                      by an earlier version, and still working: 3, without away
+//                                      mode's Stop hook; 4, with an approval hook that gives phones
+//                                      only ten minutes; 5, both
 //   node install-hooks.js --stop-hook  also let a phone stop a session before its next step (below);
 //                                      it stays on through later runs until --no-stop-hook
 //
@@ -16,6 +18,8 @@
 // (bridge/remote.js). Claude Code shows its own dialog at the same time and takes whichever answer
 // comes first, so it never holds you up; with phone access off the bridge answers at once, with
 // no decision, and with the bridge stopped the dialog simply carries on (measured, Claude Code 2.1.337).
+// Its timeout is how long a request can wait on the phone (waits.js), and its address tells the
+// bridge the same number, since a session keeps the hooks it started with.
 //
 // One more, for away mode (bridge/away.js): Stop as a command that Claude Code waits for, in place of
 // the async one. The bridge records the end of the turn as usual and answers at once, "away" when
@@ -35,6 +39,7 @@
 import { readFile, writeFile, copyFile, mkdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { WAIT_S, waitPath } from './waits.js';
 
 const SETTINGS = path.join(os.homedir(), '.claude', 'settings.json');
 // for messages: ~/.claude/settings.json rather than /Users/you/.claude/settings.json
@@ -44,9 +49,11 @@ const MARK = `127.0.0.1:${PORT}/hook`;
 const COMMAND = `curl -s -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- http://${MARK} >/dev/null 2>&1 || true`;
 // our command for any port, so a reinstall on another port replaces it and --uninstall finds it
 const OURS = /^curl -s -m 2 -X POST -H 'Content-Type: application\/json' --data-binary @- http:\/\/127\.0\.0\.1:\d+\/hook >\/dev\/null 2>&1 \|\| true$/;
-// the phone's approval hook: Claude Code waits up to 10 minutes for it while its dialog is open
-const APPROVAL = { type: 'http', url: `http://127.0.0.1:${PORT}/hook/permission`, timeout: 600 };
-const OURS_HTTP = /^http:\/\/127\.0\.0\.1:\d+\/hook\/(permission|pretool)$/;
+// the phone's approval hook: Claude Code waits this long for it while its dialog is open. Before
+// `wait` it was the same address without it, and 600 seconds.
+const APPROVAL = { type: 'http', url: `http://127.0.0.1:${PORT}${waitPath}`, timeout: WAIT_S };
+const OURS_HTTP = /^http:\/\/127\.0\.0\.1:\d+\/hook\/(permission(\?wait=\d+)?|pretool)$/;
+const APPROVAL_ANY = new RegExp(`^http://127\\.0\\.0\\.1:${PORT}/hook/permission(\\?wait=\\d+)?$`);
 // the phone's stop hook (--stop-hook): PreToolUse, answered at once by the bridge
 const STOPPED = '{"continue":false,"stopReason":"Stopped from the phone.","hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Stopped from the phone."}}';
 const STOP_COMMAND = `curl -s -m 4 -X POST -H 'Content-Type: application/json' --data-binary @- http://${MARK}/pretool 2>/dev/null | grep -qx stop && printf '%s' '${STOPPED}'; exit 0`;
@@ -118,9 +125,13 @@ if (check) {
   const oldStop = groups('Stop').some((g) => (g.hooks || []).some((h) => h.command === COMMAND));
   const have = events.filter((e) => groups(e).some((g) => (g.hooks || []).some((h) => h.command === COMMAND
     || (e === 'PreToolUse' && h.command === STOP_COMMAND) || (e === 'Stop' && h.command === AWAY_COMMAND))));
-  const approval = groups('PermissionRequest').some((g) => (g.hooks || []).some((h) => h.type === 'http' && h.url === APPROVAL.url));
+  const approvals = groups('PermissionRequest').flatMap((g) => g.hooks || []).filter((h) => h?.type === 'http' && APPROVAL_ANY.test(h.url));
+  const approval = approvals.length > 0;
+  // how long a phone gets: Claude Code stops waiting at the timeout (600 s unless it says), the bridge at `wait`
+  const gives = Math.max(...approvals.map((h) => Math.min(Number(h.timeout) || 600, Number(/wait=(\d+)/.exec(h.url)?.[1]) || 600)));
+  const shortWait = approval && gives < WAIT_S;
   const other = events.filter((e) => !have.includes(e) && groups(e).some((g) => (g.hooks || []).some(isOurs)));
-  if (have.length === events.length && approval && !oldStop) {
+  if (have.length === events.length && approval && !oldStop && !shortWait) {
     console.log(`Blip hooks: installed for all ${events.length} events, reporting to http://${MARK}${hadStopHook ? ', with the phone\'s stop hook' : ''}`);
     process.exit(0);
   }
@@ -129,8 +140,12 @@ if (check) {
     process.exit(1);
   }
   if (have.length === events.length) {
-    console.log('Blip hooks: installed, but without away mode\'s Stop hook (added in this version); run the installer again');
-    process.exit(3);
+    const lacks = [
+      oldStop && 'without away mode\'s Stop hook',
+      shortWait && `with an approval hook that gives a phone ${Math.round(gives / 60)} minutes to answer, not ${WAIT_S / 3600} hours (it is from an earlier version, or was changed)`,
+    ].filter(Boolean);
+    console.log(`Blip hooks: installed, but ${lacks.join(', and ')}; run the installer again`);
+    process.exit(oldStop && shortWait ? 5 : shortWait ? 4 : 3);
   }
   const ports = [...new Set(other.flatMap((e) => groups(e).flatMap((g) => (g.hooks || []).filter(isOurs)))
     .map((h) => /127\.0\.0\.1:(\d+)\/hook/.exec(h.command)?.[1]).filter(Boolean))];

@@ -2,7 +2,9 @@
 //   sleeping   eyes shut, a "z" (a still picture: it can last for hours)
 //   idle       blinks now and then, glances around, small smile
 //   working    eyes scan side to side, typing dots, antenna bobbing
-//   needs you  orange, wide eyes, the head flashes
+//   needs you  orange, wide eyes, the head flashes; kept waiting, the lids come down (5 min), a
+//              cobweb grows in the corner (30 min), and after 2 h it is a skull. The buddy has more
+//              stages (firmware, "kept waiting"); these are the ones that read at 18 points
 //   done       happy ^ ^ eyes, big smile, a twinkling sparkle
 //   offline    dashed outline (the bridge isn't answering)
 // It follows Claude, with or without a buddy on the desk.
@@ -27,8 +29,10 @@ final class MenuBarFace {
     show(.offline)
   }
 
-  func show(_ f: Face) {
-    guard actor.show(f) else { return }
+  func show(_ f: Face, waitingSince: Date? = nil) {
+    let patient = actor.waitingSince == waitingSince
+    actor.waitingSince = waitingSince
+    guard actor.show(f) || !patient else { return }
     schedule()
     render()
   }
@@ -73,9 +77,11 @@ final class MenuBarFace {
   private func schedule() {
     timer?.invalidate()
     timer = nil
-    guard !paused, !reduceMotion, let face = actor.face, face != .offline, face != .sleep else { return }
+    guard !paused, let face = actor.face, face != .offline, face != .sleep else { return }
+    // a still picture changes only when Blip's patience does
+    guard !reduceMotion || face == .attention else { return }
     // how often to look; the image itself only changes when the pose does
-    let interval: TimeInterval = face == .idle ? 0.15 : 0.1
+    let interval: TimeInterval = reduceMotion ? 10 : face == .idle ? 0.15 : 0.1
     let t = Timer(timeInterval: interval, repeats: true) { [weak self] _ in self?.render() }
     t.tolerance = interval / 4
     RunLoop.main.add(t, forMode: .common)  // keep animating while a menu is open
@@ -115,7 +121,7 @@ final class MenuBarFace {
     return out
   }
 
-  private func image(_ p: Pose) -> NSImage {
+  func image(_ p: Pose) -> NSImage {
     let img = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
       let ink: NSColor = p.orange ? .systemOrange : .black
       let alpha: CGFloat = p.dashed ? 0.55 : 1
@@ -142,10 +148,34 @@ final class MenuBarFace {
         head.stroke()
       }
 
+      // a cobweb in the top left corner: the head's own edge holds it, so a thread and two rings do
+      if p.web {
+        let web = NSBezierPath()
+        web.move(to: NSPoint(x: 3, y: 5.7))
+        web.line(to: NSPoint(x: 6.2, y: 8.7))
+        for r: CGFloat in [3.2, 5.6] {
+          web.move(to: NSPoint(x: 2.4 + r, y: 4.8))
+          web.curve(to: NSPoint(x: 2.2, y: 5 + r), controlPoint1: NSPoint(x: 2.4 + r * 0.72, y: 5 + r * 0.42),
+                    controlPoint2: NSPoint(x: 2.4 + r * 0.42, y: 5 + r * 0.72))
+        }
+        web.lineWidth = 0.75
+        web.stroke()
+      }
+
       // eyes
       for cx: CGFloat in [6.4, 11.6] {
         let cy: CGFloat = 9.7
         switch p.eyes {
+        case .half:                        // the lower half of a wide eye, under a straight lid
+          let e = NSBezierPath()
+          e.move(to: NSPoint(x: cx - 1.8, y: cy - 0.3))
+          e.line(to: NSPoint(x: cx + 1.8, y: cy - 0.3))
+          e.curve(to: NSPoint(x: cx - 1.8, y: cy - 0.3), controlPoint1: NSPoint(x: cx + 1.5, y: cy + 2.8),
+                  controlPoint2: NSPoint(x: cx - 1.5, y: cy + 2.8))
+          e.close()
+          e.fill()
+        case .socket:
+          NSBezierPath(ovalIn: NSRect(x: cx - 2.1, y: cy - 2.1, width: 4.2, height: 4.2)).fill()
         case let .open(h, dx):
           NSBezierPath(roundedRect: NSRect(x: cx + dx - 1.1, y: cy - h / 2, width: 2.2, height: h),
                        xRadius: min(1.1, h / 2), yRadius: min(1.1, h / 2)).fill()
@@ -192,6 +222,10 @@ final class MenuBarFace {
         }
       case .oh:
         NSBezierPath(ovalIn: NSRect(x: 8.1, y: 12.6, width: 1.8, height: 2.1)).fill()
+      case .flat:
+        NSBezierPath(roundedRect: NSRect(x: 7, y: 13.4, width: 4, height: 1.1), xRadius: 0.5, yRadius: 0.5).fill()
+      case .teeth:
+        for x: CGFloat in [5.9, 7.7, 9.5, 11.3] { NSBezierPath(rect: NSRect(x: x - 0.1, y: 13.4, width: 0.9, height: 2.2)).fill() }
       }
       NSGraphicsContext.current?.compositingOperation = .sourceOver
 
@@ -238,6 +272,8 @@ final class MenuBarFace {
 /// and the big face in the popover (FaceHead), so the two always act alike.
 struct FaceActor {
   private(set) var face: Face?
+  /// When the request that has waited longest came (nil: nobody waits)
+  var waitingSince: Date?
   private var since = Date()
   private var blinkAt = Date().addingTimeInterval(2.5)
   private var glanceAt = Date().addingTimeInterval(5)
@@ -253,8 +289,8 @@ struct FaceActor {
     return true
   }
 
-  enum Eyes: Equatable { case open(h: CGFloat, dx: CGFloat), closed, happy, wide, dots }
-  enum Mouth: Equatable { case none, smile, grin, dots(Int), oh }
+  enum Eyes: Equatable { case open(h: CGFloat, dx: CGFloat), closed, happy, wide, dots, half, socket }
+  enum Mouth: Equatable { case none, smile, grin, dots(Int), oh, flat, teeth }
 
   struct Pose: Equatable {
     var eyes: Eyes = .open(h: 3.4, dx: 0)
@@ -266,6 +302,7 @@ struct FaceActor {
     var orange = false
     var z: CGFloat? = nil         // sleep: 0...1 along its drift
     var sparkle: CGFloat = 0      // done: sparkle size
+    var web = false               // kept waiting: a cobweb in the corner
   }
 
   /// The pose at `now`. `still`: one picture per state. `lively`: also the slow extras that
@@ -308,6 +345,17 @@ struct FaceActor {
       p.mouth = .oh
       p.filled = !still && Int(t / 0.6) % 2 == 0
       p.ball = 1.25
+      // as on the buddy (WAIT_FROM in the firmware)
+      switch waitingSince.map({ now.timeIntervalSince($0) }) ?? 0 {
+      case ..<300: break
+      case ..<7200:
+        p.eyes = .half
+        p.mouth = .flat
+        p.web = now.timeIntervalSince(waitingSince!) >= 1800
+      default:
+        p.eyes = .socket
+        p.mouth = .teeth
+      }
     case .done:
       p.eyes = .happy
       p.mouth = .grin

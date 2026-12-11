@@ -284,6 +284,8 @@ h3.title { margin: 0; font: 600 20px/1.25 var(--round); }
 .stat { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .stat b { font: 700 24px/1.2 var(--round); font-variant-numeric: tabular-nums; }
 .stat + .stat { border-left: 1px solid var(--line); }
+.waited { margin: 0; text-align: center; }
+.waited span { display: inline-block; }
 .limit { display: flex; flex-direction: column; gap: 4px; }
 
 .notice { display: flex; gap: 14px; align-items: center; }

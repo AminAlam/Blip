@@ -103,6 +103,7 @@ struct Today: Decodable, Equatable {
   var prompts: Int
   var tools: Int
   var workMs: Double
+  var waitLine: String?         // "Claude waited for you 14 min today." (the bridge writes it)
 }
 
 struct UsageLimit: Decodable, Hashable {

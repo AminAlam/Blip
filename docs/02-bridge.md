@@ -39,6 +39,8 @@ restarts it if it dies, and turns on Start at Login.
 | blinks now and then, glances around, smiles | sessions open, nothing running |
 | eyes scan side to side, typing dots | Claude is working |
 | orange, wide eyes, flashing | Claude needs you |
+| the same, lids half shut | it has been waiting for 5 minutes or more; from 30, with a cobweb in the corner |
+| the same, a skull | it has been waiting for two hours. Blip's patience is in [04-screens.md](04-screens.md#kept-waiting) |
 | happy ^ ^ eyes, a sparkle | a turn just finished |
 | dashed outline | the bridge isn't running |
 
@@ -74,7 +76,7 @@ The icon follows Claude whether or not there is a buddy: it never waits for hard
 - **Plan usage**: how much of the plan is left (the limit closest to running out, as a number and a
   gauge with a mark for an even pace), when it resets, the other limits, how old the figures are,
   and output tokens for each of the last seven days. Hover a bar for that day's numbers. See
-  [Usage](#usage).
+  [Usage](#usage). Under it, how long Claude has [waited for you](#the-waiting-meter) today.
 - **What the screen shows** (Auto / Claude / Sessions / Clock / Message / Today / Usage / Timer),
   in two rows of four, with or without a buddy; picking Timer shows a row to start one (5, 15, 25,
   50 minutes) or stop it, and picking Message a box for the message. With a buddy plugged in the
@@ -314,7 +316,7 @@ Environment variables the bridge reads:
 | Variable | Meaning |
 |---|---|
 | `BUDDY_PORT` | HTTP port, default 7337 (the hook installer and the menu bar app read it too) |
-| `BUDDY_STATE_FILE` | where settings are kept; the usage store sits next to it |
+| `BUDDY_STATE_FILE` | where settings are kept; the usage store and the [local key](#security) sit next to it |
 | `BUDDY_DEVICE=off` | never look for the hardware |
 | `BUDDY_SERIAL` | the buddy's serial port, instead of looking for it by USB ID. It still has to answer the hello |
 | `BUDDY_USAGE_REFRESH=off` | never ask Claude Code for fresh plan figures ([How fresh the figures are](#how-fresh-the-figures-are)) |
@@ -329,13 +331,13 @@ Environment variables the bridge reads:
 | **Sessions** | how many sessions | one row per session: state, name, what it's doing, for how long; the focus row is highlighted |
 | **Clock** | date, a pip per session | big HH:MM, seconds line; now and then the buddy peeks in |
 | **Message** | your title | your text, word-wrapped; scrolls if it's long |
-| **Today** (`stats`) | "today" | prompts, tool calls, time Claude worked, and tool calls per hour as 24 bars |
+| **Today** (`stats`) | "today" | prompts, tool calls, time Claude worked, time it [waited for you](#the-waiting-meter), and tool calls per hour as 24 bars |
 | **Usage** | "usage", and how old the plan figures are | left: the share of the plan that is left, a gauge, when it resets; right: output tokens per day for the last seven days |
 | **Timer** | the timer's label | a countdown with a bar that runs down; celebrates at zero, then goes back to the previous mode |
 
 When a session needs you, the yellow strip turns into a lamp on every screen but Message: half of
-every 1.4 s it is solid yellow and says who (`api needs you`). The design, with pictures and pixel
-layouts, is in [04-screens.md](04-screens.md).
+every 1.4 s it is solid yellow and says who (`api needs you`), and after two minutes for how long.
+The design, with pictures and pixel layouts, is in [04-screens.md](04-screens.md).
 
 The faces, with the RGB LED mood for each:
 
@@ -344,7 +346,8 @@ The faces, with the RGB LED mood for each:
 | sleeping | bridge not running, or no Claude sessions | closed eyes, floating z's, screen dimmed | off |
 | idle | a session is open but nothing is running | blinks, looks around, small smile | slow dim orange breathing |
 | working | Claude is thinking or running a tool | small face with scanning eyes and typing dots, next to the Now card | orange pulse |
-| needs you | Claude waits for a permission decision or an answer | wide eyes, bouncing "!", the Ask card, the strip is a lamp | amber blink |
+| needs you | Claude waits for a permission decision or an answer | wide eyes, bouncing "!", the Ask card, the strip is a lamp. From two minutes on, [less and less patient](04-screens.md#kept-waiting) | amber blink |
+| finally! | you answered, after two minutes or more (3.2 s) | a start, then it jumps with both hands up | green flash, fading |
 | done | a turn just finished (about 3.5 s) | happy ^ ^ eyes, smile, sparkles; then a summary card for a minute | green flash, fading |
 
 The face on the Claude screen is the focus session's; the LED, Auto mode and the lamp follow all
@@ -353,7 +356,9 @@ sessions together.
 **Try the faces** (popover and control panel) plays each state with three made-up sessions
 (`website`, `api`, `docs`) without involving Claude, on the buddy if there is one and in the menu
 bar either way; the session picker works on them too, without
-touching your real choice. Pick **Live** to go back to real sessions.
+touching your real choice. Pick **Live** to go back to real sessions. The control panel and the
+right-click menu can also skip ahead: waiting for 2, 5, 15 or 30 minutes or two hours, and the answer
+at last.
 
 ## Session focus
 
@@ -514,17 +519,24 @@ Keeping it cheap:
 
 ## Connecting Claude Code (hooks)
 
-Claude Code runs [hooks](https://code.claude.com/docs/en/hooks) on events. We register an `async`
-command hook that sends each event's JSON to the bridge with `curl`. It never slows Claude down, and it
-silently does nothing when the bridge isn't running.
+Claude Code runs [hooks](https://code.claude.com/docs/en/hooks) on events. For every
+event but one we register an `async` command hook that sends the event's JSON to the bridge with
+`curl`. It never slows Claude down, and it silently does nothing when the bridge isn't running. The
+exception is `Stop` ([below](#away-mode)), which Claude Code waits for.
 
 There is one more hook, for [phone access](05-phone.md): an HTTP hook on `PermissionRequest` that
 posts to `/hook/permission` and lets the bridge answer.
 
-- **While phone access is off**, no phone is paired, or the relay can't be reached, the bridge
-  answers at once with no decision. Claude Code then carries on as if the hook weren't there.
-- **While it is on**, the bridge holds the request until a phone answers, for up to 590 seconds.
-  The hook's own limit is 600.
+- **While phone access is off**, or no phone is paired, the bridge answers at once with no decision.
+  Claude Code then carries on as if the hook weren't there.
+- **While it is on**, the bridge holds the request until a phone answers, for up to 12 hours (a
+  minute less: the hook's own limit is 12 hours, and the bridge lets go first). The hook's address
+  carries that number, `/hook/permission?wait=43200`, and `bridge/waits.js` has it for both. A hook
+  without it, from an earlier version, gets 590 seconds, as it did then. What was measured, and what
+  ends a wait early: [How long a request waits](05-phone.md#how-long-a-request-waits).
+- **While the relay can't be reached**, the request is held all the same, and reaches the phones when
+  the link is back. `claude -p` and other programs are the exception: they have no dialog to fall
+  back on, so they get no decision at once, and ten minutes at most when the link is up.
 - **Claude Code shows its dialog at the same time.** Whichever answer comes first wins. We measured
   this in the terminal on 2.1.337:
   - The dialog is there at once.
@@ -544,13 +556,20 @@ once: `away`, or nothing. On `away` the command prints its one fixed answer, wri
 `settings.json` by the installer, which keeps the turn going. Whatever answers on the bridge's port
 can only make a session go on once a turn, never tell it what to do.
 
-`--check` says when an install is missing this hook (installed before it existed). Running the
-installer again adds it; the menu bar app's **Phone Access** menu offers to, after asking.
+`--check` says when an install is missing this hook (installed before it existed), or has an approval
+hook that gives phones ten minutes. Running the installer again puts both right; the menu bar app's
+**Phone Access** menu offers to, after asking.
 
 The bridge also notices it: Claude Code runs both hooks for each request, so a `PermissionRequest`
 that comes to `/hook` with nothing at `/hook/permission` within 4 seconds means the session lacks
-it. That session gets `macOnly: true`, and `remote.approvalHook` in `/api/state` turns `false` (and
-`true` again once a request comes with it). A session keeps the hooks it started with.
+it. That session gets `macOnly: true` with `macWhy: "hook"`, and `remote.approvalHook` in `/api/state` turns `false` (and
+`true` again once a request comes with it). A session that was open when the hooks changed
+may need starting again (a terminal session on 2.1.339 took them up by itself).
+
+`macOnly` has two more reasons, for a session whose request a phone could answer at first: `macWhy`
+is `timeout` when it waited as long as it could, and `restart` when the bridge has started again
+since it was asked. Claude Code's connection went with the old bridge, and Claude Code doesn't ask
+again: its dialog on the Mac carries on.
 
 `./install.sh` adds them, after showing the change and asking (see
 [INSTALL.md, step 4](../INSTALL.md#4-ask-before-connecting-claude-code-the-hooks)), and
@@ -560,10 +579,13 @@ it. That session gets `macOnly: true`, and `remote.approvalHook` in `/api/state`
 ```bash
 node bridge/install-hooks.js --dry-run     # print the resulting settings.json; write nothing
 node bridge/install-hooks.js               # add the hooks (backs the file up first)
-node bridge/install-hooks.js --check       # are they there? (exit 0: yes; 3: all but away mode's Stop hook)
+node bridge/install-hooks.js --check       # are they there? (exit 0: yes; the rest below)
 node bridge/install-hooks.js --uninstall   # remove only ours
 node bridge/install-hooks.js --stop-hook   # also the phone's stop hook ([05-phone.md](05-phone.md#set-it-up)); --no-stop-hook removes it
 ```
+
+`--check` exits with 0 when they're all there, 1 when they aren't, 3 when only away mode's `Stop`
+hook is missing, 4 when the approval hook gives phones less than 12 hours, and 5 for both 3 and 4.
 
 The stop hook, once added, stays through later runs until `--no-stop-hook`.
 
@@ -592,8 +614,51 @@ Everything above comes from these 10 events, which carry `tool_name`, `tool_inpu
 
 `Stop` does **not** fire when you interrupt Claude with Esc. The `idle_prompt` notification (about 60 s
 later) or your next prompt clears the "working" face. As a last resort the bridge gives up on a silent
-"working" session after 10 minutes, unless Claude Code's list (below) says it is still busy: a long
-command, say.
+"working" or "needs you" session after 10 minutes, unless Claude Code's list (below) says it is still
+busy (a long command, say) or still waiting for you, or a request of its own waits for a phone.
+
+### The waiting meter
+
+Under today's numbers there is one line, in the popover, the control panel and on the phone:
+*Claude waited for you 14 min today. You usually answer in 40 s.* The buddy's Today screen has the
+first number, as "waiting". It is the one figure here that measures you rather than Claude, so this is exactly
+what it counts (`bridge/patience.js`).
+
+**Claude waited for you** is time on the clock, today, during which at least one session was waiting
+for an answer from you: a permission, a question, or a plan to approve.
+
+- Two sessions waiting during the same five minutes make five minutes, not ten.
+- A session that has finished and sits there for your next prompt is not waiting. Nobody is blocked.
+- Time while [away mode](#away-mode) is on doesn't count: you said you were away.
+- Time when the bridge isn't running, or the computer sleeps, doesn't count (a minute or more without
+  the bridge's own five-second tick counts as sleep).
+- Midnight splits a wait between the two days. A restart of the bridge keeps the day's figure.
+
+**You usually answer in** is the median time from a request to your answer, over your last 50 answers,
+whatever day they were. It shows once there are five. The median, so that one forgotten evening
+doesn't make you a slow person. Requests that were open while away mode was on aren't in it, and
+neither is a request in a session that you closed or cleared instead of answering (the first figure
+counts it up to then). Unlike the first figure, it is plain time from
+request to answer, so it includes a computer asleep in between.
+
+**When is something answered?** Claude Code has a hook for the question and none for the answer, so the
+bridge works it out. A request ends at the first of these:
+
+- a phone answers it;
+- its tool call finishes; the hook says how long the tool ran, so the time it ran isn't waiting;
+- the same agent does something else, the turn ends, or you send a prompt;
+- Claude Code's own list of sessions ([below](#sessions-that-are-open-but-quiet)) stops saying
+  `waiting`. The bridge reads it every 5 s while anyone waits. This is how a "no" at the computer, and
+  a "yes" to a command that runs for an hour, are seen when they happen, not an hour later.
+
+While a request is open the session keeps showing it, even when a tool that ran alongside it
+finishes. The figures are right to a few seconds. If no hook has come for 10 minutes, and neither the
+list nor a phone says the session still waits, the bridge gives up on the request, and it isn't
+counted as an answer.
+
+**Where it lives.** In `state.json`: today's total, and the last 50 answer times in milliseconds. No
+session, no command, no time of day. It goes to the buddy, the app and the panel on this computer, and, sealed, to
+paired phones.
 
 ### Away mode
 
@@ -632,11 +697,11 @@ turns `false` when that happens, and the menu offers to install the hook when yo
 Hooks only say what a session does. A session that sits waiting for your next prompt sends nothing,
 so after the bridge restarts (`make app`, an update, a login) it would be missing until you typed in
 it. Claude Code keeps its own list of open sessions, one file per running Claude Code in
-`~/.claude/sessions/<pid>.json`, removed when it exits. Every 15 s the bridge reads it
-(`claude-sessions.js`):
+`~/.claude/sessions/<pid>.json`, removed when it exits. Every 15 s, and every 5 s while a session
+waits for you, the bridge reads it (`claude-sessions.js`):
 
-- **A session on the list that the bridge doesn't know** shows up at once: idle, or working if the
-  list says it is busy. Its name comes from its transcript, as above, and until the transcript has
+- **A session on the list that the bridge doesn't know** shows up at once: idle, working if the
+  list says it is busy, or waiting for you, for as long as the list says. Its name comes from its transcript, as above, and until the transcript has
   one, from the list if you named the session yourself.
 - **A session stays for as long as it is on the list**, however long it is quiet. After 12 quiet
   hours it goes to [the archive](#the-archive). Sessions that aren't on the list (an older Claude
@@ -645,12 +710,14 @@ it. Claude Code keeps its own list of open sessions, one file per running Claude
   says when), not since the bridge found it: a restart doesn't bring old sessions back out of the
   archive.
 - **A session that leaves the list** without a `SessionEnd` (a window closed, Claude Code killed) goes
-  away after two looks in a row, about 30 s.
+  away after two looks in a row, within about 30 s.
+- **An answer no hook reports** shows here: the status goes from `waiting` to `busy` or `idle`. See
+  [The waiting meter](#the-waiting-meter).
 - **Programs that drive Claude Code** (the SDK, `claude -p`, the bridge's own usage refresh) are on the
   list too, as `sdk-…`. They are left out: they come and go, and show up through their hooks if they
   have any.
 
-From each file the bridge takes the session id, folder, process id, status (`busy`, `idle`), when it
+From each file the bridge takes the session id, folder, process id, status (`busy`, `idle`, `waiting`), when it
 started and last changed, its name and where the name came from, the kind of program, and, for
 phone access, the inbox socket. It checks that the process is alive and never opens the `.key` files
 next to them.
@@ -685,19 +752,21 @@ so the same parser can later take messages from the Claude desktop app over BLE.
  "prompts_today":12,"tools_today":87,          // status: on change + every 10 s (30 s silence = offline)
  // ---- ours, from firmware 0.3.0 (all optional; an older buddy ignores them) ----
  "work_today":6120,                             // seconds Claude spent in turns today
+ "wait_today":840,                              // from firmware 0.5.0: seconds it waited for you today
  "hours":[0,0,0,0,0,0,0,0,0,14,31,22,3,0,9,40,28,6,0,2,17,33,0,0],   // tool calls per hour of today
  "sess":[["website","b",1,154,"Edit"],          // every session, in the order they were opened (6 at most):
          ["api","i",0,720,""]],                 //   [name, b|w|i (busy, waiting, idle), in focus 0|1, seconds in this state, verb]
  "focus":{"id":"3f9a…","name":"website",        // the session to detail
           "st":"busy","pin":false,              //   busy|waiting|idle; pin: you chose it (false = following)
           "verb":"Edit","obj":"server.js","ic":"edit",   // ic: run edit read find web agent todo think mcp
-          "t":154,                              //   seconds: this turn so far, or waiting for you, or since it went idle
+          "t":154,                              //   seconds: this turn so far, or waiting for you (Blip's patience follows from it), or since it went idle
           "tools":14,"files":3,                 //   this turn
           "todo":[3,7],"task":"Fixing the auth tests",   // todo list: done, total, the item in progress
           "prompt":"make the login tests pass",          // left out when Show Prompt Text is off
           "res":"","dur":0}}                    //   after a turn: "done" | "error", and its length in seconds
 {"time":[1765000000, 3600]}                     // epoch seconds, timezone offset in seconds
 {"evt":"done","name":"website"}                 // a turn just finished: celebrate (name: which session)
+{"evt":"answered","name":"api","waited":2460}   // from firmware 0.5.0: you answered, after this many seconds. "finally!", if it was 120 or more
 {"usage":{"as":"as of 21:56","stale":0,         // from firmware 0.4.0: on connect, on change, every 60 s
           "lim":[["week",11.7,12,"resets Fri 03:00",1,"left this week"],   // up to 3 limits, tightest first:
                  ["Fable",3.6,12,"resets Fri 03:00",0,"left: Fable week"]], //   [label, % used (-1 unknown), % of its window gone (-1 unknown),
@@ -724,7 +793,7 @@ Anthropic-shaped. Anything that needs a calendar (`as`, the reset text, the capt
 ready-made words, so the firmware holds no date logic for it. An older buddy ignores the line, and
 answers `mode: usage` with `ok: false`.
 
-Buddy → bridge: `{"hello":"claude-buddy","fw":"0.4.2","mode":"auto"}` at boot and on `hello`, and
+Buddy → bridge: `{"hello":"claude-buddy","fw":"0.5.0","mode":"auto"}` at boot and on `hello`, and
 `{"ack":"<cmd>","ok":true,"n":0}` for every command. `status` answers with
 `{"ack":"status","ok":true,"data":{"name":…,"fw":…,"mode":…,"sys":{"up":s,"heap":bytes,"frames":n,"ms":t,"worst":ms,"draw":ms}}}`:
 frames drawn in the last `t` ms, the longest gap between two frames, and the average time to draw
@@ -749,7 +818,7 @@ The bridge's HTTP side, for anything else you want to build on it:
 
 | Endpoint | What |
 |---|---|
-| `GET /api/state` | settings, `device` (below), `screen` (whose screen `/api/screen` streams: `"buddy"`, `"virtual"`, or `null`), heartbeat, `focus` (`id`, `following`, `pinned`), `sessions` (in the order they were opened: `id`, `label`, `status`, `verb`, `obj`, `icon`, `prompt`, `since`, `tools`, `files`, `todos`, `result`, `lastDuration`, `focused`, `archived`, `macOnly`: its approvals can't reach a phone), `today` (`prompts`, `tools`, `workMs`, `hours`), `usage` (below), recent activity, `doneAt` (last celebration) |
+| `GET /api/state` | settings, `device` (below), `screen` (whose screen `/api/screen` streams: `"buddy"`, `"virtual"`, or `null`), heartbeat, `focus` (`id`, `following`, `pinned`), `sessions` (in the order they were opened: `id`, `label`, `status`, `verb`, `obj`, `icon`, `prompt`, `since`, `tools`, `files`, `todos`, `result`, `lastDuration`, `focused`, `archived`, `macOnly`: what it asks can't be answered from a phone, and `macWhy`: `hook`, `timeout` or `restart`), `today` (`prompts`, `tools`, `workMs`, `hours`, and [the waiting meter](#the-waiting-meter): `waitMs`, `usualMs` (`null` below five answers) and `waitLine`, the line as it is shown, empty on a day without work), `usage` (below), recent activity, `doneAt` (last celebration), `simulate` and `simulateStage` (what Try the faces is playing) |
 | `GET /api/events` | the same, as server-sent events on every change |
 | `GET /api/screen` | screen frames as server-sent events: `{"fb":…,"c":…}`, from the buddy or, without one, the virtual buddy; `{"fb":null}` when there is neither |
 | `GET /api/device` | `device` as below, plus the buddy's answer to `status` (firmware, frame timing; `null` without a buddy) |
@@ -759,17 +828,17 @@ The bridge's HTTP side, for anything else you want to build on it:
 | `POST /api/timer` | `{"minutes":25,"label":"focus"}` starts a countdown and switches to the timer; `{"minutes":0}` stops it |
 | `POST /api/message` | `{"title":…,"text":…}` |
 | `POST /api/settings` | any of `{"brightness":0-255,"led":0-255,"showPrompts":true,"usageRefresh":true}`; `usageRefresh` on asks Claude Code at once if the figures are 10 minutes old (409 under `BUDDY_USAGE_REFRESH=off`) |
-| `POST /api/simulate` | `{"state":"sleep|idle|busy|waiting|done|peek|live"}`: Try the faces |
+| `POST /api/simulate` | `{"state":"sleep|idle|busy|waiting|done|peek|live"}`: Try the faces. With `waiting`, how long it has been: `"stage":"fine|watch|drum|sigh|web|bones"` (or 0 to 5), or `"waited":<seconds>`; 42 s without either. `{"state":"answered"}` answers it, with "finally!" after two minutes or more: after as long as it has waited, or as `stage` or `waited` say, or 41 minutes if nothing was waiting. 400 for a stage there isn't |
 | `POST /hook` | Claude Code hook events |
-| `POST /hook/permission` | Claude Code's `PermissionRequest` HTTP hook (above). Answers `{}` (no decision) unless phone access is on with a phone connected; then it holds the request until the phone answers. While away mode is on, a "no" with a note, at once |
+| `POST /hook/permission` | Claude Code's `PermissionRequest` HTTP hook (above). Answers `{}` (no decision) unless phone access is on with a phone paired; then it holds the request until a phone answers, for `?wait=<seconds>` less a sixtieth of it (a minute at most), and 590 seconds without `wait`. While away mode is on, a "no" with a note, at once |
 | `POST /hook/stop` | away mode's `Stop` hook, a synchronous command (above). Counts as a `Stop` event, and answers `away` while away mode is on and the turn hasn't been kept going already (`stop_hook_active`); otherwise nothing |
 | `POST /api/away` | `{"on":true}` or `{"on":false}`: [away mode](#away-mode). `/api/state` has it as `away`: `on`, `since`, `hook` (`false` when the last turn ended through the old async hook, `null` before any) and `log` (the last 20: `at`, `session`, `label`, `kind` (`tool`, `question`, `plan` or `nudge`), `what`) |
 | `POST /hook/pretool` | the optional stop hook, a synchronous `PreToolUse` HTTP hook. Counts as a `PreToolUse` event, and answers `{}` unless a phone asked to stop that session in the last 10 minutes: then, once, it refuses the tool call and ends the turn (`continue: false`) |
-| `GET /api/remote` | phone access: `enabled`, `relay`, `online`, `error`, `name`, `pairing` (`{"expiresAt":…}` while a code is open), `devices` (`id`, `name`, `addedAt`, `lastSeen`, `online`, `push`), `waiting` (requests held for a phone). `/api/state` has a shorter form, as `remote`, with `approvalHook` (`false` when Claude Code's last request came without the phone's hook, `null` before any) |
-| `POST /api/remote` | any of `{"enabled":true,"relay":"wss://…","name":"Studio"}`, and the switches `conversations`, `startSessions` and `keepAwake` (true or false). The relay may be given as `https://`; it is stored as `wss://` |
-| `POST /api/remote/check` | `{}` checks again that the relay serves the expected web app; `GET /api/remote` has the result as `check` (`ok`, `error`, `changed`, `at`) |
-| `POST /api/remote/pair` | `{}` opens a pairing code and returns `{"link":"agentbuddy://pair/…","expiresAt":…}` (one phone, 10 minutes); `{"close":true}` cancels it |
-| `POST /api/remote/devices` | `{"remove":"<device id>"}` forgets a phone and disconnects it |
+| `GET /api/remote` | phone access: `enabled`, `relay`, `online`, `error`, `name`, `pairing` (`{"expiresAt":…}` while a code is open), `pending` (the phone that waits for a yes, or empty: `id`, `name`, `code`, its six digits, `at`, `expiresAt`, `online`), `devices` (`id`, `name`, `addedAt`, `lastSeen`, `online`, `push`), `waiting` (requests held for a phone). `/api/state` has a shorter form, as `remote`, with `approvalHook` (`false` when Claude Code's last request came without the phone's hook, `null` before any) |
+| `POST /api/remote` | with the key (below). Any of `{"enabled":true,"relay":"wss://…","name":"Studio"}`, and the switches `conversations`, `startSessions` and `keepAwake` (true or false). The relay may be given as `https://`; it is stored as `wss://` |
+| `POST /api/remote/check` | with the key. `{}` checks again that the relay serves the expected web app; `GET /api/remote` has the result as `check` (`ok`, `error`, `changed`, `at`) |
+| `POST /api/remote/pair` | with the key. `{}` opens a pairing code and returns `{"link":"agentbuddy://pair/…","expiresAt":…}` (one phone, 10 minutes); `{"close":true}` cancels it. A phone that scans it shows up in `pending` |
+| `POST /api/remote/devices` | with the key. `{"approve":"<id>"}` pairs the phone in `pending`; `{"remove":"<id>"}` turns it down, or forgets a paired phone and disconnects it |
 
 `device` in `/api/state`:
 
@@ -780,8 +849,8 @@ The bridge's HTTP side, for anything else you want to build on it:
  "connected":true,      // the same (kept for older clients)
  "checking":false,      // a port is open and being asked who it is
  "seen":true,           // a buddy has been verified on this machine before (saved; "forget" clears it)
- "fw":"0.4.2",          // of the connected buddy
- "lastFw":"0.4.2",      // of the last one seen
+ "fw":"0.5.0",          // of the connected buddy
+ "lastFw":"0.5.0",      // of the last one seen
  "path":"/dev/cu.usbmodem…"}
 ```
 
@@ -812,7 +881,8 @@ The bridge's HTTP side, for anything else you want to build on it:
 ```
 
 Settings are kept in `state.json`: mode, message, brightness, LED, the pinned session, Show Prompt
-Text, a running timer, today's counters (so a restart doesn't zero the day), `hardware` (the off
+Text, a running timer, today's counters (so a restart doesn't zero the day), `answers` (the last 50
+answer times, for [the waiting meter](#the-waiting-meter)), `hardware` (the off
 switch), `usageRefresh` (Keep the plan figures fresh) and `buddy` (the firmware and time of the
 last verified buddy; this is "seen").
 
@@ -825,6 +895,20 @@ The bridge listens on `127.0.0.1` only. It rejects requests whose `Host` header 
 and POSTs that carry another site's `Origin`, so a web page can't drive your buddy. Tool summaries
 (commands, file names) only travel from Claude Code to the bridge to the USB cable; nothing leaves
 the machine, unless you turn phone access on (below).
+
+Any program, and any other user, on the same computer can reach that port too. So whatever changes
+phone access, every `POST` to `/api/remote` and below it, needs the **local key**: the header
+`X-Blip-Key`, with what's in `control.key`, next to the state file (`~/Library/Application
+Support/Claude Buddy/`, `~/.local/share/claude-buddy/`, or `bridge/` for a bridge run by hand). Only
+your user can read that file (mode 0600). The bridge makes it when it's missing, compares in constant
+time, and answers 403 without it. Don't put the key on a command line, where `ps` shows it to
+everyone: [05-phone.md](05-phone.md#without-the-app) has a `curl` that doesn't.
+
+The key protects phone access, and only from others. A program running as you can read it, as it can
+change Blip's own files. Everything else needs no key: any user of the computer can read `GET
+/api/state`, `/api/events`, `/api/screen` and the control panel (session names, prompts, commands,
+file names), and send the other `POST`s (made-up events, the buddy's screen, away mode).
+[What that means for phones](05-phone.md#the-local-key).
 
 The bridge opens a serial port only if it has the Nano ESP32's USB ID (or is named by
 `BUDDY_SERIAL`), writes one question to it, and streams to it only after the firmware's answer; see
@@ -855,6 +939,10 @@ off until you turn it on.
 - To find each session's inbox, it uses Claude Code's list of open sessions, above.
 - It fetches the web app's files from the relay, to check they're the ones in `web-app.json`.
 - Its keys and paired phones are in `remote.json`, next to `state.json`, mode 0600.
+- A phone that scans the code gets nothing until someone at the computer says yes.
 - Everything a phone did is recorded in `remote-log.jsonl`.
+- While a request waits on a phone, its ID, session and title (not the command) are in
+  `remote-waiting.json` next to it, mode 0600, so that after a restart the bridge can tell the phone
+  it isn't waiting any more. The file goes when nothing waits.
 
 The details, and what the relay can and can't see, are in [05-phone.md](05-phone.md#security).

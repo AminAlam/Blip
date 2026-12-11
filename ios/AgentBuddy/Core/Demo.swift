@@ -47,7 +47,8 @@ enum Demo {
                                                Option(label: "In memory", description: "Fastest, but each server has its own"),
                                                Option(label: "SQLite", description: "On disk, no new service")])]),
       ],
-      today: Today(prompts: 23, tools: 412, workMs: 3.2 * 60 * min),
+      today: Today(prompts: 23, tools: 412, workMs: 3.2 * 60 * min,
+                   waitLine: "Claude waited for you 14 min today. You usually answer in 40 s."),
       usage: [UsageLimit(label: "5h", name: "This session", used: 38, resetsAt: t + 140 * min),
               UsageLimit(label: "week", name: "This week, all models", used: 61, resetsAt: t + 3 * 24 * 60 * min)]
     )

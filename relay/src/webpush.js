@@ -94,9 +94,15 @@ export async function newVapid() {
   return { jwk, publicKey };
 }
 
+// How long a push service keeps a notification for a phone that's off or out of reach: as long as a
+// request can wait (bridge/waits.js). One number for every push: the relay isn't told which are
+// requests or how long one has left. What's inside says when it runs out (`exp`), and the phone goes
+// by that.
+export const PUSH_TTL = 12 * 3600;
+
 // Sends one notification. Returns the push service's status (201 is delivered to it; 404 and 410
 // mean the subscription is gone).
-export async function send(sub, payload, { vapid, subject, ttl = 600 }) {
+export async function send(sub, payload, { vapid, subject, ttl = PUSH_TTL }) {
   const body = await encrypt(payload, sub.p256dh, sub.auth);
   const res = await fetch(sub.endpoint, {
     method: 'POST',

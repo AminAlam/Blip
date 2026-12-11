@@ -1,4 +1,4 @@
-# The screens — design notes (firmware 0.4.2)
+# The screens — design notes (firmware 0.5.0)
 
 What the buddy shows, why, and where every pixel goes. The wire format and the Mac side are in
 [02-bridge.md](02-bridge.md); this page is about the 128 × 64 pixels. The menu bar popover and the
@@ -87,6 +87,9 @@ it is solid yellow with dark letters, `api needs you`; for the second half it is
 The lamp names the session that is waiting, which may not be the one in focus (you may have pinned
 another). It runs on every screen except Message: the clock, the timer, the stats and the usage page all
 give up their title for it. A long name shrinks the lamp's font; if it still doesn't fit it says `NEEDS YOU`.
+Once the session has waited two minutes, the lamp also says for how long, where there is room:
+`api needs you 41m`. (Not over that session's own card, which has the time already.) If several
+are waiting, it names the one in focus, else the one that has waited longest.
 
 Why half and half: a strip that only flashes can't be read, and a strip that only reads doesn't
 catch the eye from the side.
@@ -177,6 +180,44 @@ two lines if it needs them. The timer counts how long it has been waiting for yo
 along the bottom marches, the only moving thing in the blue area, and the strip is the lamp. A
 question from Claude (`AskUserQuestion`) shows as `Answer?` with the question.
 
+### Kept waiting
+
+![Blip's patience in six stages, and the moment you answer](img/patience.png)
+
+*From the simulator (`tools/patience.py`). 42 seconds, 2 minutes, 5, 15, 30, 2 hours; then you answer.*
+
+The wide eyes and the "!" are right for the first two minutes. After that they say nothing new, and a
+screen that says nothing new stops being looked at. So the longer a session waits, the less patient
+Blip gets:
+
+| Waiting for | Blip | Loop | Picture |
+|---|---|---|---|
+| 0 | wide eyes, a bouncing "!" (the card above) | | `ask-a.png` |
+| 2 min | looks at its watch, then at you with one eyebrow up, then at its watch | 4.2 s | `wait-1-watch.png` |
+| 5 min | lids half shut, drums its fingers on the table, little finger first | the fingers every 0.9 s | `wait-2-drum.png` |
+| 15 min | breathes in, `*sigh*`, rolls its eyes | 5.2 s | `wait-3-sigh.png` |
+| 30 min | a cobweb in the corner. A spider comes down on its thread, looks around, and goes up again | 7 s | `wait-4-web.png` |
+| 2 h | a skeleton, antenna and all. The fingers still drum | 6 s | `wait-5-bones.png` |
+
+**The joke never covers the question.** From two minutes on, the heading moves into the right corner
+(`Run?` over the time), and the space it leaves, 82 × 22 pixels under the strip, is Blip's stage. The
+command or the question stays below, in the same place and the same size, at every stage, and a long
+one scrolls as before (`wait-4-web-long.png`, `wait-2-drum-question.png`).
+
+**Nobody tells the buddy the stage.** It follows from how long the request has been open, and every
+heartbeat says that. So it is right again a moment after a replug, a restart of the bridge or a
+reflash. When the session in focus isn't the one that is waiting (you pinned another), Blip acts out
+the longest wait next to the Now card (`wait-elsewhere.png`), and the lamp names the session.
+
+**Finally!** (`finally-1.png` to `finally-4.png`) When you answer after two minutes or more, whatever
+is left of Blip gives a start (0.4 s, and in the skull a light goes on). Then it jumps, both hands up,
+while bits of the wait rain down: dust, threads of web, bones. The strip says `finally!`, then which
+session and `after 41m`; the LED flashes green and fades. It takes 3.2 s, then the card of what Claude
+does now slides in. An answer within two minutes passes without any of this. If another session is
+still waiting and comes into focus, its question cuts the party short: the next question matters more.
+
+The menu bar icon has room for less: [02-bridge.md](02-bridge.md#run-it).
+
 ### Just finished: the Summary card
 
 `summary.png`, `summary-error.png`
@@ -215,15 +256,17 @@ the OLED.
 
 **The peek.** A clock is a little dead for something with a face. So every few minutes (2.5 to 7,
 at random, and only while Claude is quiet) the time slides up, the buddy rises from the bottom edge,
-looks around for three seconds, and sinks again. It is the one purely playful thing on the device.
+looks around for three seconds, and sinks again. It is the one thing on the device that tells you
+nothing at all.
 **Try the faces** has no button for it, but `POST /api/simulate {"state":"peek"}` plays it on demand.
 
 ## Today
 
-`today.png`
+`today.png`, `today-waited.png`
 
-Three numbers (prompts, tool calls, time Claude spent working) over a 24-bar chart of tool calls per
-hour, scaled to the busiest hour. The current hour has a mark under it, and its tip blinks while
+Four numbers (prompts, tool calls, time Claude spent working, time Claude spent waiting for you) over
+a 24-bar chart of tool calls per hour, scaled to the busiest hour. What counts as waiting is in
+[02-bridge.md](02-bridge.md#the-waiting-meter); with a bridge too old to say, there are three. The current hour has a mark under it, and its tip blinks while
 Claude is working: the day, still being written. Numbers reset at midnight; the bridge keeps them
 across restarts.
 
@@ -401,6 +444,8 @@ Everything moves for a reason, at about 30 frames a second:
 | Pips beat | that session is working |
 | Dashes march | it is waiting for you |
 | Strip alternates solid yellow | someone needs you |
+| A watch, drumming fingers, a sigh, a spider, bones that drum | it has been waiting for you, and for how long |
+| Blip jumps with both hands up (3.2 s) | you answered, after a long wait |
 | Text rests, then scrolls | there is more than fits |
 | The gauge's last drops blink (usage) | 10% or less of the plan is left |
 | The tip of today's bar blinks (today, usage) | Claude is working: the day is still being written |
@@ -438,6 +483,7 @@ you can step. So a screen can be designed without flashing.
 ```bash
 make screens                 # every scene in tools/screens.py -> build/sim/screens/*.png + sheet.png
 tools/screens.py out now ask # into out/, only the scenes whose names start with "now" or "ask"
+tools/patience.py            # Blip kept waiting: a GIF of each stage and of "finally!" -> build/fun/ (needs ffmpeg)
 tools/shot.py out.png        # a screenshot of the buddy through the bridge's mirror (the virtual one if none is plugged in)
 tools/shot.py f-%d.png --at 0.5 1.0 1.5    # several moments
 tools/sheet.py all.png a.png b.png --cols 3  # join pictures into a contact sheet
@@ -450,6 +496,10 @@ The simulator also covers states that are awkward to stage on a desk: a failed t
 or has just reset (`usage-low`, `usage-reset`). `tools/screens.py out usage` draws every usage
 state. The picture at the top of this page comes from the real panel, through the mirror
 (`tools/shot.py`).
+
+On the buddy itself, or in the popover, **Try the faces** has the stages too, so nobody has to wait
+two hours for a skeleton: the second row of buttons in the control panel, the menu bar app's
+**Try the Faces** menu, or [`POST /api/simulate`](02-bridge.md#wire-protocol-bridge--buddy).
 
 The buddy also reports its own frame timing: `GET /api/device` returns the frames drawn, the worst
 gap between two frames and the average time to draw one since the last call. On the real board that

@@ -49,7 +49,7 @@ Phone access is off until you turn it on.
 |---|---|---|
 | See every session | The hooks the bridge already has | Every surface, including VS Code and the desktop app |
 | Allow or deny a tool | A `PermissionRequest` HTTP hook that the bridge holds open until the phone answers | Claude Code shows its own dialog at the same time. Whichever answer comes first wins (measured in the terminal on 2.1.337; the docs say the same for VS Code and the desktop app). When you answer at the desk, the phone's card goes away, and a notification for it says "Answered at your Mac" (below) |
-| Allow, and don't ask again | `updatedPermissions` from Claude Code's own suggestions | The phone spells out each rule ("Allow Bash(npm test:*) in this project, for you"), and only those it shows are applied. Needs Face ID (iPhone app) or a second tap to confirm (web app) |
+| Allow, and don't ask again | `updatedPermissions` from Claude Code's own suggestions | The phone spells out each rule ("Allow Bash(npm test:*) in this project, for you"), and only those it shows are applied. Needs Face ID (iPhone app) or a second tap to confirm (web app), and the passkey when the phone has one |
 | Deny and stop Claude | `deny` with `interrupt: true` | |
 | Answer a question | `allow` with `updatedInput.answers` | Multi-select answers are joined with ", " |
 | Approve a plan | `allow` on `ExitPlanMode`; with **Approve and accept edits**, also `setMode` `acceptEdits` for the session | As in the terminal: **Approve** leaves Claude asking before edits, **Approve and accept edits** lets it edit without asking (it still asks before commands), **Keep planning** denies with your note. No other mode can be chosen. Measured on 2.1.339 |
@@ -75,14 +75,17 @@ Limits:
   Deny buttons, and the app connects just long enough to answer: in the iPhone app, and in the web
   app on Android and on computers. On an iPhone, the web app's notifications have no buttons
   (Safari doesn't offer them): tap one to open the request.
-- **The hook waits at most 10 minutes.** After that Claude Code's dialog is the only way to answer.
+- **A request waits up to 12 hours**, while the Mac is awake and Blip runs. After that Claude Code's
+  dialog on the Mac is the only way to answer. See [How long a request waits](#how-long-a-request-waits).
 - **Answered at the desk.** In the terminal, Claude Code drops the hook's request at once. The VS
-  Code extension and the desktop app leave it open until the hook's timeout (measured: plans and
-  questions answered at the Mac stayed on the phone for ten minutes), so the bridge also watches
-  what follows. The request names no tool call, but the `PreToolUse` just before it does, with the
+  Code extension and the desktop app leave it open until the hook's timeout (measured when that was
+  ten minutes: plans and questions answered at the Mac stayed on the phone for all of it), so the
+  bridge also watches what follows. The request names no tool call, but the `PreToolUse` just before it does, with the
   same tool and input. An approval brings `PostToolUse` for that call; a denial brings no hook, but
   the transcript gets the call's result within a second (the bridge reads only tool call IDs
-  there). The turn ending or a new prompt settles the rest. Then the card goes, and phones that got
+  there). The turn ending or a new prompt settles the rest, and so does Claude Code's list of
+  sessions, which says `waiting` while a dialog is open: once it has said so and then no longer does,
+  for two looks 5 seconds apart, the dialog is gone. Then the card goes, and phones that got
   a notification get a sealed `settled` push that replaces it with "Answered at your Mac" (or "on
   another phone"), quietly and with no buttons. A push must show something, so this is replaced
   rather than removed; the app closes it when it next opens.
@@ -92,26 +95,37 @@ Limits:
 
 ## Set it up
 
-1. **Deploy the relay** (once, free): [relay/README.md](../relay/README.md). You get an address
-   like `wss://agent-buddy-relay.<you>.workers.dev`. It serves the web app too.
+**The short way:** `./install.sh --phone`, in the folder you installed Blip from. It does steps 1 to 3
+and goes on to pairing, and asks before it puts anything on your Cloudflare account. Your part is
+the phone: steps 4 to 6. The same command again pairs another phone. It needs Node 22.12 or later.
+
+Step by step:
+
+1. **Deploy the relay** (once, free): [relay/README.md](../relay/README.md#deploy). You get an address
+   like `https://blip-relay.<you>.workers.dev`. It serves the web app too. (A relay from before
+   December 2026 is called `agent-buddy-relay`, and keeps that name:
+   [updating](../relay/README.md#updating).)
 2. **Update the hooks**: `./install.sh --hooks`, or `node bridge/install-hooks.js`. This adds the
    approval hook. `node bridge/install-hooks.js --check` says whether you have it. Without it no
    approval reaches a phone. The menu bar app checks at start, and then **Phone Access** offers
-   **Let Phones Answer Approvals…**, which runs the installer after you say yes. A session keeps
-   the hooks it started with, so start open sessions again afterwards.
+   **Let Phones Answer Approvals…**, which runs the installer after you say yes. With hooks from a
+   version that gave phones ten minutes, it offers **Let Them Wait Up to 12 Hours…** instead. Start
+   open sessions again afterwards if their requests don't reach the phone, or still run out early.
+   (A terminal session on Claude Code 2.1.339 took up the new hook without that.)
 3. **Turn it on.** In the menu bar, choose Blip → **Phone Access** → **Turn On Phone
-   Access**, and give it the relay's address. Without the app:
-   `curl -X POST -d '{"enabled":true,"relay":"wss://…"}' http://127.0.0.1:7337/api/remote`.
+   Access**, and give it the relay's address. Without the app: `./install.sh --phone --relay https://…`,
+   or `node bridge/pair.js --relay wss://…`, which does this step and pairs a phone
+   ([without the app](#without-the-app)).
    Under **What Phones Can Do**, the same menu has three more switches, all off at first:
    - **See Conversations**: the conversations, what changed, pictures, search and the summary;
    - **Start Sessions**: new sessions, and old ones picked up again;
    - **Keep This Mac Awake While Claude Works**: `caffeinate -i` while any session works, so the
      Mac doesn't sleep under a long task (macOS only).
 
-   Without the app: `{"conversations":true}`, `{"startSessions":true}` or `{"keepAwake":true}` to
-   the same address.
+   Without the app: `./install.sh --conversations` and `./install.sh --start-sessions` for the first
+   two, and `--no-conversations` and `--no-start-sessions` to turn them off again.
 4. **Put the app on your phone.** Open the relay's address on the phone,
-   `https://agent-buddy-relay.<you>.workers.dev`. The Mac's pairing window (next step) shows it
+   `https://blip-relay.<you>.workers.dev`. The Mac's pairing window (next step) shows it
    as a QR code for the camera too. Then add it to the Home Screen, and open Blip from there:
    - **iPhone:** in Safari, Share → **Add to Home Screen**. Notifications need iOS 16.4 or later.
    - **Android:** **Install** in the app, or Chrome's menu → **Add to Home screen**.
@@ -119,7 +133,10 @@ Limits:
    Or build the native iPhone app instead: [ios/README.md](../ios/README.md). It needs Xcode, and
    the Apple Developer Program for push notifications.
 5. **Pair.** On the Mac, choose **Phone Access → Pair a Phone…**. Then, in the app, tap **Scan the
-   code** and scan the big code.
+   code** and scan the big code. The Mac asks **Pair this phone?**, with the phone's name and six
+   digits. The phone shows six digits too. If they're the same, choose **Pair**.
+   - Until you do, the phone gets nothing and can do nothing. Blip waits 5 minutes for your answer;
+     **Don't Pair**, closing the window and no answer are all a no.
    - The code works once, for 10 minutes.
    - **Copy Link** gives the same thing as an `agentbuddy://pair/…` link, to paste into the app.
    - On an iPhone, pair in the Home Screen app, not in Safari. The Home Screen app keeps its own
@@ -132,7 +149,45 @@ Limits:
 To remove a phone, choose **Phone Access → Phones → Remove…** on the Mac. To stop everything,
 choose **Turn Off Phone Access**. Any request still waiting is released to the desk at once.
 
-**The stop hook (optional).** To stop any session from the phone at its very next step, not only
+### Without the app
+
+On Linux, or on a Mac without the menu bar app, pair from a terminal, as the user who runs the
+bridge:
+
+```bash
+node bridge/pair.js --relay wss://blip-relay.<you>.workers.dev   # the first time
+node bridge/pair.js                                                     # after that
+```
+
+It shows the app's address as a QR code, then the pairing code. Once a phone has scanned it, it
+shows the phone's name and the six digits, and asks. Only `y` or `yes` is a yes; Return, Ctrl-C and
+no answer in 5 minutes are a no. The pairing code needs a window of about 75 by 40 characters;
+in a smaller one it waits until you enlarge it. `--link` prints the link to paste instead. The link
+is as good as the code: whoever has it can ask to pair.
+
+It finds an installed bridge, or one run by hand from this folder. For any other, say which:
+`BUDDY_PORT`, and `BUDDY_STATE_FILE` for its state file.
+
+Everything else in the Phone Access menu is one request to the bridge, with its
+[local key](#the-local-key):
+
+```bash
+KEYFILE=~/.local/share/claude-buddy/control.key
+# on a Mac: KEYFILE=~/"Library/Application Support/Claude Buddy/control.key"
+# a bridge run by hand: KEYFILE=bridge/control.key
+remote() {   # the key goes in through a file, so it doesn't show in the list of processes
+  curl -s -X POST -H @<(printf 'X-Blip-Key: %s\n' "$(cat "$KEYFILE")") -d "$2" "http://127.0.0.1:7337/api/remote$1"
+}
+
+remote '' '{"conversations":true}'            # or startSessions, or keepAwake; false turns it off
+remote '' '{"enabled":false}'                 # phone access off
+curl -s http://127.0.0.1:7337/api/remote      # the phones ("devices"), each with its id
+remote /devices '{"remove":"<id>"}'           # remove one
+```
+
+### The stop hook
+
+**Optional.** To stop any session from the phone at its very next step, not only
 the background ones or those waiting on you, add a hook that asks the bridge before each tool call:
 `node bridge/install-hooks.js --stop-hook` (and `--no-stop-hook` to take it out again). It's a
 command with a 5 second timeout: `curl` asks the bridge, and only when the bridge says `stop` does
@@ -140,6 +195,86 @@ the command print its one fixed answer, which ends the turn. So it blocks only a
 phone asked to stop in the last 10 minutes, once, and nothing listening on the bridge's port can
 use it to allow or change a tool call. When the bridge isn't running, Claude Code carries on as
 if it weren't there. It adds a few milliseconds to each tool call.
+
+## How long a request waits
+
+**Up to 12 hours** (11 h 59 min: the bridge lets go a minute before Claude Code would). The limit
+is the approval hook's `timeout` in `~/.claude/settings.json`, and the hook's address tells the bridge
+the same number, `/hook/permission?wait=43200`. `bridge/waits.js` has it once, for both. Claude Code
+names no maximum for a hook's timeout ([hooks](https://code.claude.com/docs/en/hooks)): 600 seconds is
+only its default.
+
+**Why 12.** It covers an evening and a night. Nothing we measured changed with the length of the wait:
+one local connection stays open, with nothing sent on it. But the longest wait we have measured is
+shorter than the limit:
+
+<!-- waits -->
+
+A request gets less than 12 hours when:
+- **the hook is from an earlier version of Blip:** ten minutes (590 seconds). `node
+  bridge/install-hooks.js --check` says so (exit 4, or 5 when away mode's hook is missing too), the
+  bridge writes it in its log, and the menu bar app offers the update;
+- **nobody is at the Mac's end:** `claude -p`, or a program that runs Claude Code. `claude -p` shows no
+  dialog and does nothing until the hook answers (measured on 2.1.339), so it still gets ten minutes,
+  not a night. The bridge tells them by the `sdk-…` entrypoint in Claude Code's list of sessions;
+- **a hundred are waiting already:** the next one is answered at the Mac only.
+
+**What ends it early, and what the phone shows then:**
+
+| What happens | The request | On the phone |
+|---|---|---|
+| Answered at the Mac | Settled by whichever answer came first | The card goes. Its notification says "Answered at your Mac" |
+| The relay or the internet goes away | Keeps waiting, and so does one asked meanwhile | "Asleep or offline", and no card, since it couldn't be answered. When the link is back: what still waits, with a notification for what was asked meanwhile |
+| The link dies without a word (another network, the Mac slept) | Keeps waiting | The bridge notices within a minute and a half, when the relay's `pong` stays out, and connects again |
+| The bridge stops or starts again | Can no longer be answered from a phone: Claude Code's connection went with the bridge, and it asks only once. Its dialog on the Mac carries on | The card goes, its notification says so, and the session shows **at the Mac**, with the reason |
+| It runs out | No decision: the dialog on the Mac carries on | The same |
+| The Mac sleeps | Not tested. The phone can't reach a sleeping Mac | "Asleep or offline". **Keep This Mac Awake While Claude Works** counts a request that waits on a phone as work |
+
+For the notifications, the bridge keeps a note of what it told phones is waiting (the request's ID,
+the session and the title, not the command) in `remote-waiting.json`, next to `remote.json`, mode
+0600. The file is there only while something waits. The relay asks the push services to keep every
+notification for 12 hours, for a phone that's off or out of reach. It isn't told which ones are
+requests, or how long one has left: that is inside the seal, and the phone goes by it.
+
+**Many at once.** With 99 requests held, each writing a 20 KB file, the bridge took 23 MB more memory
+and 0.15% of a core. One message to a phone has to stay under the relay's 256 KB, so past about 110 KB
+of requests the rest come with their start only (`trimmed`). One whose command, plan or question is cut
+like that can't be allowed from the phone until others are answered and it comes whole.
+
+**The reminder.** When nobody has answered for 15 minutes, the web app gets one more notification:
+
+> **api · Run a command**
+> git push origin main
+> Still waiting, 15 min now. I have started a web.
+
+- It takes the first one's place: the same request, the same buttons under the same rules, with the
+  command first and Blip's line after it. The browser is asked to alert again, which Android and
+  Chromium need to be told.
+- Once per request, and once for everything a session asks at the same time. Never a second one.
+- Not to a phone that has Blip on its screen, or that has **A reminder after 15 minutes** turned off (in
+  Settings, on by default; it's kept per phone). If the relay can't be reached at that moment, it goes
+  within a minute of the link coming back, if the request still waits.
+- It's sealed like the first one: Apple, Google and the relay can't read it.
+- The native iPhone app doesn't get it.
+
+## API keys and gateways
+
+Blip doesn't use Claude Code's login, and works the same without a claude.ai account. It needs hooks,
+transcripts, and Claude Code's list of sessions and inboxes, and those are there whatever Claude Code
+signs in with. Measured with Claude Code 2.1.339 in a terminal on macOS, against a stand-in for the API
+on the same machine (nothing went to Anthropic), in three setups: an API key alone
+(`ANTHROPIC_API_KEY`), an API key with another address (`ANTHROPIC_BASE_URL`), and a gateway's token
+(`ANTHROPIC_AUTH_TOKEN` with `ANTHROPIC_BASE_URL`). In each, from the phone: a command allowed, one denied
+with a note, a question answered, a plan approved, the conversation read and followed live, a message
+sent to the session, and a session started, answered and stopped. Not tested: Amazon Bedrock,
+Google Vertex AI, Microsoft Foundry, and any particular gateway product.
+
+Two things differ:
+- **Sessions started from the phone** run with what the bridge can see, and the menu bar app and a
+  service don't see what your shell profile exports. If the key or the gateway is set only there, the new
+  session says "Not logged in". Put it in the `env` block of `~/.claude/settings.json` instead
+  (measured: that works).
+- **Plan usage** stays empty: an API key has no plan limits. The token counts work.
 
 ## Security
 
@@ -156,18 +291,19 @@ This is remote control of your Mac, so:
   - It can drop messages, but can't read, forge or replay them.
   - It does serve the web app's code, which is a reason to trust it more than the above: see
     [the web app](#the-web-app) below.
-- **Pairing** happens by QR code, shown on the Mac. The code holds:
+- **Pairing takes a QR code and a yes.** The code is shown on the Mac, and holds:
   - the relay's address;
   - the room's secret (to get into the relay room at all);
   - the Mac's public key;
   - a one-time pairing secret.
 
-  A phone becomes a device only when it proves that it knows the pairing secret and holds the
-  private key it presented. The code works once, for 10 minutes. Closing the window cancels it,
-  and so does making a new one.
-- **Check the pairing code.** After pairing, the Mac and the phone both show six digits. They're
-  derived from the two keys. If someone else saw the QR code and paired first, the Mac shows their
-  code, not yours: remove that phone.
+  A phone that proves it knows the pairing secret, and holds the private key it presented, may ask.
+  It becomes a device only when someone at the Mac says yes ([below](#a-yes-at-the-computer)). The
+  code works once, for 10 minutes. Closing the window cancels it, and so does making a new one.
+- **Compare the six digits.** Each end works them out from the two keys. If someone else saw the QR
+  code and scanned it first, the Mac asks about their phone, with their digits, and yours says the
+  code was already used: choose **Don't Pair**, and make a new code.
+- **Changing phone access takes the [local key](#the-local-key)**, which only your user can read.
 - **Keys.**
   - Each phone makes its own P-256 key for each Mac. In the iPhone app it lives in the Secure
     Enclave and never leaves it. In the web app it's a WebCrypto key made non-extractable, kept in
@@ -190,13 +326,14 @@ This is remote control of your Mac, so:
     second tap).
   - Invisible characters (bidi controls, zero-width characters, control characters) are spelled
     out, like `⟨U+202E⟩`, and make the request risky.
-- **Face ID.** The iPhone app asks for it before:
+- **Face ID, and asking twice.** The iPhone app asks for Face ID before:
   - allowing a risky command;
   - "don't ask again".
 
-  The settings add "every approval" and "messages". The web app can't use Face ID: it shows the
-  command again and asks you to confirm, for the same two, and for every approval with **Confirm
-  every approval** on. The bridge flags these commands as risky:
+  Its settings add "every approval" and "messages". The web app shows the command again and asks you
+  to confirm, for the same two, and for every approval with **Confirm every approval** on. With
+  **Lock Blip with a passkey** on, every approval also needs Face ID, a fingerprint or the phone's
+  code, and the Mac checks it ([the passkey](#the-passkey)). The bridge flags these commands as risky:
   - `rm -rf` and `sudo`;
   - piping a download into a shell;
   - force-pushes and `git reset --hard`;
@@ -217,9 +354,9 @@ This is remote control of your Mac, so:
   - The buttons, and the request they act on, come from inside the sealed payload, never from
     what the relay sends. A notification for a request that has run out has no buttons.
   - Deny comes first.
-- **A record.** Every pairing, decision and message is appended to `remote-log.jsonl` next to
-  `remote.json`. Commands are cut to 300 characters there, and message text is not logged, only
-  its length.
+- **A record.** Every phone that asked to pair, your answer, and every decision and message is
+  appended to `remote-log.jsonl` next to `remote.json`. Commands are cut to 300 characters there,
+  and message text is not logged, only its length.
 - **Limits.** At most 20 messages (and pictures) per phone per 10 minutes, and at most 30 pushes a
   minute per relay room (both kinds together). With conversations on: what reads transcripts, runs
   `git` or starts `claude` runs one request at a time per phone, with 16 at most waiting; 120 diffs,
@@ -231,6 +368,65 @@ This is remote control of your Mac, so:
   - When you remove a phone, the Mac asks the relay to block that phone's ID too.
   - The Mac's credential comes from its private key, and each phone's from the key it shares with
     the Mac.
+
+### A yes at the computer
+
+A phone that has scanned the code waits. The Mac app asks about it (or `pair.js`, in a terminal).
+Until the yes:
+
+- It gets nothing: no sessions, no requests, no notification. The bridge tells it the Mac's name and
+  how long it will wait for you, and the phone shows its six digits and what to do at the computer.
+- It can do nothing: every request it sends is refused.
+- It isn't stored. The bridge keeps it in memory only.
+
+What ends the wait:
+
+| | |
+|---|---|
+| **Yes** | The phone is saved as a device and gets the sessions. If its connection had dropped, it finds itself paired when it comes back |
+| **No** | It's turned away, and the relay blocks its ID. To try again it needs a new code, and makes a new key |
+| **5 minutes** without an answer | Turned away. To try again: a new code |
+| **A second phone**, with the same code | Told that the code was used. The first one goes on waiting |
+| **A new code** on the Mac | The phone that waited with the old one is turned away. One waits at a time |
+| **Phone access off**, or another relay | Turned away |
+| **The bridge restarts** | It forgets the waiting phone and any open code, and the phone is told to start over. Paired phones stay paired |
+
+A phone that drops off while it waits (its screen locks on the way to the Mac) can come back and
+wait on; its 5 minutes don't start again. In `remote-log.jsonl`, `pairing-asked` is a phone asking,
+`paired` a yes, and `pairing-refused` the rest, with the reason (a restart leaves no line).
+
+Phones paired before this version stay paired.
+
+### The local key
+
+The bridge listens on 127.0.0.1, and that address isn't yours alone: any program, and any other user
+of the computer, can reach it. So a request that changes phone access (any `POST` to `/api/remote`
+or below it) must carry the key in `control.key`, next to the bridge's `state.json`. Without it the
+answer is 403, and nothing changes.
+
+- The key is 32 random bytes. The bridge makes it when there's none, with mode 0600: only your user
+  can read it. If it can't write the file, it refuses every change.
+- The menu bar app and `pair.js` read it there. To change it, delete the file and restart the bridge.
+
+**What it stops:** another user of this computer, and a program that can reach the port but not your
+files (a sandboxed app, a container), from setting the relay, turning a switch on, opening a pairing
+code, saying yes to a phone, or removing one.
+
+**What it doesn't stop:**
+
+- **A program running as you.** It can read `control.key`, and say yes to its own phone. It could as
+  well change Blip's own files, or `~/.claude/settings.json`. macOS and Linux give your programs
+  your files, and no key in a file changes that.
+- **Reading.** `GET /api/state`, `/api/events`, `/api/remote` and the control panel need no key, so
+  any user of this computer can read what they show: session names, each session's last prompt
+  (unless you turned prompts off), commands, file names, usage, the relay's address and the names of
+  your phones. Not a conversation, and not a pairing code.
+- **The rest of the API.** Any user of this computer can still send the bridge events, change what
+  the buddy shows, or switch away mode. A made-up event shows up as a session, and a made-up approval
+  request can reach your phone; your answer goes to whoever made it up, not to Claude Code.
+- **A bridge that isn't the bridge.** While Blip isn't running, another program could listen on its
+  port, and the menu bar app or `pair.js` would send it the key. If you share the computer with
+  people you don't trust, phone access isn't for that computer.
 
 ### Conversations on phones
 
@@ -374,17 +570,25 @@ keys = HKDF-SHA256(ikm, salt = h, info = "AgentBuddy/1 session", 64 bytes)
   Mac holds M.
 - **The phone's first message** must be `{"t":"hello","name":…}`, counter 0. It proves the phone
   holds P, and, while pairing, that it knows psk. Until it arrives, nothing else is accepted.
+- **While pairing, the Mac answers the hello** with
+  `{"t":"pending","now":ms,"expiresAt":ms}`: it waits for a yes at the computer until then. Every
+  request gets `{"t":"ack","n":…,"ok":false,"error":"Waiting for a yes at the computer."}`. The first
+  `state` is the yes. The Mac doesn't send the six digits: the phone works them out itself.
+- **Coming back while it waits**, the phone shakes hands with `"pair": false`: the Mac knows its key
+  by then. If it hadn't heard `pending` yet, it uses the pairing secret again, which goes on working
+  for that one key.
 - **Sealed frames** look like `{"t":"x","s":session id,"n":counter,"x":base64url(ciphertext|tag)}`:
   - AES-256-GCM;
   - the nonce is 4 zero bytes and the counter as a big-endian u64.
 - **Errors in clear** are `{"t":"err","code":…}`, with one of these codes:
-  - `unknown-device`
-  - `pairing-closed`
+  - `unknown-device` (also to a phone whose wait a bridge restart ended)
+  - `pairing-closed`: the code was used, closed or ran out; or nobody said yes in time
   - `rehandshake` (also the answer to anything the Mac can't open)
-  - `removed`
+  - `removed`: removed, or turned away while it waited
 
 Inside the sealed frames, the phone sends requests, each with a number `n`. The Mac answers each
-with `{"t":"ack","n":…,"ok":true|false,"error":…}`.
+with `{"t":"ack","n":…,"ok":true|false,"error":…}`, and `"gone":true` when it was an answer to a
+request that isn't waiting any more.
 
 | Phone → Mac | |
 |---|---|
@@ -399,7 +603,7 @@ with `{"t":"ack","n":…,"ok":true|false,"error":…}`.
 | `{"t":"note","title":"…","text":"…"}` | a note on the buddy's screen (30 and 300 characters at most) |
 | `{"t":"show","mode":"auto"\|"claude"\|"sessions"\|"clock"\|"stats"\|"usage"\|"message"}` | what the buddy shows (`message` is the last note) |
 | `{"t":"show","minutes":0-180,"label":"…"}` | a countdown on the buddy, then back to what it showed; `0` stops it. The label is 18 characters at most |
-| `{"t":"prefs","done":bool,"usage":bool,"digest":bool,"quick":["…"]}` | which notifications this phone wants beyond requests, and up to 3 quick replies |
+| `{"t":"prefs","remind":bool,"done":bool,"usage":bool,"digest":bool,"quick":["…"]}` | which notifications this phone wants beyond requests ([`remind`](#how-long-a-request-waits): a second one for a request nobody answers), and up to 3 quick replies |
 | `{"t":"challenge","purpose":"decide"\|"start"\|"resume"\|"passkey","ref":"…"}` | a one-time nonce for the passkey to sign; the ack has `nonce` |
 | `{"t":"passkey","key":{"id","publicKey","alg"},"proof":{…},"pk":{…}}` or `{"t":"passkey","remove":true,"pk":{…}}` | set, change or remove this phone's passkey. `proof` is the new passkey's assertion over `passkey:add:<nonce>`; `pk`, the old one's over `passkey:change:<nonce>` |
 
@@ -439,17 +643,22 @@ The Mac sends `{"t":"state","now":ms,"mac":"<name>","sessions":[…],"requests":
 - Sessions are `publicSession` from `server.js`, plus `inbox` (it can take messages) and `surface`
   (`terminal`, `vscode`, `desktop` or `jetbrains`, from Claude Code's session registry). Sessions
   quiet for 12 hours come with `archived: true`; the app keeps them under **Archived**
-  ([the archive](02-bridge.md#the-archive)).
+  ([the archive](02-bridge.md#the-archive)). `macOnly` says that what a session is asking can be
+  answered at the Mac only, and `macWhy` why: `hook` (it has no approval hook), `timeout` (it waited as
+  long as it could) or `restart` (the bridge started again since).
+- `today`: `prompts`, `tools`, `workMs`, and [the waiting meter](02-bridge.md#the-waiting-meter): `waitMs`,
+  `usualMs` and `waitLine`.
 - `away`: `on`, `since`, `hook` and `log`, as `/api/state` has it ([away mode](02-bridge.md#away-mode)); null from an older bridge.
 - `features`: `{"conversations","start","held","awake"}`, what this Mac allows now (`held`: the
   relay check failed). `you`: this phone's `passkey` (its id, or null) and `prefs`.
 - Requests have these fields:
-  - `id`, `session`, `label`, `at` and `expiresAt`;
+  - `id`, `session`, `label`, `at` and `expiresAt` ([how long it waits](#how-long-a-request-waits));
   - `kind`: `permission`, `question` or `plan`;
   - `tool` and `title`;
   - `risky`, `hidden` (it had invisible characters), `cut` (something shown only in part),
     `commandCut` (the command itself: it can't be allowed from the phone) and `length` (a cut
-    preview's full length);
+    preview's full length); `trimmed`, when so much is waiting that this one came with its start only
+    (it comes whole once others are answered);
   - `canAlways`, and `always`: `[{"i":0,"text":"Allow Bash(npm test:*) in this project, for you"}]`;
   - depending on the tool: `command`, `description`, `file`, `preview`, `questions` or `plan`.
 
@@ -474,6 +683,8 @@ web app.
 - Inside it: `{"v":2,"id","session","kind","risky","quick","exp","title","body","mac"}`.
   - `quick` means the body shows the whole request and it isn't risky.
   - `exp` is when the request runs out.
+  - `still` is in the reminder only: Blip's line, shown after the body. `quick` is about the body alone.
+  - `kind` `settled` replaces a request's notification with what became of it.
   - `kind` is also `done` (a long task finished; `replies`, the quick replies, when the session
     has an inbox), `usage` (a plan limit at 90%) or `digest` (the morning summary, between 8 and 11,
     once a day). The web app sends a quick reply from the notification as a `prompt`.
@@ -488,7 +699,7 @@ web app.
     good for 12 hours). The relay makes that key pair the first time it needs it and keeps it in a
     Durable Object of its own (`Keys`). The app subscribes with the public half, from
     `GET /v1/vapid`.
-  - TTL 600 seconds, urgency high.
+  - TTL 12 hours, as long as a request can wait, and urgency high. The same for every push.
   - The relay sends only to Apple's, Google's, Mozilla's and Microsoft's push services.
   - The app's service worker (`relay/app/sw.js`) opens `x` with each paired Mac's key in turn, and
     shows the session, the title and the command. Where the browser has notification buttons, it
@@ -528,7 +739,13 @@ Claude Code checks `session_id`, so a message can't land in the wrong session.
 
 - `cd relay && npm test` starts a throwaway bridge and the relay under `wrangler dev`, both on spare
   ports, with a stand-in inbox. A scripted phone then checks:
-  - pairing, and the pairing code;
+  - the local key: without it, or with a wrong one, every change is refused and nothing changes;
+  - pairing, and the six digits, the same at both ends;
+  - the wait for a yes: a waiting phone gets nothing (no state, no push) and every request it makes is
+    refused; a yes, a no, no answer in time, a second phone, a new code, phone access turned off, a
+    lost connection and a bridge restart; devices paired before still connect;
+  - `pair.js`: the QR codes it prints (read back with the app's own reader), a yes, a no, the end of
+    input, and a key that doesn't fit;
   - strangers, used codes, and impostors at the relay;
   - the real command, the risky flag, invisible characters and cut commands;
   - allow, deny, "always" (only the rules shown) and answers (long questions included);
@@ -559,9 +776,21 @@ Away mode: turned on from a phone, what was waiting answered, each kind's note g
 nothing sent to the phone, the Stop hook as the installer writes it (once a turn, main thread only,
 and an impostor on the port getting only the fixed note through), and off again. The buddy's screens:
 one picked from a phone, on the buddy and in the phone's state; a timer, with what comes back after
-it; stopped; and no unknown screen or overlong timer. That makes 182 checks.
+it; stopped; and no unknown screen or overlong timer.
+
+The waiting meter: two sessions waiting at once count once, midnight, sleep, a restart, away mode, an
+answer at the desk and one on the phone, and a "yes" to a command that keeps running. The reminder: one,
+sealed, with the first one's ID and rules; none when it's turned off, when the request was answered, or
+while Blip is on that phone's screen. Its 15 minutes are 3 seconds in the test.
+
+How long requests wait: the installer's hook and the bridge agree on 12 hours; an older hook and a
+program get ten minutes; a short wait that runs out leaves the session "at the Mac"; Claude Code's list
+saying the dialog is gone; the relay stopped and started again with a request waiting and another
+asked meanwhile; the bridge killed with one waiting; and a hundred at once. That makes 302 checks, in
+about three minutes. The waits in them are seconds long: the hours were measured by hand, above.
 - `cd relay && node test/shots.mjs` drives the web app's real screens in Chromium (a local Chrome,
-  or `--cdp <url>` for one elsewhere). It pairs through the pairing screen, answers a permission
+  or `--cdp <url>` for one elsewhere). It pairs through the pairing screen, with the waiting screen's
+  six digits checked against the bridge's before the yes, answers a permission
   and a question and approves a plan with Accept Edits, with the app's buttons, and checks that the
   hook gets them. It shows a session without the approval hook as "at the Mac", hands the service
   worker three sealed pushes, and saves phone-sized screenshots, light and dark, to
@@ -570,9 +799,10 @@ it; stopped; and no unknown screen or overlong timer. That makes 182 checks.
   with Chromium's virtual authenticator, that the passkey lock works end to end. Away mode is turned
 on from the home screen, answers a request at once, shows its card and what happened, and goes off
 with **I'm back**. The screen picker changes the buddy to the clock, starts a 25 minute timer and
-stops it, each checked at the bridge.
+stops it, each checked at the bridge. A request with 20 minutes left says so; with the bridge stopped it
+goes from the screen; and with the bridge started again the session says to answer it at the Mac.
 - `ios/Tools/check.sh` compiles the app's code for the Mac and renders its screens to
   `build/ios/shots`. `npm test -- --swift ../build/ios/interop` then runs the app's own Swift core
-  through the same bridge and relay as a second phone. That adds 20 checks. It uses a real Secure
-  Enclave key on Apple silicon, and checks that it opens a push the bridge sealed and reads the
-  request inside.
+  through the same bridge and relay as a second phone: first turned down, then paired with a yes. That
+  adds 26 checks. It uses a real Secure Enclave key on Apple silicon, and checks that it opens a
+  push the bridge sealed and reads the request inside.

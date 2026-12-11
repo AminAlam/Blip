@@ -22,7 +22,10 @@ let home = FileManager.default.homeDirectoryForCurrentUser
 // executable: existing installs carry on without a move.
 let supportDir = home.appendingPathComponent("Library/Application Support/Claude Buddy")
 let bridgeDir = supportDir.appendingPathComponent("bridge")
-let stateFile = supportDir.appendingPathComponent("state.json")
+/// The bridge's settings. BUDDY_STATE_FILE moves it, as it does for the bridge (to try the app against a test bridge).
+let stateFile = ProcessInfo.processInfo.environment["BUDDY_STATE_FILE"].map { URL(fileURLWithPath: $0) } ?? supportDir.appendingPathComponent("state.json")
+/// The local key, which the bridge writes next to them: changes to phone access need it (bridge/control.js).
+let controlKeyFile = stateFile.deletingLastPathComponent().appendingPathComponent("control.key")
 /// The node to run the bridge with, as install.sh or `make app` found it (see NodeFinder.swift).
 let nodePathFile = supportDir.appendingPathComponent("node-path")
 let logURL = home.appendingPathComponent("Library/Logs/Claude Buddy.log")
@@ -204,6 +207,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
     model.start()
     notifier.start()
     phone.checkHooks()
+    phone.watchForPhones()
   }
 
   func applicationWillTerminate(_ notification: Notification) {
@@ -260,7 +264,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
   }
 
   private func updateIcon(_ face: Face) {
-    icon.show(face)
+    icon.show(face, waitingSince: model.waitingSince)
     if let hw = state?.hardware, hw != lastHardware {   // one line in the log per change
       lastHardware = hw
       appLog(hw == .live ? "buddy connected: showing its screen and controls"
@@ -429,6 +433,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
       item.state = (state?.simulate ?? "live") == sim ? .on : .off
       faces.addItem(item)
     }
+    // the same, skipping ahead: how Blip runs out of patience when nobody answers
+    faces.addItem(.separator())
+    for (title, stage) in [("Kept Waiting 2 Minutes", "watch"), ("5 Minutes", "drum"), ("15 Minutes", "sigh"),
+                           ("Half an Hour", "web"), ("Two Hours", "bones")] {
+      let item = NSMenuItem(title: title, action: #selector(simulateWait(_:)), keyEquivalent: "")
+      item.target = self
+      item.representedObject = stage
+      item.state = state?.simulateStage == stage ? .on : .off
+      faces.addItem(item)
+    }
+    let answer = NSMenuItem(title: "Answered at Last", action: #selector(simulate(_:)), keyEquivalent: "")
+    answer.target = self
+    answer.representedObject = "answered"
+    faces.addItem(answer)
     let facesItem = NSMenuItem(title: "Try the Faces", action: nil, keyEquivalent: "")
     facesItem.submenu = faces
     menu.addItem(facesItem)
@@ -501,6 +519,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
 
   @objc private func simulate(_ sender: NSMenuItem) {
     if let sim = sender.representedObject as? String { model.simulate(sim) }
+  }
+
+  @objc private func simulateWait(_ sender: NSMenuItem) {
+    if let stage = sender.representedObject as? String { model.simulate("waiting", stage: stage) }
   }
 
   @objc private func sendMessage() {

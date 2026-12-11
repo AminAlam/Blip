@@ -39,13 +39,13 @@
       ],
       requests: [
         {
-          id: 'r1', session: 'api', label: 'Rate limits for the public API', at: t - 1 * min, expiresAt: t + 9 * min,
+          id: 'r1', session: 'api', label: 'Rate limits for the public API', at: t - 1 * min, expiresAt: t + 719 * min,
           canAlways: true, tool: 'Bash', kind: 'permission', title: 'Run a command', risky: false,
           command: 'npm run migrate -- --env staging', description: 'Apply the new rate_limits table on staging',
           always: [{ i: 0, text: 'Allow Bash(npm run migrate:*) in this project, for you' }],
         },
         {
-          id: 'r2', session: 'cache', label: 'Pick a cache', at: t - 2 * min, expiresAt: t + 8 * min,
+          id: 'r2', session: 'cache', label: 'Pick a cache', at: t - 2 * min, expiresAt: t + 718 * min,
           canAlways: false, tool: 'AskUserQuestion', kind: 'question', title: 'Claude has a question',
           questions: [{
             question: 'Which cache should the sessions use?', header: 'Cache', multiSelect: false,
@@ -57,11 +57,11 @@
           }],
         },
       ],
-      today: { prompts: 23, tools: 412, workMs: 3.2 * 60 * min },
+      today: { prompts: 23, tools: 412, workMs: 3.2 * 60 * min, waitMs: 14 * min, usualMs: 40_000, waitLine: 'Claude waited for you 14 min today. You usually answer in 40 s.' },
       features: { conversations: true, start: true, held: false, awake: false },
       away: { on: false, since: 0, hook: true, log: [] },
       screen: { mode: 'auto', timer: null },
-      you: { passkey: null, prefs: { done: true, usage: true, digest: false, quick: ['Continue', 'Commit it'] } },
+      you: { passkey: null, prefs: { remind: true, done: true, usage: true, digest: false, quick: ['Continue', 'Commit it'] } },
       usage: [
         { label: '5h', name: 'This session', used: 38, resetsAt: t + 140 * min },
         { label: 'week', name: 'This week, all models', used: 61, resetsAt: t + 3 * 24 * 60 * min },

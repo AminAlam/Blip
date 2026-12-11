@@ -15,38 +15,67 @@ phones.
 
 ## Deploy
 
-You need a Cloudflare account (the free plan is enough) and Node 20 or later.
+You need a Cloudflare account (the free plan is enough) and Node 22.12 or later, which wrangler
+(Cloudflare's command-line tool) asks for. In the root of the clone:
+
+```bash
+./install.sh --phone
+```
+
+It installs wrangler here, has you log in to Cloudflare, asks, deploys the relay, gives its address to
+Blip, turns phone access on and pairs your phone ([INSTALL.md](../INSTALL.md#7-the-phone-only-if-the-user-wants-it)).
+
+### By hand
 
 ```bash
 cd relay
-npm install
+npm ci
 npx wrangler login       # opens the browser, once
 npx wrangler deploy
 ```
 
-The first deploy asks you to choose a `workers.dev` subdomain. It then prints the relay's
-address, for example `https://agent-buddy-relay.<you>.workers.dev`. Give that address to Claude
-Buddy, either with `https://` or with `wss://`:
+The first deploy on a new account asks you to choose a `workers.dev` subdomain. It then prints the
+relay's address, for example `https://blip-relay.<you>.workers.dev`. Give that address to Blip, either
+with `https://` or with `wss://`:
 
 - **In the menu bar:** Phone Access → Relay Address…
-- **Without the app:**
-  `curl -X POST -d '{"relay":"wss://agent-buddy-relay.<you>.workers.dev"}' http://127.0.0.1:7337/api/remote`
+- **Without the app:** `./install.sh --phone --relay https://blip-relay.<you>.workers.dev`, in the root
+  of the clone. It turns phone access on and pairs your phone, too.
 
 The bridge needs Node 22 or later to reach the relay, because that version has a built-in
 WebSocket.
 
-The web app is then at `https://agent-buddy-relay.<you>.workers.dev`. Open it on your phone, add
+The web app is then at `https://blip-relay.<you>.workers.dev`. Open it on your phone, add
 it to the Home Screen, and pair from there ([docs/05-phone.md](../docs/05-phone.md#set-it-up)).
 
-To check that the relay is up, run `curl https://agent-buddy-relay.<you>.workers.dev/health`. It
-answers `{"ok":true,"name":"agent-buddy-relay","push":false,"webPush":true,"app":true}`. `push`
-(the iPhone app's notifications) turns `true` once Apple's keys below are set.
+To check that the relay is up, run `curl https://blip-relay.<you>.workers.dev/health`. It
+answers `{"ok":true,"name":"blip-relay","build":"…","push":false,"webPush":true,"app":true}`.
+- `push` (the iPhone app's notifications) turns `true` once Apple's keys below are set.
+- `build` is a hash of the relay's code, for `./install.sh --update` to see whether it changed. It's
+  empty when you deployed by hand.
 
-**Updating.** After pulling a new version of Blip, run `npx wrangler deploy` here again: the web
-app on your phone is whatever the relay serves, and it picks up the new version the next time it
-opens. Deploy before (or right after) you update the Mac: the bridge checks that the relay serves
-the web app it expects, and until they match, the phone's conversations and new sessions are held
-back (approvals keep working).
+## Updating
+
+`./install.sh --update`, in the root of the clone: it pulls, deploys the relay when it changed, then
+updates Blip on that computer. The order matters. The web app on your phone is whatever the relay
+serves, and the bridge checks that it's the one it expects. Until they match, the phone's
+conversations and new sessions are held back (approvals keep working). Computers that share a relay
+all need the update.
+
+By hand: `git pull`, `npx wrangler deploy` here, then `./install.sh` in the root.
+
+**If you deployed before December 2026**, your relay is called `agent-buddy-relay`, the name it had
+then. Keep that name: it's part of the address, and the web app's pairings belong to its address. A
+plain `npx wrangler deploy` would now make a second relay, called `blip-relay`, and leave yours as it
+was. So add the name:
+
+```bash
+npx wrangler deploy --name agent-buddy-relay
+```
+
+`./install.sh --update` takes the name from the address Blip already uses, so it needs nothing from
+you. Moving to the new name is possible too: deploy, give Blip the new address, pair your phones
+again, then `npx wrangler delete --name agent-buddy-relay`.
 
 ## Push notifications
 
@@ -59,9 +88,14 @@ Nothing to set up. The relay makes its own key pair for Web Push (VAPID) the fir
 asks for it, and keeps it in a Durable Object of its own (`Keys`). Turn notifications on in the
 app.
 
-The browser's push service (Apple's for Safari, Google's for Chrome on Android, Mozilla's for
-Firefox) delivers them. It gets a payload encrypted for the browser, and inside that only a blob
-sealed for your phone. The relay sends only to those push services.
+The browser's push service (Apple's for Safari, Google's for Chrome, Mozilla's for Firefox,
+Microsoft's for Edge) delivers them, and the relay sends to no other. What they see:
+
+- **The push service:** that your relay (its address, or the contact below) sends something to your
+  browser, when, how big it is, that it's urgent and how long it may wait. The message itself is
+  encrypted for the browser.
+- **Cloudflare, which runs the relay:** the browser's push address and keys, and a blob sealed for your
+  phone, which it can't open. So not which session, command or kind of request it is.
 
 Optionally, give the push services a contact address instead of the relay's own, in
 `wrangler.toml`:
@@ -94,9 +128,10 @@ Each phone tells its Mac which Apple server to use. Builds run from Xcode use th
 ("sandbox") server; TestFlight and App Store builds use production. One key works for both.
 
 What Apple and Cloudflare see in a notification:
-- The text "Agent Buddy: A session needs you".
-- A request ID.
-- A sealed blob that only the phone can open.
+- The phone's push token and the app's bundle ID, which say where it goes.
+- The text "Agent Buddy: A session needs you", the same for every notification.
+- That it's urgent, and when it expires.
+- A sealed blob that only the phone can open. The request's ID is inside it.
 
 The app's notification extension opens the blob on the phone and puts the session, the command and
 the buttons in its place.
@@ -108,8 +143,11 @@ are answered without waking it. While it sleeps, it isn't billed for time.
 
 Rough traffic:
 - A connected Mac sends a ping every 25 seconds.
-- While a session works, the bridge sends a state update every few seconds at most.
-- Each approval sends a push.
+- While a phone has the app open, the bridge sends it the sessions' state whenever something changes,
+  four times a second at most. A phone that shows the buddy's screen, or a conversation, gets that too.
+  With no phone connected, it sends none of this.
+- Each approval, question and plan sends a push to every phone with notifications on, and another when
+  it was answered somewhere else. A long task that finishes sends one too.
 
 All of that stays well inside the Workers Free plan's daily allowance of Durable Object requests.
 In that allowance, 20 incoming WebSocket messages count as one request. See

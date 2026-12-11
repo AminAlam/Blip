@@ -182,6 +182,7 @@ struct MacChip: View {
     case .idle: "paused"
     case .connecting: "connecting"
     case .handshaking: "saying hello"
+    case .waiting: "waiting for a yes on the Mac"
     case .macAway: "asleep or offline"
     case .failed: "can't connect"
     case .removed: "removed this phone"
@@ -251,6 +252,9 @@ struct TodayCard: View {
               stat("\(todays.map(\.prompts).reduce(0, +))", "prompts")
               stat("\(todays.map(\.tools).reduce(0, +))", "tool calls")
               stat(elapsed(todays.map(\.workMs).reduce(0, +)), "working")
+            }
+            ForEach(todays.compactMap(\.waitLine).filter { !$0.isEmpty }, id: \.self) { line in
+              Text(line).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
             if !limits.isEmpty {
               VStack(spacing: 10) {

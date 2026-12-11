@@ -19,7 +19,7 @@ struct RootView: View {
     .alert("Paired with \(model.justPaired?.name ?? "your Mac")", isPresented: .init(get: { model.justPaired != nil }, set: { if !$0 { model.justPaired = nil } })) {
       Button("OK") { model.justPaired = nil }
     } message: {
-      Text("Your Mac shows a code next to this phone: \(spaced(model.justPaired?.pairCode ?? "")). If it shows a different one, someone else paired too: remove it there.")
+      Text("This phone now sees your sessions and can answer Claude. To take that back, remove it on the Mac: Blip, then Phone Access.")
     }
   }
 }

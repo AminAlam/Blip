@@ -1,14 +1,14 @@
 {
   "note": "made by relay/hash-app.mjs from relay/app; the bridge checks the relay against it",
   "files": {
-    "/app.css": "e42f2d9b7686f996a14a7b8ce3a4768570b59acf7f0390b39483c1ab4de5aa1c",
-    "/app.js": "6313f1d660a03173381bb97613702ee24e3b3f1dc409377df0bdd76603152c3c",
-    "/buddy.wasm": "f74706885c0213e9517826ca6dd1fdced41046b38e1cf452bff29f6cd0f6defd",
+    "/app.css": "6c5e8b1fe5fd72f0923192a29c85d5be6a8a92ec773f6468b514a48ed9548d18",
+    "/app.js": "f38fcc05fea7b997291b71227c74cd782dc41f6cab1be52d0f993e2e2197a887",
+    "/buddy.wasm": "8b29623118f66791a73be4fe8bd4ab442c1bfd90b5cac1380a5d563307930b8e",
     "/chat.js": "18484d222f68bbf174dc168a1f1b97997940f91da011440477465c2bee4e22b2",
     "/core/buddy.js": "13a5caed2951a3bae9a2a38a559c1d5960c728c90300bc102b1a07ef5c8c2d8c",
-    "/core/demo.js": "9490bb6e13a09c2378ad34ed041f3a8ce1270fe929929c1e452211b3b791a536",
+    "/core/demo.js": "fd4be2bb41be5a43d04f4dada279967d7fad5ddb12451cc2a8d5549d6684eaf0",
     "/core/e2e.js": "681490ae5bd8c8f1f04d04074a1cc1c21cd3411ce7790291bc96256018252cd5",
-    "/core/link.js": "51a571dccf5a695cd3e19164a555fda64023b93699bfd85d960b223793db27ca",
+    "/core/link.js": "7cc070a4c4c727cf796e14deb17da234199797d3a4b2e80471a08fc77c79bed8",
     "/core/store.js": "5af91b6820010badecc937d1395e9cbecdb8192f5acee4e7d174a9d89912f544",
     "/icons/apple-touch-icon.png": "c7468927fb92496cd1abece515121d857365a72dbb24af5b05325c82a8868089",
     "/icons/badge-96.png": "3eca365627b8a7585063d038417a2617811acf9448807baa3ab0301e80e6d73b",
@@ -17,7 +17,7 @@
     "/icons/icon-maskable-512.png": "51897969c9ccf319ebdebcca479a4229e9b58422bed814fd96604e1e8e4f902d",
     "/index.html": "a5639b057b26402d5931af980e4154bf129feb4ffcd211186e548c1d8a26803a",
     "/manifest.webmanifest": "c9725164e09cf51ffceb91cc9946b9c358b2a7953abdbe31bfac2d6a23f02612",
-    "/sw.js": "0b51b97dbcc4ebb039c116d80b8e0dd2af9ac00432ab277c0e31e6aebfdd6e1f",
+    "/sw.js": "943e09d7c507e8c107208a22a12d8faff8bac6e22885c9268d1d52e8609aa411",
     "/vendor/jsQR-LICENSE.txt": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08",
     "/vendor/jsQR.js": "bc40c8a15196236b2314db0856f72ca0b49980cd5413b8c852a7349f5fee0859"
   }

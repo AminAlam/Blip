@@ -1,4 +1,4 @@
-// Agent Buddy relay: a Cloudflare Worker that passes sealed messages between a Mac's bridge and
+// Blip's relay: a Cloudflare Worker that passes sealed messages between a Mac's bridge and
 // its paired phones, and sends their push notifications. See README.md here and docs/05-phone.md.
 //
 // One Durable Object ("room") per Mac. The room's name is the hash of a secret that only the Mac
@@ -26,7 +26,8 @@
 // sends the app's notifications (Web Push, webpush.js) with a key pair it makes for itself (Keys).
 //
 //   GET /            the web app (app/index.html and the rest of app/)
-//   GET /health      {"ok": true, ...}
+//   GET /health      {"ok": true, ...}; `build` says which code this is (scripts/phone.mjs, when
+//                    install.sh deployed it), for install.sh to see whether it needs an update
 //   GET /v1/vapid    the public half of the relay's Web Push key, for the app to subscribe with
 
 import { DurableObject } from 'cloudflare:workers';
@@ -98,7 +99,7 @@ export default {
       return Response.redirect(url.href, 301);
     }
     if (url.pathname === '/health') {
-      return json({ ok: true, name: 'agent-buddy-relay', push: apnsReady(env), webPush: Boolean(env.KEYS), app: Boolean(env.ASSETS) });
+      return json({ ok: true, name: 'blip-relay', build: env.RELAY_BUILD || '', push: apnsReady(env), webPush: Boolean(env.KEYS), app: Boolean(env.ASSETS) });
     }
     if (url.pathname === '/v1/vapid') {
       if (!env.KEYS) return json({ error: 'web push is not set up on this relay' }, 404);
@@ -281,7 +282,7 @@ export class Room extends DurableObject {
         'apns-topic': this.env.APNS_TOPIC,
         'apns-push-type': 'alert',
         'apns-priority': '10',
-        'apns-expiration': String(Math.floor(now / 1000) + 600),
+        'apns-expiration': String(Math.floor(now / 1000) + webpush.PUSH_TTL),
       },
       body: JSON.stringify(body),
     }).catch((e) => ({ ok: false, status: 0, text: async () => e.message }));

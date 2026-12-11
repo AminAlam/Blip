@@ -16,7 +16,8 @@ final class FaceStage: ObservableObject {
 
   deinit { timer?.invalidate() }
 
-  func show(_ face: Face) {
+  func show(_ face: Face, waitingSince: Date? = nil) {
+    actor.waitingSince = waitingSince
     _ = actor.show(face)
     tick()
     guard timer == nil else { return }
@@ -58,7 +59,8 @@ struct FaceHead: View {
       head
     }
     .frame(width: 320, height: 152)
-    .onChange(of: model.face, initial: true) { _, face in stage.show(face) }
+    .onChange(of: model.face, initial: true) { _, face in stage.show(face, waitingSince: model.waitingSince) }
+    .onChange(of: model.waitingSince) { _, since in stage.show(model.face, waitingSince: since) }
     .onDisappear { stage.stop() }
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(label)
@@ -134,9 +136,33 @@ struct FaceWindow: View {
       let ink = GraphicsContext.Shading.color(oledBlue)
       let line = StrokeStyle(lineWidth: 1.15, lineCap: .round, lineJoin: .round)
 
+      if p.web {
+        let c = CGPoint(x: 1.4, y: 6.6)
+        var web = Path()
+        for end in [CGPoint(x: 7.6, y: 6.8), CGPoint(x: 5.4, y: 10.2), CGPoint(x: 1.6, y: 12.6)] {
+          web.move(to: c)
+          web.addLine(to: end)
+        }
+        for r: CGFloat in [1.7, 3.2, 4.7] {
+          web.move(to: CGPoint(x: c.x + r, y: c.y + 0.1))
+          web.addCurve(to: CGPoint(x: c.x + 0.1, y: c.y + r), control1: CGPoint(x: c.x + r * 0.62, y: c.y + r * 0.5),
+                       control2: CGPoint(x: c.x + r * 0.5, y: c.y + r * 0.62))
+        }
+        ctx.stroke(web, with: ink, style: StrokeStyle(lineWidth: 0.25))
+      }
+
       for cx: CGFloat in [6.4, 11.6] {
         let cy: CGFloat = 9.7
         switch p.eyes {
+        case .half:
+          var e = Path()
+          e.move(to: CGPoint(x: cx - 1.8, y: cy - 0.3))
+          e.addLine(to: CGPoint(x: cx + 1.8, y: cy - 0.3))
+          e.addCurve(to: CGPoint(x: cx - 1.8, y: cy - 0.3), control1: CGPoint(x: cx + 1.5, y: cy + 2.8),
+                     control2: CGPoint(x: cx - 1.5, y: cy + 2.8))
+          ctx.fill(e, with: ink)
+        case .socket:
+          ctx.stroke(Path(ellipseIn: CGRect(x: cx - 1.9, y: cy - 1.9, width: 3.8, height: 3.8)), with: ink, style: line)
         case let .open(h, dx):
           let r = min(1.1, h / 2)
           ctx.fill(Path(roundedRect: CGRect(x: cx + dx - 1.1, y: cy - h / 2, width: 2.2, height: h), cornerRadius: r), with: ink)
@@ -175,6 +201,10 @@ struct FaceWindow: View {
         }
       case .oh:
         ctx.fill(Path(ellipseIn: CGRect(x: 8.1, y: 12.6, width: 1.8, height: 2.1)), with: ink)
+      case .flat:
+        ctx.fill(Path(roundedRect: CGRect(x: 7, y: 13.4, width: 4, height: 0.9), cornerRadius: 0.45), with: ink)
+      case .teeth:
+        for x: CGFloat in [5.9, 7.7, 9.5, 11.3] { ctx.fill(Path(CGRect(x: x - 0.3, y: 13.2, width: 1.2, height: 2)), with: ink) }
       }
 
       // needs you: a "!" beside the face, in the panel's yellow, hopping in step with the icon's flash

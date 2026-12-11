@@ -5,6 +5,8 @@
 # No hardware needed (Node 20+; the app also needs the Xcode command line tools):
 #   make app        build + install the menu bar app (runs the bridge, starts at login)
 #   make bridge     run the bridge + control panel by hand (http://127.0.0.1:7337)
+#   make site       the public page, with the phone app's demo inside: build/site (docs/site.md;
+#                   "make site SERVE=7441" also serves it, at http://localhost:7441/Blip/)
 #
 # For the buddy (needs arduino-cli):
 #   make            compile the buddy firmware
@@ -56,7 +58,7 @@ ifeq ($(NO_ROSETTA),yes)
   CTAGS_STUB    := $(STUB_DIR)/ctags
 endif
 
-.PHONY: compile upload monitor ports check-port bridge app case screens wasm wasm-sdk media
+.PHONY: compile upload monitor ports check-port bridge app case screens wasm wasm-sdk media site
 
 compile: $(CTAGS_STUB)
 	arduino-cli compile -b $(FQBN) --build-path $(BUILD) $(COMPILE_FLAGS) $(SKETCH)
@@ -95,6 +97,9 @@ wasm-sdk:
 
 media:
 	tools/make_media.sh $(PART)
+
+site:
+	node site/build.mjs $(if $(SERVE),--serve $(SERVE))
 
 bridge:
 	cd bridge && ([ -d node_modules ] || npm install --no-fund --no-audit) && node server.js

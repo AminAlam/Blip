@@ -1,7 +1,8 @@
 // Screenshots of the web app, driven through its real screens: a relay under `wrangler dev`, a
 // bridge with pretend sessions, and a Chromium on the DevTools protocol. It pairs through the
-// pairing screen, answers a permission and a question with the app's own buttons (the bridge's
-// hook gets the answers), and saves phone-sized shots, light and dark.
+// pairing screen (and says yes for the Mac, as its menu bar app does), answers a permission and a
+// question with the app's own buttons (the bridge's hook gets the answers), and saves phone-sized
+// shots, light and dark.
 //
 //   cd relay && node test/shots.mjs                      a local Chrome, headless
 //   node test/shots.mjs --cdp http://<host>:<port>       a Chromium elsewhere (see below)
@@ -28,8 +29,12 @@ const OUT = path.join(HERE, '..', '..', 'build', 'web', 'shots');
 const arg = (name, dflt = null) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : dflt);
 const CDP_URL = arg('--cdp');
 const LISTEN = arg('--listen', '127.0.0.1');
-const RELAY_PORT = Number(arg('--port', 8790 + Math.floor(Math.random() * 100)));
-const BRIDGE_PORT = 7400 + Math.floor(Math.random() * 100);
+// ports nobody uses: another agent's test bridge may be running too
+const freePort = () => new Promise((resolve, reject) => {
+  const s = net.createServer().once('error', reject).listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
+});
+const RELAY_PORT = Number(arg('--port')) || await freePort();
+const BRIDGE_PORT = Number(process.env.BRIDGE_PORT) || await freePort();
 const ORIGIN = `http://localhost:${RELAY_PORT}`;
 const B = `http://127.0.0.1:${BRIDGE_PORT}`;
 const W = 390;
@@ -57,8 +62,9 @@ function start(cmd, args, opts, tag) {
   return p;
 }
 
+let KEY = '';   // the bridge's local key (control.key): the remote API takes changes only with it
 // (a request still held when the bridge stops just ends)
-const post = (p, body) => fetch(`${B}${p}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+const post = (p, body) => fetch(`${B}${p}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-blip-key': KEY }, body: JSON.stringify(body) })
   .then(async (r) => ({ status: r.status, body: await r.json().catch(() => null) }), () => null);
 
 // ---------------------------------------------------------------- the DevTools protocol, by hand
@@ -193,6 +199,7 @@ const held = [];
 try {
   await waitFor(() => fetch(`http://127.0.0.1:${RELAY_PORT}/health`).then((r) => r.ok), 60000, 'the relay');
   await waitFor(() => fetch(`${B}/api/remote`).then((r) => r.ok), 15000, 'the bridge');
+  KEY = (await readFile(path.join(tmp, 'control.key'), 'utf8')).trim();
   await post('/api/remote', { enabled: true, name: 'Studio Mac' });
   await waitFor(async () => (await (await fetch(`${B}/api/remote`)).json()).online, 10000, 'the relay link');
 
@@ -243,10 +250,21 @@ try {
   const { link } = (await post('/api/remote/pair', {})).body;
   await p.eval(`document.querySelector('.paste input').value = ${JSON.stringify(link)}`);
   await p.click('Pair');
-  await waitFor(() => p.has('dialog .code-big'), 15000, 'the paired dialog');
-  const code = await p.eval("document.querySelector('dialog .code-big').textContent.replace(/\\s/g, '')");
+  // it waits for a yes at the Mac, showing the same six digits
+  await waitFor(() => p.has('.card .code-big'), 15000, 'the waiting screen');
+  const code = await p.eval("document.querySelector('.code-big').textContent.replace(/\\s/g, '')");
+  const { pending: [asks], devices } = await (await fetch(`${B}/api/remote`)).json();
+  const same = asks?.code === code && devices.length === 0;
+  console.log(`${same ? 'ok  ' : 'FAIL'} the phone waits for a yes; both ends show ${code} (the Mac: ${asks?.code}, as "${asks?.name}"), and it isn't paired yet`);
+  if (!same) failed = true;
+  await p.shot('waiting');
+  await p.dark(true);
+  await p.shot('waiting-dark');
+  await p.dark(false);
+  await post('/api/remote/devices', { approve: asks.id });
+  await waitFor(() => p.has('dialog.sheet'), 15000, 'the paired dialog');
   const dev = (await (await fetch(`${B}/api/remote`)).json()).devices[0];
-  console.log(`${dev?.code === code ? 'ok  ' : 'FAIL'} paired through the screen; both ends show ${code} (the Mac: ${dev?.code}, as "${dev?.name}")`);
+  console.log(`${dev?.code === code ? 'ok  ' : 'FAIL'} paired once the Mac says yes`);
   if (dev?.code !== code) failed = true;
   await p.shot('paired');
   await p.click('Not now');

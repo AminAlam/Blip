@@ -16,7 +16,7 @@ guide (`hardware.md`) and the design notes, one file per piece.
 
 | Path | What | Language |
 |---|---|---|
-| `bridge/` | The bridge: `server.js` (hooks, sessions, HTTP API, serial link to the buddy), `usage.js` (plan usage and token counts, read-only), `away.js` (away mode: the answers Claude gets while you're away), `plan-refresh.js` (asks Claude Code for fresh plan figures: `claude -p` with one `get_usage` request), `virtual.js` + `buddy.wasm` (the virtual buddy: the firmware, compiled to WebAssembly, whose screen shows when no buddy is plugged in), `public/index.html` (control panel), `install-hooks.js` (the only code that edits `~/.claude/settings.json`), `claude-sessions.js` (Claude Code's own list of open sessions, read-only), `remote.js` (phone access: the relay link, pairing, held permission requests, the session inboxes, conversations, starting and stopping sessions), `e2e.js` (its crypto, matched by the app's `E2E.swift`), `conversation.js` (a session's conversation from its transcript, with secrets hidden; search, the summary since you left), `workspace.js` (`git` changes, pictures from the phone, `claude --bg` to start, resume and stop sessions, keep-awake), `passkey.js` (checks the phone's WebAuthn signatures), `relay-check.js` + `web-app.json` (is the relay serving the web app this bridge expects) | Node 20+ (phone access needs 22+, for the built-in WebSocket), ES modules, one optional dependency (`serialport`) |
+| `bridge/` | The bridge: `server.js` (hooks, sessions, HTTP API, serial link to the buddy), `usage.js` (plan usage and token counts, read-only), `away.js` (away mode: the answers Claude gets while you're away), `plan-refresh.js` (asks Claude Code for fresh plan figures: `claude -p` with one `get_usage` request), `virtual.js` + `buddy.wasm` (the virtual buddy: the firmware, compiled to WebAssembly, whose screen shows when no buddy is plugged in), `public/index.html` (control panel), `install-hooks.js` (the only code that edits `~/.claude/settings.json`), `claude-sessions.js` (Claude Code's own list of open sessions, read-only), `control.js` (the local key that changes to phone access need), `pair.js` (pairing from a terminal), `qr.js` (its QR codes), `remote.js` (phone access: the relay link, pairing, held permission requests, the session inboxes, conversations, starting and stopping sessions), `e2e.js` (its crypto, matched by the app's `E2E.swift`), `conversation.js` (a session's conversation from its transcript, with secrets hidden; search, the summary since you left), `workspace.js` (`git` changes, pictures from the phone, `claude --bg` to start, resume and stop sessions, keep-awake), `passkey.js` (checks the phone's WebAuthn signatures), `relay-check.js` + `web-app.json` (is the relay serving the web app this bridge expects) | Node 20+ (phone access needs 22+, for the built-in WebSocket), ES modules, one optional dependency (`serialport`) |
 | `app/` | The menu bar app: `ClaudeBuddy.swift` (app, menu, runs the bridge), `NodeFinder.swift` (which node runs the bridge), `BuddyModel.swift` (state from the bridge), `MenuBarFace.swift`, `FaceHead.swift`, `PopoverView.swift`, `LoginItem.swift`, `PhoneAccess.swift` (the Phone Access menu and the pairing window), `AwayMode.swift` (the Away Mode switch), `Notifier.swift` (notifications when a session needs you); `build.sh` | Swift, built with `swiftc` alone (no Xcode project) |
 | `relay/` | The relay: `src/index.js` (a Worker, one Durable Object per Mac, push notifications, serves the web app with its security headers, `Keys`: the relay's Web Push key pair), `src/webpush.js` (Web Push: RFC 8291 encryption and the VAPID signature), `wrangler.toml`; `hash-app.mjs` (writes `bridge/web-app.json`); `test/e2e.test.mjs` (bridge, relay, a scripted phone and the web app's core, end to end), `test/shots.mjs` (the web app's screens in Chromium) | JavaScript (Cloudflare Workers), wrangler |
 | `relay/app/` | The web app, the main phone app: `index.html`, `app.js` (the screens, plain DOM), `chat.js` (a conversation on screen: Markdown to elements, tool cards), `app.css`, `sw.js` (the service worker: notifications, answering from them, the share target, starting offline), `core/buddy.js` + `buddy.wasm` (the buddy's firmware running in the page, a copy of `bridge/buddy.wasm`), `core/e2e.js` (the phone's crypto in WebCrypto, matched by `bridge/e2e.js`), `core/link.js` (the link to each Mac), `core/store.js` (IndexedDB: the Macs, non-extractable keys, settings), `core/demo.js`; `icons/` (from `tools/web_icons.swift`), `vendor/jsQR.js` (the QR reader, Apache-2.0) | Plain JavaScript, no build step; classic scripts on one `Blip` global, so the page, the service worker and the Node test all load them |
@@ -74,6 +74,7 @@ BUDDY_PORT=7338 BUDDY_DEVICE=off BUDDY_STATE_FILE=/tmp/buddy-test/state.json nod
 | `BUDDY_USAGE_REFRESH=off` | never run `claude` to refresh the plan figures (the relay test sets it) |
 | `BUDDY_CLAUDE` | the `claude` that `plan-refresh.js` runs, and phone access starts and stops sessions with, instead of looking for it |
 | `BUDDY_CAFFEINATE` | the `caffeinate` that keeps the Mac awake while sessions work (default `/usr/bin/caffeinate`; setting it turns keep-awake on outside macOS too, for tests) |
+| `BUDDY_APPROVE_MS` | how long a scanned phone waits for a yes at the computer; it can only shorten the 5 minutes, for tests |
 | `BUDDY_WEB_APP` | the file of web app hashes the bridge checks the relay against (default `bridge/web-app.json`) |
 | `BUDDY_NODE` | the node for `install.sh`, `app/build.sh` and the app (default: `scripts/find-node.sh`) |
 | `BUDDY_WRANGLER` | the `wrangler` that `install.sh --phone` and `--update` run, in place of the pinned one in `relay/node_modules`: a stand-in, for tests |
@@ -92,7 +93,8 @@ curl -s -X POST -d '{"state":"waiting"}' http://127.0.0.1:7338/api/simulate   # 
 The whole API is in [docs/02-bridge.md](docs/02-bridge.md#wire-protocol-bridge--buddy). The bridge
 checks `Host` and `Origin`: use `127.0.0.1:<port>` or `localhost:<port>`.
 
-To see the app against your test bridge: `BUDDY_PORT=7338 "build/app/Blip.app/Contents/MacOS/ClaudeBuddy"`.
+To see the app against your test bridge: `BUDDY_PORT=7338 BUDDY_STATE_FILE=/tmp/buddy-test/state.json "build/app/Blip.app/Contents/MacOS/ClaudeBuddy"`
+(the state file tells it where the local key is).
 It quits at once if the installed app is running (one copy per bundle id), so only do this when the
 user agrees to quit theirs.
 
@@ -222,6 +224,9 @@ HOME=$H BUDDY_PORT=7338 ./uninstall.sh --purge
     bridge starts `claude --bg` only in a folder Claude Code has worked in (`folders()`), with
     `manual`, `acceptEdits` or `plan`, never `bypassPermissions` or `--dangerously-skip-permissions`,
     the prompt after `--`, and logs each one to `remote-log.jsonl`. Keep all three.
+  - **Every POST under `/api/remote` needs the local key** (`control.js`), and a phone that scanned a
+    code gets nothing before someone at the computer says yes. Keep both. Never put the key on a
+    command line: `ps` shows it to every user.
   - Both switches also wait for `relay-check.js`: if the relay serves a web app other than the one in
     `bridge/web-app.json`, they're held back.
   - **Away mode** (`away.js`) only ever says no, and keeps a turn going once. Its `Stop` hook's

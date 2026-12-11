@@ -25,6 +25,7 @@ import { createUsage, pace } from './usage.js';
 import { createPlanRefresh } from './plan-refresh.js';
 import { createVirtualBuddy } from './virtual.js';
 import { createRemote } from './remote.js';
+import * as control from './control.js';
 import { claudeSessions, isOpenSession } from './claude-sessions.js';
 import { createKeepAwake } from './workspace.js';
 import { awayAnswer, kindOf, nudge } from './away.js';
@@ -1237,7 +1238,7 @@ function remoteSummary() {
   return {
     enabled: r.enabled, online: r.online, error: r.error, relay: r.relay,
     phones: r.devices.map((d) => ({ id: d.id, name: d.name, online: d.online, code: d.code, passkey: d.passkey })),
-    pairing: r.pairing, waiting: r.waiting,
+    pairing: r.pairing, pending: r.pending, waiting: r.waiting,
     conversations: r.conversations, startSessions: r.startSessions, keepAwake: r.keepAwake, check: r.check,
     approvalHook,   // false: Claude Code's last request came without the phone's hook (see checkApproval)
   };
@@ -1390,6 +1391,11 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
     if (!originOk(req)) return sendJson(res, 403, { error: 'cross-origin request refused' });
+    // phone access is changed only by what can read the local key (control.js)
+    const remotePath = url.pathname.startsWith('/api/remote');
+    if (remotePath && !control.keyOk(controlKey, req.headers[control.HEADER])) {
+      return sendJson(res, 403, { error: 'this needs the X-Blip-Key header, with the key in control.key next to the bridge\'s state file' });
+    }
     const body = await readJson(req);
 
     // Claude Code's PermissionRequest HTTP hook: answered by remote.js, now or once the phone answers
@@ -1420,7 +1426,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
       return res.end(more ? 'away\n' : '');
     }
-    if (url.pathname.startsWith('/api/remote')) return sendJson(res, 200, await remoteApi(url.pathname, body));
+    if (remotePath) return sendJson(res, 200, await remoteApi(url.pathname, body));
 
     switch (url.pathname) {
       case '/hook':
@@ -1519,9 +1525,11 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+// All of these need the local key (control.js), checked before they get here.
 // POST /api/remote             {"enabled": true, "relay": "wss://…", "name": "Studio"}
 // POST /api/remote/pair        {} opens a pairing QR code (its link), {"close": true} closes it
-// POST /api/remote/devices     {"remove": "<device id>"}
+// POST /api/remote/devices     {"approve": "<device id>"} a phone that waits for a yes,
+//                              {"remove": "<device id>"} says no to it, or forgets a paired one
 // POST /api/remote/check       {} checks the relay's web app again (bridge/relay-check.js)
 async function remoteApi(pathname, body) {
   switch (pathname) {
@@ -1531,7 +1539,8 @@ async function remoteApi(pathname, body) {
       if (body.close) { remote.closePairing(); return remote.status(); }
       return remote.openPairing();
     case '/api/remote/devices':
-      if (body.remove) await remote.removeDevice(String(body.remove));
+      if (body.approve) await remote.approveDevice(String(body.approve));
+      else if (body.remove) await remote.removeDevice(String(body.remove));
       return remote.status();
     default: throw new Error('not found');
   }
@@ -1550,6 +1559,7 @@ try {
   log(`no virtual buddy (${e.message}): the app and the panel show the buddy's screen only while it is plugged in`);
 }
 
+const controlKey = await control.ensureKey(STATE_FILE, log);
 remote = await createRemote({
   stateFile: STATE_FILE, log, snapshot: phoneSnapshot, onChange: () => push(), buddyLines,
   session: (id) => {

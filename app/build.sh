@@ -44,7 +44,7 @@ if [ ! -d "$ROOT/bridge/node_modules" ]; then
     echo "    npm install failed: the bridge runs, but without the buddy hardware (serialport is optional)"
 fi
 mkdir -p "$SUPPORT/bridge"
-rsync -a --delete --exclude .state.json --exclude ".usage.json*" "$ROOT/bridge/" "$SUPPORT/bridge/"
+rsync -a --delete --exclude .state.json --exclude ".usage.json*" --exclude ".remote*.json*" --exclude control.key "$ROOT/bridge/" "$SUPPORT/bridge/"
 printf '%s\n' "$NODE" > "$SUPPORT/node-path"
 # carry over settings from a bridge you ran by hand, the first time
 if [ ! -f "$SUPPORT/state.json" ] && [ -f "$ROOT/bridge/.state.json" ]; then

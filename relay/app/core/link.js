@@ -11,6 +11,11 @@
 // WebCrypto is asynchronous and the counters must stay in order, so what arrives is handled one
 // frame at a time (`inbox`), and what goes out is sealed and sent one at a time (`outbox`).
 //
+// Pairing: the first handshake uses the QR code's secret. Then this phone waits ({t: 'pending'}, phase
+// `waiting`) until someone at the computer compares the six digits and says yes; until that the Mac
+// sends nothing and refuses everything. The first state is the yes (onPaired). Should the connection
+// drop meanwhile, it comes back with its key alone.
+//
 // Conversations: the page asks for a session's history a page at a time, then `watch`es it; the Mac
 // sends what's added ({t: 'chat'}) while it's watched. The buddy's screen: with `screen` on, the Mac
 // sends the lines its buddy gets ({t: 'buddy'}). Both are forgotten by the Mac with the connection,
@@ -27,6 +32,10 @@
   const UPLOAD_PART = 60 * 1024;   // a picture goes in parts this big (a sealed frame stays well under 256 KB)
   const HANDSHAKE_MS = 10_000;   // a hello with no answer by then is sent again
 
+  const SAID_NO = 'The computer turned this phone down. To try again, make a new code there.';
+  const NOT_PAIRED = "This phone wasn't paired. To try again, make a new code at the computer.";
+  const NO_ANSWER = 'Nobody at the computer said yes in time. Make a new code there and try again.';
+
   class LinkError extends Error {}
 
   class Link {
@@ -41,14 +50,16 @@
       this.deviceName = deviceName;
       this.push = push;            // { web: { endpoint, p256dh, auth } } or null
       this.WS = WebSocket;
-      this.phase = 'idle';         // idle | connecting | macAway | handshaking | ready | elsewhere | failed | removed
+      this.phase = 'idle';         // idle | connecting | macAway | handshaking | waiting | ready | elsewhere | failed | removed
       this.error = '';             // why, when failed
       this.state = null;
       this.receivedAt = 0;
       this.clockOffset = 0;        // the Mac's clock minus ours, in ms
       this.isDemo = false;
       this.onChange = null;        // (link) whenever phase or state changes
-      this.onPaired = null;        // (link) once, when the Mac has taken this phone in
+      this.onPaired = null;        // (link) once, when someone at the computer has said yes to this phone
+      this.waitUntil = 0;          // while pairing: the Mac waits for that yes until then (our clock)
+      this.waitTimer = null;
       this.ws = null;
       this.opening = false;
       this.channel = null;
@@ -84,6 +95,8 @@
 
     get name() { return this.state?.mac || this.pairing.name; }
     get isPairing() { return this.psk !== null; }
+    // the Mac has checked the pairing secret, and waits for a yes
+    get isWaiting() { return this.isPairing && this.waitUntil > 0; }
     get macPub() { return Blip.e2e.unb64u(this.pairing.macKey); }
     macTime(now = Date.now()) { return now + this.clockOffset; }
 
@@ -154,6 +167,7 @@
     close() {
       if (this.isDemo) return;
       this.wanted = false;
+      clearTimeout(this.waitTimer);
       clearTimeout(this.retry);
       this.retry = null;
       this.drop();
@@ -179,8 +193,9 @@
       this.retry = null;
       this.drop();
       if (!this.wanted || this.phase === 'removed' || this.phase === 'failed') return;
-      if (e?.code === 4003) return this.setPhase('removed');
-      if (this.isPairing) return this.setPhase('failed', "Couldn't reach the relay. Check the connection and try again.");
+      if (e?.code === 4003) return this.isPairing ? this.setPhase('failed', SAID_NO) : this.setPhase('removed');
+      // while it waits for a yes it keeps trying: a phone sleeps while you walk to the computer
+      if (this.isPairing && !this.isWaiting) return this.setPhase('failed', "Couldn't reach the relay. Check the connection and try again.");
       // 4000: another connection with this phone's id took over: the service worker answering a
       // notification (it lets go in a few seconds), or Blip open in another window. Take the line
       // back after a while, but not over and over: two windows would take it from each other for
@@ -235,7 +250,7 @@
       if (!fresh && this.handshake && Date.now() - this.handshakeAt < HANDSHAKE_MS) return;
       this.channel = null;
       const ws = this.ws;
-      const hs = await Blip.e2e.initiate(this.key, this.macPub, { pair: this.isPairing });
+      const hs = await Blip.e2e.initiate(this.key, this.macPub, { pair: this.isPairing && !this.isWaiting });
       if (this.ws !== ws) return;
       this.handshake = hs;
       this.handshakeAt = Date.now();
@@ -295,6 +310,7 @@
         const hello = { t: 'hello', name: this.deviceName };
         if (this.push) hello.push = this.push;
         this.sendSealed(hello);
+        if (this.isPairing) return;   // ready once the Mac says so (onMessage)
         this.setPhase('ready');
         this.resubscribe();
       } else if (d.t === 'x') {
@@ -309,12 +325,13 @@
       } else if (d.t === 'err') {
         if (d.code === 'rehandshake') return this.startHandshake();
         if (d.code === 'unknown-device' || d.code === 'removed') {
-          if (this.isPairing) this.setPhase('failed', "The Mac didn't accept this pairing code. Make a new one.");
+          if (this.isWaiting) this.setPhase('failed', d.code === 'removed' ? SAID_NO : NOT_PAIRED);
+          else if (this.isPairing) this.setPhase('failed', "The Mac didn't accept this pairing code. Make a new one.");
           else this.setPhase('removed');
           return this.drop();
         }
         if (d.code === 'pairing-closed') {
-          this.setPhase('failed', 'This pairing code was already used or has expired. Make a new one on your Mac.');
+          this.setPhase('failed', this.isWaiting ? NO_ANSWER : 'This pairing code was already used or has expired. Make a new one on your Mac.');
           return this.drop();
         }
       }
@@ -342,14 +359,30 @@
               ? { endsAt: Number(msg.screen.timer.endsAt) || 0, total: Number(msg.screen.timer.total) || 0, label: String(msg.screen.timer.label || '') } : null }
             : null,
         };
-        // The first state after pairing: the Mac has checked our hello and kept this phone
+        // The first state after pairing: someone at the computer said yes, and the Mac kept this phone
         if (this.psk) {
           this.psk = null;  // used once
+          this.waitUntil = 0;
+          clearTimeout(this.waitTimer);
+          this.setPhase('ready');
+          this.resubscribe();
           const cb = this.onPaired;
           this.onPaired = null;
           try { cb?.(this); } catch (e) { console.error(e); }
         }
         this.changed();
+      } else if (msg.t === 'pending' && this.psk) {
+        const left = Math.min(Math.max(Number(msg.expiresAt) - Number(msg.now) || 0, 0), 600_000);
+        this.waitUntil = Date.now() + left;
+        clearTimeout(this.waitTimer);
+        // the Mac says when it's over; this is for when it can't
+        this.waitTimer = setTimeout(() => {
+          if (!this.isWaiting) return;
+          this.setPhase('failed', NO_ANSWER);
+          this.drop();
+        }, left + 3000);
+        this.waitTimer.unref?.();
+        this.setPhase('waiting');
       } else if (msg.t === 'chat') {
         if (this.watching && msg.session === this.watching.session && Number.isInteger(msg.to)) this.watching.from = msg.to;
         this.emit('chat', msg);

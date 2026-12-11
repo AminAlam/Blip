@@ -1,15 +1,21 @@
 // Phone access: the menu bar's side of remote control (bridge/remote.js, docs/05-phone.md).
-// A submenu to turn it on, set the relay, pair a phone and remove one, and the window that shows
-// the pairing QR code. The code is good for ten minutes and one phone; closing the window cancels it.
+// A submenu to turn it on, set the relay, pair a phone and remove one, and the pairing window.
+// The window shows the QR code (good for ten minutes and one phone), then asks about the phone that
+// scanned it: "Pair this phone?", with the six digits the phone shows too. Nobody is paired without a
+// yes. Closing the window cancels the code, and is a no to a phone that waits. The question also
+// comes up by itself for a code shown elsewhere (node bridge/pair.js).
 
 import AppKit
+import Combine
 import CoreImage.CIFilterBuiltins
 import SwiftUI
 
 final class PhoneAccess: NSObject {
   private let model: BuddyModel
   private var window: NSWindow?
-  private var pairing: PairingInfo?
+  private var flow: PairingFlow?
+  private var answered = Set<String>()   // phones this window has said yes or no to
+  private var watching: AnyCancellable?
 
   init(model: BuddyModel) {
     self.model = model
@@ -98,15 +104,33 @@ final class PhoneAccess: NSObject {
 
   // ---------------------------------------------------------------- actions
 
+  /// A change to phone access. Says why when the bridge turns it down.
+  @MainActor @discardableResult
+  private func change(_ body: [String: Any], path: String = "api/remote", failed title: String = "That didn't work") async -> [String: Any]? {
+    switch await model.remote(body, path: path) {
+    case let .success(answer):
+      return answer
+    case let .failure(error):
+      appLog("phone access: \(error.why)")
+      NSApp.activate(ignoringOtherApps: true)
+      let alert = NSAlert()
+      alert.alertStyle = .warning
+      alert.messageText = title
+      alert.informativeText = error.why
+      alert.runModal()
+      return nil
+    }
+  }
+
   @objc private func toggle(_ sender: NSMenuItem) {
     let on = !((sender.representedObject as? Bool) ?? false)
-    guard on else { Task { _ = await model.remote(["enabled": false]) }; return }
+    guard on else { Task { await change(["enabled": false]) }; return }
     guard confirmOn() else { return }
     if model.state?.remote?.value?.relay?.isEmpty != false {
       guard let relay = askRelay(current: "") else { return }
-      Task { _ = await model.remote(["enabled": true, "relay": relay]) }
+      Task { await change(["enabled": true, "relay": relay], failed: "Phone access is still off") }
     } else {
-      Task { _ = await model.remote(["enabled": true]) }
+      Task { await change(["enabled": true], failed: "Phone access is still off") }
     }
   }
 
@@ -133,7 +157,7 @@ final class PhoneAccess: NSObject {
       alert.addButton(withTitle: "Cancel")
       guard alert.runModal() == .alertFirstButtonReturn else { return }
     }
-    Task { _ = await model.remote([key: on]) }
+    Task { await change([key: on]) }
   }
 
   private static let warnings: [String: (String, String)] = [
@@ -144,7 +168,7 @@ final class PhoneAccess: NSObject {
   ]
 
   @objc private func recheck() {
-    Task { _ = await model.remote([:], path: "api/remote/check") }
+    Task { await change([:], path: "api/remote/check") }
   }
 
   // ---------------------------------------------------------------- the approval hook
@@ -265,14 +289,14 @@ final class PhoneAccess: NSObject {
 
   @objc private func setRelay(_ sender: NSMenuItem) {
     guard let relay = askRelay(current: sender.representedObject as? String ?? "") else { return }
-    Task { _ = await model.remote(["relay": relay]) }
+    Task { await change(["relay": relay], failed: "The relay's address didn't change") }
   }
 
   private func askRelay(current: String) -> String? {
     NSApp.activate(ignoringOtherApps: true)
     let alert = NSAlert()
     alert.messageText = "The relay's address"
-    alert.informativeText = "Your Cloudflare relay (see relay/README.md), for example wss://agent-buddy-relay.you.workers.dev. It only ever carries encrypted messages."
+    alert.informativeText = "Your Cloudflare relay (see relay/README.md), for example https://blip-relay.you.workers.dev. It only ever carries encrypted messages."
     let field = NSTextField(string: current)
     field.placeholderString = "wss://…"
     field.frame = NSRect(x: 0, y: 0, width: 320, height: 24)
@@ -294,7 +318,7 @@ final class PhoneAccess: NSObject {
     alert.addButton(withTitle: "Remove")
     alert.addButton(withTitle: "Cancel")
     if alert.runModal() == .alertFirstButtonReturn {
-      Task { _ = await model.remote(["remove": p.id], path: "api/remote/devices") }
+      Task { await change(["remove": p.id], path: "api/remote/devices", failed: "\(p.name) wasn't removed") }
     }
   }
 
@@ -302,51 +326,113 @@ final class PhoneAccess: NSObject {
     NSWorkspace.shared.open(URL(string: "https://github.com/AminAlam/Blip/blob/main/docs/05-phone.md")!)
   }
 
+  // ---------------------------------------------------------------- pairing
+
   @objc private func pairPhone() {
+    // a phone is waiting for an answer: that comes first
+    if let window, case .ask = flow?.step { NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil); return }
     Task { @MainActor in
-      guard let j = await model.remote([:], path: "api/remote/pair"), let link = j["link"] as? String,
-            let expires = j["expiresAt"] as? Double else {
-        NSApp.activate(ignoringOtherApps: true)
-        NSAlert(error: NSError(domain: "ClaudeBuddy", code: 1, userInfo: [NSLocalizedDescriptionKey: "The bridge couldn't make a pairing code. Is phone access on, with a relay?"])).runModal()
-        return
-      }
-      show(PairingInfo(link: link, expires: Date(timeIntervalSince1970: expires / 1000),
-                       phonesBefore: model.state?.remote?.value?.phones.count ?? 0,
-                       appURL: PairingInfo.appURL(relay: model.state?.remote?.value?.relay)))
+      guard let j = await change([:], path: "api/remote/pair", failed: "No pairing code"), let link = j["link"] as? String,
+            let expires = j["expiresAt"] as? Double else { return }
+      let remote = model.state?.remote?.value
+      show(.code(PairingInfo(link: link, expires: Date(timeIntervalSince1970: expires / 1000),
+                             phonesBefore: Set(remote?.phones.map(\.id) ?? []), appURL: PairingInfo.appURL(relay: remote?.relay))))
+      NSApp.activate(ignoringOtherApps: true)
+      window?.makeKeyAndOrderFront(nil)
     }
   }
 
-  private func show(_ info: PairingInfo) {
-    pairing = info
-    window?.close()
-    let view = PairingView(info: info, model: model) { [weak self] in self?.window?.close() }
-    let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 670), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+  /// From the app's start: a phone that scanned a code waits for a yes, wherever the code was shown.
+  func watchForPhones() {
+    watching = model.$state.receive(on: RunLoop.main).sink { [weak self] s in
+      guard let self, let r = s?.remote?.value else { return }
+      MainActor.assumeIsolated { self.heard(r) }
+    }
+  }
+
+  @MainActor
+  private func heard(_ r: BuddyState.Remote) {
+    if let p = r.pending?.first {
+      guard !answered.contains(p.id), flow?.asked?.id != p.id else { return }
+      let byItself = window == nil
+      show(.ask(p))
+      flow?.byItself = byItself
+      // over the other windows, without taking the keyboard: you may be typing in the terminal that asks too
+      window?.orderFrontRegardless()
+      return
+    }
+    switch flow?.step {
+    case let .ask(p) where !answered.contains(p.id):
+      // settled without this window: in a terminal, or nobody answered in time
+      if flow?.byItself == true { answered.insert(p.id); window?.close() }
+      else { flow?.step = r.phones.contains { $0.id == p.id } ? .paired(p.name) : .missed(p.name) }
+    case let .code(info):
+      // an older bridge pairs without asking
+      if r.pending == nil, let new = r.phones.first(where: { !info.phonesBefore.contains($0.id) }) { flow?.step = .paired(new.name) }
+    default:
+      break
+    }
+  }
+
+  @MainActor
+  private func answer(_ p: BuddyState.Remote.Pending, yes: Bool) {
+    guard !answered.contains(p.id) else { return }
+    answered.insert(p.id)
+    guard yes else {
+      window?.close()
+      Task { await change(["remove": p.id], path: "api/remote/devices", failed: "\(p.name) wasn't turned down") }
+      return
+    }
+    flow?.busy = true
+    Task { @MainActor in
+      let ok = await change(["approve": p.id], path: "api/remote/devices", failed: "\(p.name) wasn't paired") != nil
+      flow?.busy = false
+      if ok { flow?.step = .paired(p.name) } else { window?.close() }
+    }
+  }
+
+  @MainActor
+  private func show(_ step: PairingFlow.Step) {
+    if let flow { flow.step = step; return }
+    let f = PairingFlow(step)
+    flow = f
+    let content = NSHostingController(rootView: PairingView(flow: f, answer: { [weak self] p, yes in self?.answer(p, yes: yes) },
+                                                            again: { [weak self] in self?.pairPhone() }, close: { [weak self] in self?.window?.close() }))
+    content.sizingOptions = .preferredContentSize
+    let w = NSWindow(contentViewController: content)
+    w.styleMask = [.titled, .closable]
     w.title = "Pair a Phone"
-    w.contentView = NSHostingView(rootView: view)
     w.isReleasedWhenClosed = false
     w.level = .floating
+    w.layoutIfNeeded()
     w.center()
     w.delegate = self
     window = w
-    NSApp.activate(ignoringOtherApps: true)
-    w.makeKeyAndOrderFront(nil)
   }
 }
 
 extension PhoneAccess: NSWindowDelegate {
   func windowWillClose(_ notification: Notification) {
-    // a code nobody scanned shouldn't stay valid
-    if let p = pairing, (model.state?.remote?.value?.phones.count ?? 0) <= p.phonesBefore {
+    switch flow?.step {
+    case .code:
+      // a code nobody scanned shouldn't stay valid
       Task { _ = await model.remote(["close": true], path: "api/remote/pair") }
+    case let .ask(p) where !answered.contains(p.id):
+      // closed without an answer: no
+      answered.insert(p.id)
+      Task { _ = await model.remote(["remove": p.id], path: "api/remote/devices") }
+    default:
+      break
     }
-    pairing = nil
+    flow = nil
+    window = nil
   }
 }
 
-struct PairingInfo {
+struct PairingInfo: Equatable {
   let link: String
   let expires: Date
-  let phonesBefore: Int
+  let phonesBefore: Set<String>
   /// The web app, which the relay serves at its own address: https://<relay host>
   var appURL: String? = nil
 
@@ -364,72 +450,145 @@ struct PairingInfo {
   }
 }
 
-struct PairingView: View {
-  let info: PairingInfo
-  @ObservedObject var model: BuddyModel
-  let close: () -> Void
-
-  private var paired: BuddyState.Remote.Phone? {
-    guard let phones = model.state?.remote?.value?.phones, phones.count > info.phonesBefore else { return nil }
-    return phones.last
+/// What the pairing window shows.
+final class PairingFlow: ObservableObject {
+  enum Step: Equatable {
+    case code(PairingInfo)                    // the QR code, until a phone scans it
+    case ask(BuddyState.Remote.Pending)       // one did: yes or no?
+    case paired(String)
+    case missed(String)                       // nobody said yes in time
   }
+  @Published var step: Step
+  @Published var busy = false
+  /// The question came up by itself, for a code shown elsewhere.
+  var byItself = false
+  let stage = FaceStage()
+
+  init(_ step: Step) { self.step = step }
+
+  var asked: BuddyState.Remote.Pending? { if case let .ask(p) = step { return p } else { return nil } }
+}
+
+struct PairingView: View {
+  @ObservedObject var flow: PairingFlow
+  let answer: (BuddyState.Remote.Pending, Bool) -> Void
+  let again: () -> Void
+  let close: () -> Void
 
   var body: some View {
     VStack(spacing: 18) {
-      if let p = paired {
-        Image(systemName: "checkmark.circle.fill").font(.system(size: 64)).foregroundStyle(.green)
-        Text("Paired with \(p.name)").font(.title2.weight(.semibold))
-        if p.code != nil {
-          Text(p.spacedCode).font(.system(size: 34, weight: .semibold, design: .rounded)).monospacedDigit()
-          Text("Your phone shows the same code. If it doesn't, someone else paired: remove this phone.")
-            .font(.callout).multilineTextAlignment(.center).foregroundStyle(.secondary)
-        }
-        Text("It can now see your sessions and answer Claude. Remove it any time from Phone Access.")
-          .multilineTextAlignment(.center).foregroundStyle(.secondary)
-        Button("Done", action: close).keyboardShortcut(.defaultAction)
-      } else {
-        Text("Scan from Blip on your phone").font(.title2.weight(.semibold))
-        if let app = info.appURL {
-          // the web app first: the phone's camera opens it, then it scans the code below
-          HStack(spacing: 14) {
-            if let qr = Self.qr(app) {
-              Image(nsImage: qr).interpolation(.none).resizable().frame(width: 76, height: 76)
-                .padding(6).background(.white, in: RoundedRectangle(cornerRadius: 8))
-            }
-            VStack(alignment: .leading, spacing: 4) {
-              Text("No Blip on your phone yet?").font(.callout.weight(.semibold))
-              Text("Scan this with the camera, add Blip to the Home Screen, and open it from there.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-              Text(app).font(.caption.monospaced()).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
-            }
-          }
-          .padding(12)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
-          Text("Then tap Scan the code in Blip, and scan this:").font(.callout).foregroundStyle(.secondary)
-        }
-        if let qr = Self.qr(info.link) {
-          Image(nsImage: qr).interpolation(.none).resizable().frame(width: 240, height: 240)
-            .padding(14).background(.white, in: RoundedRectangle(cornerRadius: 16))
-        }
-        TimelineView(.periodic(from: .now, by: 1)) { ctx in
-          let left = Int(info.expires.timeIntervalSince(ctx.date))
-          Text(left > 0 ? "Works once, for \(left / 60):\(String(format: "%02d", left % 60))" : "This code has expired. Close and make a new one.")
-            .font(.callout).monospacedDigit().foregroundStyle(left > 0 ? Color.secondary : Color.red)
-        }
-        HStack {
-          Button("Copy Link") {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(info.link, forType: .string)
-          }
-          Button("Cancel", action: close)
-        }
-        Text("Anyone with this code can pair. Show it only to your own phone. The Agent Buddy iPhone app scans it too.")
-          .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+      switch flow.step {
+      case let .code(info): code(info)
+      case let .ask(p): ask(p)
+      case let .paired(name): paired(name)
+      case let .missed(name): missed(name)
       }
     }
     .padding(28)
     .frame(width: 400)
+    .fixedSize(horizontal: false, vertical: true)
+    .onDisappear { flow.stage.stop() }
+  }
+
+  private func face(_ f: Face) -> some View {
+    FaceWindow(stage: flow.stage).frame(width: 118, height: 62)
+      .onAppear { flow.stage.show(f) }
+      .accessibilityHidden(true)
+  }
+
+  private func text(_ s: String) -> some View {
+    Text(s).multilineTextAlignment(.center).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+  }
+
+  // MARK: the question
+
+  @ViewBuilder private func ask(_ p: BuddyState.Remote.Pending) -> some View {
+    face(.attention)
+    VStack(spacing: 6) {
+      Text("Pair this phone?").font(.title2.weight(.semibold))
+      Text("“\(p.name)”").font(.headline).foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.center)
+    }
+    Text(spaced(p.code)).font(.system(size: 44, weight: .semibold, design: .rounded)).monospacedDigit()
+      .textSelection(.enabled)
+      .padding(.vertical, 12).frame(maxWidth: .infinity)
+      .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+      .accessibilityLabel(p.code.map(String.init).joined(separator: " "))
+    text("Your phone shows six digits too. The same ones? Then it’s yours. Different ones, or none at all? Then it’s a stranger, and Blip doesn’t let strangers in.")
+    text("Once paired, it sees your sessions and can answer Claude.").font(.callout)
+    // neither button answers to Return: a yes should be meant
+    HStack(spacing: 12) {
+      Button { answer(p, false) } label: { Text("Don’t Pair").frame(maxWidth: .infinity) }
+        .keyboardShortcut(.cancelAction)
+      Button { answer(p, true) } label: { Text("Pair").frame(maxWidth: .infinity) }
+        .buttonStyle(.borderedProminent)
+    }
+    .controlSize(.large)
+    .disabled(flow.busy)
+    TimelineView(.periodic(from: .now, by: 1)) { ctx in
+      let left = max(0, Int(p.expiresAt / 1000 - ctx.date.timeIntervalSince1970))
+      Text("No answer in \(left / 60):\(String(format: "%02d", left % 60)) is a no.").font(.caption).monospacedDigit().foregroundStyle(.tertiary)
+    }
+  }
+
+  @ViewBuilder private func paired(_ name: String) -> some View {
+    face(.done)
+    Text("Paired with \(name)").font(.title2.weight(.semibold)).multilineTextAlignment(.center)
+    text("It can now see your sessions and answer Claude. Remove it any time from Phone Access.")
+    Button("Done", action: close).keyboardShortcut(.defaultAction).controlSize(.large)
+  }
+
+  @ViewBuilder private func missed(_ name: String) -> some View {
+    face(.sleep)
+    Text("\(name) wasn’t paired").font(.title2.weight(.semibold)).multilineTextAlignment(.center)
+    text("Nobody here said yes, so the answer was no. A new code starts over.")
+    HStack(spacing: 12) {
+      Button("Close", action: close).keyboardShortcut(.cancelAction)
+      Button("New Code", action: again).keyboardShortcut(.defaultAction)
+    }
+    .controlSize(.large)
+  }
+
+  // MARK: the code
+
+  @ViewBuilder private func code(_ info: PairingInfo) -> some View {
+    Text("Scan from Blip on your phone").font(.title2.weight(.semibold))
+    if let app = info.appURL {
+      // the web app first: the phone's camera opens it, then it scans the code below
+      HStack(spacing: 14) {
+        if let qr = Self.qr(app) {
+          Image(nsImage: qr).interpolation(.none).resizable().frame(width: 76, height: 76)
+            .padding(6).background(.white, in: RoundedRectangle(cornerRadius: 8))
+        }
+        VStack(alignment: .leading, spacing: 4) {
+          Text("No Blip on your phone yet?").font(.callout.weight(.semibold))
+          Text("Scan this with the camera, add Blip to the Home Screen, and open it from there.")
+            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+          Text(app).font(.caption.monospaced()).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
+        }
+      }
+      .padding(12)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+      Text("Then tap Scan the code in Blip, and scan this:").font(.callout).foregroundStyle(.secondary)
+    }
+    if let qr = Self.qr(info.link) {
+      Image(nsImage: qr).interpolation(.none).resizable().frame(width: 240, height: 240)
+        .padding(14).background(.white, in: RoundedRectangle(cornerRadius: 16))
+    }
+    TimelineView(.periodic(from: .now, by: 1)) { ctx in
+      let left = Int(info.expires.timeIntervalSince(ctx.date))
+      Text(left > 0 ? "Works once, for \(left / 60):\(String(format: "%02d", left % 60))" : "This code has expired. Close and make a new one.")
+        .font(.callout).monospacedDigit().foregroundStyle(left > 0 ? Color.secondary : Color.red)
+    }
+    HStack {
+      Button("Copy Link") {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(info.link, forType: .string)
+      }
+      Button("Cancel", action: close)
+    }
+    Text("Next, Blip asks you here before it lets the phone in. The Agent Buddy iPhone app scans this code too.")
+      .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
   }
 
   static func qr(_ text: String) -> NSImage? {

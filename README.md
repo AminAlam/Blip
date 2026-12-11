@@ -211,11 +211,9 @@ The layout, the requirements of each piece and the house rules are in [AGENTS.md
 
 ## License and credits
 
-[PolyForm Noncommercial 1.0.0](LICENSE). Blip is free for personal use, hobby projects,
-research and study, and for nonprofits, schools and universities, public research organizations and
-government. **Commercial use**, including use at work in a company, needs a separate license: ask by
-opening an issue at https://github.com/AminAlam/Blip. Because it rules out commercial use, the
-license is source-available rather than open source.
+[AGPL-3.0](LICENSE). Blip is open source and free, also at work. You can use it, change it and share
+it. If you give people a changed version, or run one for them as a service, you share its source
+under the same license.
 
 The virtual buddy (`bridge/buddy.wasm`) also contains U8g2, its fonts, ArduinoJson and parts of the
 WASI C library, which keep their own licenses: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). This is an unofficial fan project. It is not affiliated with, endorsed by or

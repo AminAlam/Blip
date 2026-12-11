@@ -2,7 +2,7 @@
   "name": "agent-buddy-relay",
   "version": "0.1.0",
   "private": true,
-  "license": "PolyForm-Noncommercial-1.0.0",
+  "license": "AGPL-3.0-only",
   "description": "Relay between Blip's bridge and its phone apps, and the web app it serves: a Cloudflare Worker with one Durable Object per Mac; end-to-end encrypted",
   "type": "module",
   "scripts": {

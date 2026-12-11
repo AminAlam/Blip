@@ -17,7 +17,7 @@
 
 import http from 'node:http';
 import { existsSync } from 'node:fs';
-import { readFile, writeFile, mkdir, open as openFile, stat, readdir } from 'node:fs/promises';
+import { readFile, mkdir, open as openFile, stat, readdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,6 +26,7 @@ import { createPlanRefresh } from './plan-refresh.js';
 import { createVirtualBuddy } from './virtual.js';
 import { createRemote } from './remote.js';
 import * as control from './control.js';
+import { writeWhole } from './write-file.js';
 import { claudeSessions, isOpenSession } from './claude-sessions.js';
 import { createKeepAwake } from './workspace.js';
 import { awayAnswer, kindOf, nudge } from './away.js';
@@ -86,7 +87,7 @@ function saveSettings(delay = 500) {
     saveTimer = null;
     saveDue = Infinity;
     mkdir(path.dirname(STATE_FILE), { recursive: true })
-      .then(() => writeFile(STATE_FILE, JSON.stringify({ ...settings, today: { ...today, waitMs: Math.round(meter.ms()) }, answers: meter.answers() }, null, 2))).catch(() => {});
+      .then(() => writeWhole(STATE_FILE, JSON.stringify({ ...settings, today: { ...today, waitMs: Math.round(meter.ms()) }, answers: meter.answers() }, null, 2))).catch(() => {});
   }, delay);
 }
 

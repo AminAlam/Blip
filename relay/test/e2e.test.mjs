@@ -274,7 +274,7 @@ async function waitingMeter() {
   const dir = path.join(tmp, 'meter');
   const claude = path.join(dir, 'claude');
   await mkdir(path.join(claude, 'sessions'), { recursive: true });
-  const port = BRIDGE_PORT + 1;
+  const port = await freePort();
   const boot = async () => {
     const b = start(process.execPath, ['server.js'], {
       cwd: BRIDGE_DIR,

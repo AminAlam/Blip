@@ -24,7 +24,7 @@ import crypto from 'node:crypto';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { readFile, writeFile, appendFile, stat, chmod, mkdir, open, rm } from 'node:fs/promises';
+import { readFile, appendFile, stat, mkdir, open, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import * as e2e from './e2e.js';
 import { claudeSessions, isOpenSession } from './claude-sessions.js';
@@ -34,6 +34,7 @@ import * as passkey from './passkey.js';
 import { checkRelay, expected as expectedApp } from './relay-check.js';
 import { findClaude } from './plan-refresh.js';
 import { holdMs } from './waits.js';
+import { writeWhole } from './write-file.js';
 
 const PAIRING_MS = 10 * 60_000;     // a QR code works this long, once
 const APPROVE_MS = Math.min(Number(process.env.BUDDY_APPROVE_MS) || Infinity, 5 * 60_000);   // a phone that scanned it waits this long for a yes at the computer (the test makes it shorter)
@@ -303,10 +304,15 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
   const mac = e2e.keyPair(e2e.unb64u(cfg.macKey));
   const macName = () => cfg.name || os.hostname().replace(/\.local$/, '').replace(/-/g, ' ');
 
-  async function save() {
-    await mkdir(dir, { recursive: true });
-    await writeFile(FILE, JSON.stringify(cfg, null, 2), { mode: 0o600 });
-    await chmod(FILE, 0o600).catch(() => {});
+  // one at a time, so the last one written is the newest
+  let saving = Promise.resolve();
+  function save() {
+    const now = saving.then(async () => {
+      await mkdir(dir, { recursive: true });
+      await writeWhole(FILE, JSON.stringify(cfg, null, 2), { mode: 0o600 });
+    });
+    saving = now.catch(() => {});
+    return now;
   }
   // nothing is written until remote control is first turned on: until then the keys are throwaway
 
@@ -1249,7 +1255,7 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
     writingWaiting = writingWaiting.then(async () => {
       const list = [...requests.values()].filter((r) => r.pushed?.length)
         .map((r) => ({ id: r.id, session: r.session, label: r.label, pushTitle: r.pushTitle, pushed: r.pushed }));
-      if (list.length || leftovers.length) await writeFile(WAITING, JSON.stringify([...leftovers, ...list]), { mode: 0o600 });
+      if (list.length || leftovers.length) await writeWhole(WAITING, JSON.stringify([...leftovers, ...list]), { mode: 0o600 });
       else await rm(WAITING, { force: true });
     }).catch((e) => log(`remote: couldn't note what's waiting (${e.message})`));
   }

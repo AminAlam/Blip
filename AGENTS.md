@@ -153,6 +153,9 @@ HOME=$H BUDDY_PORT=7338 ./uninstall.sh --purge
     `--cdp <url> --listen 0.0.0.0 --port <p>`, and forward that port to this machine where the
     browser runs, so the page is `http://localhost:<p>` (WebCrypto and service workers need a
     secure context).
+  - After touching `relay/app/app.js`, on a Mac, also run `node test/webkit.mjs`: the app's demo in
+    WebKit, the engine iPhones use, checking that a redraw keeps your place (`test/place.js`: scroll,
+    focus, an open menu, text being typed). `shots.mjs` runs the same checks in Chromium.
   - `bridge/e2e.js`, `E2E.swift` and `relay/app/core/e2e.js` must agree byte for byte. The relay
     test (for the web app's core) and the interop test (for the Swift) are what prove it.
   - The web app builds everything on screen from text nodes, never from HTML strings, and loads

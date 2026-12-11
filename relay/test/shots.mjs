@@ -236,6 +236,14 @@ try {
   await waitFor(() => p.has('a.card.digest'), 5000, 'the summary');
   await p.shot('demo-digest', { full: true });
 
+  // a redraw leaves you where you were (test/place.js; test/webkit.mjs checks the same in WebKit)
+  p = await newPage(cdp);
+  await p.go(`${ORIGIN}/`);
+  for (const r of await p.eval(`(async () => {${await readFile(path.join(HERE, 'place.js'), 'utf8')}\n})()`)) {
+    console.log(`${r.ok ? 'ok  ' : 'FAIL'} ${r.what}`);
+    if (!r.ok) failed = true;
+  }
+
   // pairing for real: paste the Mac's link
   p = await newPage(cdp);
   await p.go(`${ORIGIN}/`);

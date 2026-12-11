@@ -258,7 +258,44 @@
     return Boolean(a && root.querySelector('main')?.contains(a)
       && (a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || (a.tagName === 'INPUT' && !['checkbox', 'radio', 'button'].includes(a.type))));
   }
-  document.addEventListener('focusout', () => setTimeout(() => { if (pending && !typing()) { pending = false; render(); } }, 0), true);
+  document.addEventListener('focusout', () => setTimeout(() => {
+    if (pending && !typing()) { pending = false; render(); }
+    if (dockWaits && !writing()) { dockWaits = false; lastKey = ''; render(); }
+  }, 0), true);
+
+  // the composer has the keyboard: a new one (other quick replies, another placeholder) waits for it
+  let dockWaits = false;
+  const writing = () => document.activeElement?.tagName === 'TEXTAREA' && Boolean(root.querySelector('.dock')?.contains(document.activeElement));
+
+  // What a redraw would lose: where the page and the boxes in it are scrolled to, and which button has
+  // the keyboard's focus. Called before the screen is built; the function it returns puts them back.
+  // It has to be before: building takes what outlives a redraw (the buddy's screen, a conversation)
+  // out of the live page, which is that much shorter until the new one is in, and the browser moves
+  // the page to fit the next time anything asks for its layout. Asking for scrollY is enough.
+  function keepPlace() {
+    const y = scrollY;
+    // an element's stand-in after a rebuild: the same kind, with the same words (or link), in the same
+    // request's card. None is better than a wrong one: Allow must never become another request's Allow.
+    const again = (el) => {
+      const name = (x) => JSON.stringify([x.closest('[data-key]')?.dataset.key,
+        x.getAttribute('href') || x.getAttribute('aria-label') || (x.closest('label') || x).textContent]);
+      const n = name(el);
+      const alike = () => [...root.querySelectorAll(el.tagName)].filter((x) => name(x) === n);
+      const i = alike().indexOf(el);
+      return () => (el.isConnected ? el : alike()[i]);
+    };
+    const a = document.activeElement;
+    const focused = a && root.contains(a) && !a.closest('.dock') ? again(a) : null;
+    const inner = [...root.querySelectorAll(INNER)].filter((el) => el.scrollTop || el.scrollLeft)
+      .map((el) => ({ find: again(el), top: el.scrollTop, left: el.scrollLeft }));
+    return () => {
+      for (const { find, top, left } of inner) { const el = find(); if (el) { el.scrollTop = top; el.scrollLeft = left; } }
+      const el = focused?.();
+      if (el && el !== document.activeElement) el.focus({ preventScroll: true });
+      if (scrollY !== y) scrollTo(0, y);
+    };
+  }
+  const INNER = '.code.out, .diff, .md .table';   // what scrolls inside the page (app.css)
 
   function draw() {
     if (app.follow) {
@@ -278,6 +315,8 @@
       app.pairError, app.pushState, app.prefs, Boolean(app.installPrompt), app.failed, ui, clock, app.locked, Boolean(app.passkey), Boolean(app.shared)]);
     if (key === lastKey) return;
     lastKey = key;
+    const putBack = rk === lastRoute ? keepPlace() : null;
+    const scrolled = scrollY > 4;
     let screen;
     if (app.failed) screen = failedScreen();
     else if (app.locked) screen = lockScreen();
@@ -292,7 +331,7 @@
     const chatKey = screen.chat ? screen.chat.key : '';
     if (openChat && openChat.key !== chatKey) { chatUI().close(openChat); openChat = null; }
 
-    const bar = h('header', { class: `bar${scrollY > 4 ? ' scrolled' : ''}` },
+    const bar = h('header', { class: `bar${scrolled ? ' scrolled' : ''}` },
       h('div', { class: 'left' }, screen.left || null),
       screen.title ? h('h1', {}, screen.title) : null,
       h('div', { class: 'right' }, screen.right || null));
@@ -306,13 +345,16 @@
     }
     // the composer stays put while the rest redraws, so typing isn't interrupted
     const dk = screen.dock ? screen.dockKey : '';
-    if (dk !== dockKey) {
+    if (dk !== dockKey && putBack && dk && writing()) {
+      dockWaits = true;
+    } else if (dk !== dockKey) {
       dockKey = dk;
       root.querySelector('.dock')?.remove();
       if (screen.dock) root.append(screen.dock());
     }
     root.querySelector('.banner')?.remove();
     if (screen.banner) root.append(screen.banner);
+    putBack?.();
     if (rk !== lastRoute) {
       if (lastRoute) scrollTo(0, 0);
       lastRoute = rk;
@@ -491,7 +533,7 @@
     const session = link.state?.sessions?.find((x) => x.id === r.session);
     const sending = Boolean(ui.sending[key]);
     const age = h('span', { class: 'tiny dim num' }, `${elapsed(link.macTime() - r.at)} ago`);
-    const card = h('article', { class: `card ${r.risky ? 'risky' : 'accent'}` });
+    const card = h('article', { class: `card ${r.risky ? 'risky' : 'accent'}`, 'data-key': key });
     if (showSession) {
       const sf = SURFACES[session?.surface];
       card.append(h('div', { class: 'req-head' }, face('waiting', 30, { animated: false }),
@@ -1300,8 +1342,8 @@
 
   function searchScreen() {
     const ready = app.links.filter((l) => l.phase === 'ready' && features(l).conversations);
-    const st = ui.search || (ui.search = { q: '', busy: false, results: null, error: '' });
-    const input = h('input', { class: 'field', type: 'search', placeholder: 'A word from a conversation', value: st.q, enterkeyhint: 'search', 'aria-label': 'Search' });
+    const st = ui.search || (ui.search = { q: '', typed: '', busy: false, results: null, error: '' });
+    const input = h('input', { class: 'field', type: 'search', placeholder: 'A word from a conversation', value: st.typed, oninput: () => { st.typed = input.value; }, enterkeyhint: 'search', 'aria-label': 'Search' });
     const go = async () => {
       const q = input.value.trim();
       if (q.length < 2) return;

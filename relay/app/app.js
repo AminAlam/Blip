@@ -274,7 +274,7 @@
     // rebuild only when something shown changed (a rebuild would drop focus and selection)
     // ("3 min ago" changes with time on the home and session screens only)
     const clock = (r.name === 'home' || r.name === 'session') && app.links.length ? Math.floor(Date.now() / 15000) : 0;
-    const key = JSON.stringify([rk, app.links.map((l) => [l.id, l.phase, l.error, l.name, l.state]), app.pairing?.phase, app.pairing?.error,
+    const key = JSON.stringify([rk, app.links.map((l) => [l.id, l.phase, l.error, l.name, l.state]), app.pairing?.phase, app.pairing?.error, app.pairing?.isWaiting, app.pairing?.code,
       app.pairError, app.pushState, app.prefs, Boolean(app.installPrompt), app.failed, ui, clock, app.locked, Boolean(app.passkey), Boolean(app.shared)]);
     if (key === lastKey) return;
     lastKey = key;
@@ -1471,8 +1471,27 @@
 
   // ---------------------------------------------------------------- pairing (PairView.swift)
 
+  // The Mac has checked the code, and asks whoever sits at it: until the yes, this phone gets nothing.
+  // Both ends work out the six digits from the two keys, so they match only if this is the phone asking.
+  function waitingScreen(p) {
+    const until = new Date(p.waitUntil).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    return {
+      title: '', left: null,
+      body: [h('div', { class: 'hero' }, face('waiting', 112),
+        h('h2', {}, 'Say yes at the computer'),
+        h('p', {}, `Blip on ${p.name} is asking whether to pair this phone. Check that it shows these six digits:`)),
+      h('div', { class: 'card' }, h('div', { class: 'code-big', 'aria-label': p.code ? p.code.split('').join(' ') : null }, spaced(p.code) || '··· ···')),
+      h('div', { class: 'card' },
+        h('div', { class: 'notice' }, icon('check'), h('div', { class: 'grow' }, 'The same digits: choose ', h('b', {}, 'Pair'), ' there.')),
+        h('div', { class: 'notice' }, icon('x'), h('div', { class: 'grow' }, 'Different digits: another phone is asking. Choose ', h('b', {}, "Don't Pair"), '.'))),
+      h('p', { class: 'small dim center' }, p.phase === 'waiting' ? `Blip doesn't let strangers in, however nicely they scan. It waits until ${until}.` : `Reaching ${p.name} again…`),
+      h('button', { class: 'link center', onclick: cancelPairing }, 'Cancel')],
+    };
+  }
+
   function pairScreen(another) {
-    const p = app.pairing;
+    const p = app.pairing?.phase === 'failed' ? null : app.pairing;
+    if (p?.isWaiting) return waitingScreen(p);
     const body = [h('div', { class: 'hero' }, face(p ? 'busy' : 'idle', 112),
       h('h2', {}, another ? 'Pair another Mac' : 'Your agents, in your pocket'),
       h('p', {}, 'See every Claude Code session on your Mac, in the terminal, VS Code or the desktop app. Answer its questions and approve its commands from here.'))];
@@ -1488,7 +1507,8 @@
       body.push(h('div', { class: 'card' },
         step(1, 'On your Mac, click Blip in the menu bar.'),
         step(2, 'Turn on ', h('b', {}, 'Phone access'), ', then choose ', h('b', {}, 'Pair a Phone…')),
-        step(3, 'Scan the code it shows, from here.')));
+        step(3, 'Scan the code it shows, from here.'),
+        step(4, 'Say yes there, once both show the same six digits.')));
       body.push(h('button', { class: 'btn primary wide', onclick: scan }, icon('scan'), 'Scan the code'));
       const field = h('input', {
         class: 'field', type: 'text', placeholder: 'agentbuddy://pair/…', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false',
@@ -1498,7 +1518,7 @@
       body.push(h('div', { class: 'stack tight' }, h('div', { class: 'small dim' }, 'Or paste the pairing link (Copy Link, on the Mac)'),
         h('div', { class: 'paste' }, field, h('button', { class: 'btn small', onclick: () => pair(field.value) }, 'Pair'))));
     }
-    const failure = app.pairError || (p?.phase === 'failed' ? p.error : '');
+    const failure = app.pairError || (p ? '' : app.pairing?.error);
     if (failure) body.push(h('div', { class: 'error' }, icon('warn'), h('span', {}, failure)));
     if (!another && !isDemo()) body.push(h('button', { class: 'link dim center', onclick: startDemo }, 'Look around first, with a demo'));
     body.push(h('p', { class: 'tiny faint center' }, "Messages between your phone and your Mac are end-to-end encrypted. The relay that carries them can't read them."));
@@ -1642,6 +1662,7 @@
     const rec = { id, name: info.name, relay: info.relay, roomSecret: e2e.b64u(info.roomSecret), macKey: e2e.b64u(info.macKey), addedAt: Date.now() };
     const l = new Link({ pairing: rec, key, psk: info.psk, deviceName: DEVICE, push: app.push });
     l.onChange = () => render();
+    l.pairCode().then((c) => { l.code = c; render(); }).catch(() => {});   // for the waiting screen
     l.onPaired = (done) => paired(done, { ...rec, name: done.pairing.name, pub: key.pub, priv: key.priv });
     app.pairing?.close();
     app.pairing = l;
@@ -1672,12 +1693,10 @@
     app.links.push(l);
     if (location.hash !== '#/') location.hash = '#/';
     render();
-    const code = await l.pairCode();
     const canAsk = app.pushState === 'off';
     const pick = await sheet({
       title: `Paired with ${l.name}`,
-      body: [h('div', { class: 'code-big' }, spaced(code)),
-        h('p', {}, 'Your Mac shows a code next to this phone. If it shows a different one, someone else paired too: remove it there.')],
+      message: 'This phone now sees your sessions and can answer Claude. To take that back, remove it on the computer: Blip, then Phone Access.',
       // pushOn runs inside the tap itself: browsers ask for permission only from one
       actions: canAsk ? [{ value: () => { pushOn(); return 'push'; }, label: 'Turn on notifications', kind: 'primary' }, { value: null, label: 'Not now' }]
         : [{ value: null, label: 'OK', kind: 'primary' }],
@@ -1952,6 +1971,7 @@
       l.visible = true;
       if (l.wanted) l.wake(); else l.open();
     }
+    if (app.pairing?.isWaiting) app.pairing.wake();   // back from a look at the computer
     tidyNotifications();
     takeShared();
   }
@@ -1963,7 +1983,7 @@
   }
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
-      if (updated) return location.reload();
+      if (updated && !app.pairing) return location.reload();
       activate();
       render();
     } else {

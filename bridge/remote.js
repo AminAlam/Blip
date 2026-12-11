@@ -2,7 +2,8 @@
 // encrypted (e2e.js). Off until you turn it on; see docs/05-phone.md.
 //
 //   * pairing: a one-time QR code (pairingLink) holds the relay, the room's secret, this Mac's key
-//     and a pairing secret; a phone that proves both becomes a device
+//     and a pairing secret. A phone that proves both waits: it gets nothing and can do nothing until
+//     someone at the computer compares six digits and says yes (approveDevice). Then it's a device
 //   * the relay link: one outbound WebSocket to the relay's room for this Mac
 //   * approvals: Claude Code's PermissionRequest HTTP hook (POST /hook/permission) is held here
 //     until a phone answers, the desk answers (Claude Code then drops the request), or it runs out
@@ -34,6 +35,7 @@ import { checkRelay, expected as expectedApp } from './relay-check.js';
 import { findClaude } from './plan-refresh.js';
 
 const PAIRING_MS = 10 * 60_000;     // a QR code works this long, once
+const APPROVE_MS = Math.min(Number(process.env.BUDDY_APPROVE_MS) || Infinity, 5 * 60_000);   // a phone that scanned it waits this long for a yes at the computer (the test makes it shorter)
 const HOLD_MS = 590_000;            // the hook's own timeout is 600 s: answer "no decision" before that
 const STATE_EVERY_MS = 250;         // state updates to phones, at most this often
 const PING_MS = 25_000;             // the relay answers "ping" without waking up (auto-response)
@@ -104,6 +106,9 @@ function shown(r, value, max) {
   r.cut = true;
   return text.slice(0, max);
 }
+
+// What a phone calls itself, for a dialog, a menu or a terminal: one line, nothing hidden in it
+const cleanName = (name) => clip(String(name ?? '').replace(/\s+/g, ' ').replace(HIDDEN, '').trim(), 60) || 'Phone';
 
 const diff = (a, b) => `${String(a ?? '').split('\n').map((l) => `- ${l}`).join('\n')}\n${String(b ?? '').split('\n').map((l) => `+ ${l}`).join('\n')}`;
 
@@ -304,8 +309,14 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
   let retryTimer = null;
   let pingTimer = null;
   let pairing = null;           // { psk, expires } while a QR code is open
+  // A phone that scanned the code and waits for a yes at the computer: { id, name, pub, psk, push, at,
+  // expires, timer }, one at a time, in memory only. It isn't a device: whatever goes to phones
+  // (state, notifications, the buddy's lines) goes to cfg.devices, and to channels that are `ready`,
+  // which a waiting phone's never is.
+  let asking = null;
+  const lateKeys = new Map();   // device id -> the pairing secret, until a phone that was approved has come back once (it may not have heard)
   const phonesOnline = new Set();
-  const channels = new Map();   // device id -> { channel, pub, pairing, ready, lastState }
+  const channels = new Map();   // device id -> { channel, pub, pairing, waiting, ready, lastState }
   const requests = new Map();   // request id -> held PermissionRequest (see hold)
   const promptLog = new Map();  // device id -> recent prompt times
   const startLog = new Map();   // device id -> recent session starts
@@ -329,6 +340,11 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
 
   const device = (id) => cfg.devices.find((d) => d.id === id);
   const usable = () => cfg.enabled && Boolean(cfg.relay);
+  // the phone that waits for a yes, unless it ran out (timers stand still while a Mac sleeps)
+  const waitingPhone = () => {
+    if (asking && Date.now() >= asking.expires) turnAway('expired');
+    return asking;
+  };
 
   // ---------------------------------------------------------------- relay link
 
@@ -433,42 +449,114 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
       const pub = e2e.unb64u(d.p);
       if (e2e.deviceId(pub) !== id) throw new Error('device id does not match its key');
       const known = device(id);
-      if (known && known.pub !== d.p) throw new Error('key changed');
-      const pairNow = Boolean(d.pair) && !known;
-      if (!known && !pairNow) return toPhone(id, { t: 'err', code: 'unknown-device' });
-      if (pairNow && (!pairing || Date.now() > pairing.expires)) return toPhone(id, { t: 'err', code: 'pairing-closed' });
-      const r = e2e.respond(mac, d, { psk: pairNow ? pairing.psk : null, welcome: { mac: macName(), v: 1 } });
+      const wait = waitingPhone()?.id === id ? asking : null;
+      const had = known || wait;
+      if (had && had.pub !== d.p) throw new Error('key changed');
+      // the pairing secret it must know: the open code's or, for a phone that comes back without
+      // having heard that it was approved, the one it used
+      let psk = null;
+      let code = null;
+      if (d.pair) {
+        if (had) psk = wait?.psk || lateKeys.get(id) || null;
+        else if (pairing && Date.now() < pairing.expires) { code = pairing; psk = code.psk; }
+        if (!psk) return toPhone(id, { t: 'err', code: 'pairing-closed' });
+      } else if (!had) return toPhone(id, { t: 'err', code: 'unknown-device' });
+      const r = e2e.respond(mac, d, { psk, welcome: { mac: macName(), v: 1 } });
       // a pairing handshake belongs to the QR code it was made with: a newer code, or a closed one, ends it
-      channels.set(id, { channel: r.channel, pub: d.p, pairing: pairNow ? pairing : null, ready: false, lastState: '' });
+      channels.set(id, { channel: r.channel, pub: d.p, pairing: code, waiting: false, ready: false, lastState: '' });
       return toPhone(id, r.reply);
     }
     if (d.t !== 'x') return;
     const c = channels.get(id);
     if (!c) return toPhone(id, { t: 'err', code: 'rehandshake' });
     const msg = c.channel.unwrap(d);  // throws on anything forged or replayed
+    if (c.waiting) {
+      // nobody has said yes yet: whatever it asks, no
+      return toPhone(id, c.channel.wrap({ t: 'ack', n: msg.n, ok: false, error: 'Waiting for a yes at the computer.' }));
+    }
     if (!c.ready) {
       if (msg.t !== 'hello') throw new Error('expected hello');
       if (c.pairing) {
         if (c.pairing !== pairing || Date.now() > pairing.expires) throw new Error('pairing closed');
         pairing = null;  // one phone per QR code
-        cfg.devices.push({ id, name: clip(msg.name || 'iPhone', 60), pub: c.pub, addedAt: Date.now(), lastSeen: Date.now(), push: null });
-        const code = e2e.pairCode(e2e.unb64u(c.pub), mac.pub);
-        audit('paired', { device: id, name: clip(msg.name, 60), code });
-        log(`remote: paired ${clip(msg.name || id, 60)} (code ${code})`);
+        ask({ id, name: cleanName(msg.name), pub: c.pub, psk: c.pairing.psk });
+        c.pairing = null;
       }
-      c.ready = true;
+      if (waitingPhone()?.id === id) {
+        c.waiting = true;
+        asking.push = pushTarget(msg.push) || asking.push;
+        // it works out the six digits itself: they prove something only if each end does
+        toPhone(id, c.channel.wrap({ t: 'pending', now: Date.now(), expiresAt: asking.expires }));
+        return onChange();
+      }
       const dev = device(id);
-      if (dev) {
-        dev.lastSeen = Date.now();
-        if (msg.name) dev.name = clip(msg.name, 60);
-        if (pushTarget(msg.push)) dev.push = pushTarget(msg.push);
-      }
+      if (!dev) throw new Error('not paired');   // turned away since its handshake
+      c.ready = true;
+      lateKeys.delete(id);
+      dev.lastSeen = Date.now();
+      if (msg.name) dev.name = cleanName(msg.name);
+      if (pushTarget(msg.push)) dev.push = pushTarget(msg.push);
       save().catch(() => {});
       sendState(id, true);
       return onChange();
     }
     device(id) && (device(id).lastSeen = Date.now());
     enqueue(id, msg);
+  }
+
+  // ---------------------------------------------------------------- a yes or no at the computer
+
+  const codeOf = (pub) => e2e.pairCode(e2e.unb64u(pub), mac.pub);
+
+  function ask(phone) {
+    if (asking) turnAway('replaced');
+    const at = Date.now();
+    asking = { ...phone, push: null, at, expires: at + APPROVE_MS };
+    asking.timer = setTimeout(() => turnAway('expired'), APPROVE_MS);
+    audit('pairing-asked', { device: phone.id, name: phone.name, code: codeOf(phone.pub) });
+    log(`remote: ${phone.name} asks to pair (code ${codeOf(phone.pub)}): waiting for a yes at the computer`);
+  }
+
+  // The waiting phone won't be paired: a no at the computer (refused), no answer in time (expired), a
+  // newer code (replaced), or phone access turned off or moved to another relay (off)
+  function turnAway(why) {
+    const p = asking;
+    if (!p) return;
+    asking = null;
+    clearTimeout(p.timer);
+    toPhone(p.id, { t: 'err', code: why === 'expired' ? 'pairing-closed' : 'removed' });
+    channels.delete(p.id);
+    if (why === 'refused') relaySend({ to: 'relay', t: 'block', id: p.id });   // to try again, a phone makes a new key
+    audit('pairing-refused', { device: p.id, name: p.name, why });
+    log(`remote: ${p.name} was not paired (${why})`);
+    onChange();
+  }
+
+  async function approveDevice(id) {
+    const p = waitingPhone();
+    if (!p || p.id !== id) throw new Error('no phone is waiting under that id: it may have run out of time');
+    asking = null;
+    clearTimeout(p.timer);
+    const dev = { id, name: p.name, pub: p.pub, addedAt: Date.now(), lastSeen: Date.now(), push: p.push };
+    cfg.devices.push(dev);
+    lateKeys.set(id, p.psk);
+    try { await save(); } catch (e) {
+      // not on disk, so not paired
+      asking = p;
+      cfg.devices = cfg.devices.filter((d) => d !== dev);
+      lateKeys.delete(id);
+      turnAway('not saved');
+      throw new Error(`couldn't save the pairing (${e.message})`);
+    }
+    audit('paired', { device: id, name: p.name, code: codeOf(p.pub) });
+    log(`remote: paired ${p.name} (code ${codeOf(p.pub)})`);
+    const c = channels.get(id);
+    if (c?.waiting) {
+      c.waiting = false;
+      c.ready = true;
+      sendState(id, true).catch(() => {});
+    }
+    onChange();
   }
 
   // The heavy requests (they read transcripts, run git or claude) run one at a time per phone, with
@@ -490,6 +578,7 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
   // ---------------------------------------------------------------- what phones ask for
 
   async function handle(id, msg) {
+    if (!device(id)) throw new Error('not paired');
     const ack = (extra = {}) => sendSealed(id, { t: 'ack', n: msg.n, ok: true, ...extra });
     switch (msg.t) {
       case 'get':
@@ -1257,6 +1346,7 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
   // ---------------------------------------------------------------- local API (the app and the panel)
 
   function status() {
+    const wait = waitingPhone();
     return {
       enabled: cfg.enabled,
       relay: cfg.relay,
@@ -1264,9 +1354,11 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
       error: cfg.enabled ? lastError : '',
       name: macName(),
       pairing: pairing && Date.now() < pairing.expires ? { expiresAt: pairing.expires } : null,
+      // a phone that waits for a yes here (approveDevice, or removeDevice for a no)
+      pending: wait ? [{ id: wait.id, name: wait.name, code: codeOf(wait.pub), at: wait.at, expiresAt: wait.expires, online: phonesOnline.has(wait.id) }] : [],
       devices: cfg.devices.map((d) => ({
         id: d.id, name: d.name, addedAt: d.addedAt, lastSeen: d.lastSeen, online: phonesOnline.has(d.id), push: Boolean(d.push), web: Boolean(d.push?.web),
-        code: e2e.pairCode(e2e.unb64u(d.pub), mac.pub), passkey: Boolean(d.passkey),
+        code: codeOf(d.pub), passkey: Boolean(d.passkey),
       })),
       waiting: requests.size,
       conversations: Boolean(cfg.conversations),
@@ -1282,7 +1374,7 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
       // wrangler prints https://…; the same address with wss:// is the WebSocket
       const r = String(relay).trim().replace(/^http(s?):\/\//i, 'ws$1://').replace(/\/+$/, '');
       if (r && !/^wss?:\/\/[^\s/]+$/.test(r)) throw new Error('the relay address must start with wss:// (or https://), with no path');
-      if (r !== cfg.relay) { disconnect(); cfg.relay = r; }
+      if (r !== cfg.relay) { pairing = null; turnAway('off'); disconnect(); cfg.relay = r; }
     }
     if (name !== undefined) cfg.name = clip(String(name).trim(), 60);
     for (const [k, v] of Object.entries({ conversations, startSessions, keepAwake })) {
@@ -1298,8 +1390,9 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
       cfg.enabled = Boolean(enabled);
       audit(cfg.enabled ? 'on' : 'off');
       if (!cfg.enabled) {
-        disconnect();
         pairing = null;
+        turnAway('off');
+        disconnect();
         for (const r of [...requests.values()]) finish(r, {}, 'off');
       }
     }
@@ -1317,6 +1410,7 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
   function openPairing() {
     if (!cfg.enabled) throw new Error('turn remote control on first');
     if (!cfg.relay) throw new Error('set the relay address first');
+    turnAway('replaced');   // a phone still waiting came with an older code: the new one is for another try
     const expires = Date.now() + PAIRING_MS;
     pairing = { psk: crypto.randomBytes(32), expires };
     audit('pairing-opened');
@@ -1329,10 +1423,13 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
 
   function closePairing() { pairing = null; onChange(); }
 
+  // Forgets a phone, or says no to the one that waits
   async function removeDevice(id) {
+    if (waitingPhone()?.id === id) return turnAway('refused');
     const before = cfg.devices.length;
     cfg.devices = cfg.devices.filter((d) => d.id !== id);
     if (cfg.devices.length === before) throw new Error('no such device');
+    lateKeys.delete(id);
     if (channels.has(id)) { toPhone(id, { t: 'err', code: 'removed' }); channels.delete(id); }
     relaySend({ to: 'relay', t: 'block', id });  // and the relay won't let it in under that name again
     audit('removed', { device: id });
@@ -1341,5 +1438,5 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
   }
 
   connect();
-  return { status, configure, openPairing, closePairing, removeDevice, hold, observe, changed, pending: () => requests.size, turnDone, buddyLine, pretool, answerAll, recheck: runCheck, keepAwake: () => Boolean(cfg.keepAwake) };
+  return { status, configure, openPairing, closePairing, approveDevice, removeDevice, hold, observe, changed, pending: () => requests.size, turnDone, buddyLine, pretool, answerAll, recheck: runCheck, keepAwake: () => Boolean(cfg.keepAwake) };
 }

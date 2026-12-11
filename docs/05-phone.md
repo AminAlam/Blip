@@ -75,14 +75,17 @@ Limits:
   Deny buttons, and the app connects just long enough to answer: in the iPhone app, and in the web
   app on Android and on computers. On an iPhone, the web app's notifications have no buttons
   (Safari doesn't offer them): tap one to open the request.
-- **The hook waits at most 10 minutes.** After that Claude Code's dialog is the only way to answer.
+- **A request waits up to 12 hours**, while the Mac is awake and Blip runs. After that Claude Code's
+  dialog on the Mac is the only way to answer. See [How long a request waits](#how-long-a-request-waits).
 - **Answered at the desk.** In the terminal, Claude Code drops the hook's request at once. The VS
-  Code extension and the desktop app leave it open until the hook's timeout (measured: plans and
-  questions answered at the Mac stayed on the phone for ten minutes), so the bridge also watches
-  what follows. The request names no tool call, but the `PreToolUse` just before it does, with the
+  Code extension and the desktop app leave it open until the hook's timeout (measured when that was
+  ten minutes: plans and questions answered at the Mac stayed on the phone for all of it), so the
+  bridge also watches what follows. The request names no tool call, but the `PreToolUse` just before it does, with the
   same tool and input. An approval brings `PostToolUse` for that call; a denial brings no hook, but
   the transcript gets the call's result within a second (the bridge reads only tool call IDs
-  there). The turn ending or a new prompt settles the rest. Then the card goes, and phones that got
+  there). The turn ending or a new prompt settles the rest, and so does Claude Code's list of
+  sessions, which says `waiting` while a dialog is open: once it has said so and then no longer does,
+  for two looks 5 seconds apart, the dialog is gone. Then the card goes, and phones that got
   a notification get a sealed `settled` push that replaces it with "Answered at your Mac" (or "on
   another phone"), quietly and with no buttons. A push must show something, so this is replaced
   rather than removed; the app closes it when it next opens.
@@ -97,8 +100,10 @@ Limits:
 2. **Update the hooks**: `./install.sh --hooks`, or `node bridge/install-hooks.js`. This adds the
    approval hook. `node bridge/install-hooks.js --check` says whether you have it. Without it no
    approval reaches a phone. The menu bar app checks at start, and then **Phone Access** offers
-   **Let Phones Answer Approvals…**, which runs the installer after you say yes. A session keeps
-   the hooks it started with, so start open sessions again afterwards.
+   **Let Phones Answer Approvals…**, which runs the installer after you say yes. With hooks from a
+   version that gave phones ten minutes, it offers **Let Them Wait Up to 12 Hours…** instead. Start
+   open sessions again afterwards if their requests don't reach the phone, or still run out early.
+   (A terminal session on Claude Code 2.1.339 took up the new hook without that.)
 3. **Turn it on.** In the menu bar, choose Blip → **Phone Access** → **Turn On Phone
    Access**, and give it the relay's address. Without the app:
    `curl -X POST -d '{"enabled":true,"relay":"wss://…"}' http://127.0.0.1:7337/api/remote`.
@@ -140,6 +145,70 @@ the command print its one fixed answer, which ends the turn. So it blocks only a
 phone asked to stop in the last 10 minutes, once, and nothing listening on the bridge's port can
 use it to allow or change a tool call. When the bridge isn't running, Claude Code carries on as
 if it weren't there. It adds a few milliseconds to each tool call.
+
+## How long a request waits
+
+**Up to 12 hours** (11 h 59 min: the bridge lets go a minute before Claude Code would). The limit
+is the approval hook's `timeout` in `~/.claude/settings.json`, and the hook's address tells the bridge
+the same number, `/hook/permission?wait=43200`. `bridge/waits.js` has it once, for both. Claude Code
+names no maximum for a hook's timeout ([hooks](https://code.claude.com/docs/en/hooks)): 600 seconds is
+only its default.
+
+**Why 12.** It covers an evening and a night. Nothing we measured changed with the length of the wait:
+one local connection stays open, with nothing sent on it. But the longest wait we have measured is
+shorter than the limit:
+
+<!-- waits -->
+
+A request gets less than 12 hours when:
+- **the hook is from an earlier version of Blip:** ten minutes (590 seconds). `node
+  bridge/install-hooks.js --check` says so (exit 4, or 5 when away mode's hook is missing too), the
+  bridge writes it in its log, and the menu bar app offers the update;
+- **nobody is at the Mac's end:** `claude -p`, or a program that runs Claude Code. `claude -p` shows no
+  dialog and does nothing until the hook answers (measured on 2.1.339), so it still gets ten minutes,
+  not a night. The bridge tells them by the `sdk-…` entrypoint in Claude Code's list of sessions;
+- **a hundred are waiting already:** the next one is answered at the Mac only.
+
+**What ends it early, and what the phone shows then:**
+
+| What happens | The request | On the phone |
+|---|---|---|
+| Answered at the Mac | Settled by whichever answer came first | The card goes. Its notification says "Answered at your Mac" |
+| The relay or the internet goes away | Keeps waiting, and so does one asked meanwhile | "Asleep or offline", and no card, since it couldn't be answered. When the link is back: what still waits, with a notification for what was asked meanwhile |
+| The link dies without a word (another network, the Mac slept) | Keeps waiting | The bridge notices within a minute and a half, when the relay's `pong` stays out, and connects again |
+| The bridge stops or starts again | Can no longer be answered from a phone: Claude Code's connection went with the bridge, and it asks only once. Its dialog on the Mac carries on | The card goes, its notification says so, and the session shows **at the Mac**, with the reason |
+| It runs out | No decision: the dialog on the Mac carries on | The same |
+| The Mac sleeps | Not tested. The phone can't reach a sleeping Mac | "Asleep or offline". **Keep This Mac Awake While Claude Works** counts a request that waits on a phone as work |
+
+For the notifications, the bridge keeps a note of what it told phones is waiting (the request's ID,
+the session and the title, not the command) in `remote-waiting.json`, next to `remote.json`, mode
+0600. The file is there only while something waits. The relay asks the push services to keep every
+notification for 12 hours, for a phone that's off or out of reach. It isn't told which ones are
+requests, or how long one has left: that is inside the seal, and the phone goes by it.
+
+**Many at once.** With 99 requests held, each writing a 20 KB file, the bridge took 23 MB more memory
+and 0.15% of a core. One message to a phone has to stay under the relay's 256 KB, so past about 110 KB
+of requests the rest come with their start only (`trimmed`). One whose command, plan or question is cut
+like that can't be allowed from the phone until others are answered and it comes whole.
+
+## API keys and gateways
+
+Blip doesn't use Claude Code's login, and works the same without a claude.ai account. It needs hooks,
+transcripts, and Claude Code's list of sessions and inboxes, and those are there whatever Claude Code
+signs in with. Measured with Claude Code 2.1.339 in a terminal on macOS, against a stand-in for the API
+on the same machine (nothing went to Anthropic), in three setups: an API key alone
+(`ANTHROPIC_API_KEY`), an API key with another address (`ANTHROPIC_BASE_URL`), and a gateway's token
+(`ANTHROPIC_AUTH_TOKEN` with `ANTHROPIC_BASE_URL`). In each, from the phone: a command allowed, one denied
+with a note, a question answered, a plan approved, the conversation read and followed live, a message
+sent to the session, and a session started, answered and stopped. Not tested: Amazon Bedrock,
+Google Vertex AI, Microsoft Foundry, and any particular gateway product.
+
+Two things differ:
+- **Sessions started from the phone** run with what the bridge can see, and the menu bar app and a
+  service don't see what your shell profile exports. If the key or the gateway is set only there, the new
+  session says "Not logged in". Put it in the `env` block of `~/.claude/settings.json` instead
+  (measured: that works).
+- **Plan usage** stays empty: an API key has no plan limits. The token counts work.
 
 ## Security
 
@@ -384,7 +453,8 @@ keys = HKDF-SHA256(ikm, salt = h, info = "AgentBuddy/1 session", 64 bytes)
   - `removed`
 
 Inside the sealed frames, the phone sends requests, each with a number `n`. The Mac answers each
-with `{"t":"ack","n":…,"ok":true|false,"error":…}`.
+with `{"t":"ack","n":…,"ok":true|false,"error":…}`, and `"gone":true` when it was an answer to a
+request that isn't waiting any more.
 
 | Phone → Mac | |
 |---|---|
@@ -439,17 +509,20 @@ The Mac sends `{"t":"state","now":ms,"mac":"<name>","sessions":[…],"requests":
 - Sessions are `publicSession` from `server.js`, plus `inbox` (it can take messages) and `surface`
   (`terminal`, `vscode`, `desktop` or `jetbrains`, from Claude Code's session registry). Sessions
   quiet for 12 hours come with `archived: true`; the app keeps them under **Archived**
-  ([the archive](02-bridge.md#the-archive)).
+  ([the archive](02-bridge.md#the-archive)). `macOnly` says that what a session is asking can be
+  answered at the Mac only, and `macWhy` why: `hook` (it has no approval hook), `timeout` (it waited as
+  long as it could) or `restart` (the bridge started again since).
 - `away`: `on`, `since`, `hook` and `log`, as `/api/state` has it ([away mode](02-bridge.md#away-mode)); null from an older bridge.
 - `features`: `{"conversations","start","held","awake"}`, what this Mac allows now (`held`: the
   relay check failed). `you`: this phone's `passkey` (its id, or null) and `prefs`.
 - Requests have these fields:
-  - `id`, `session`, `label`, `at` and `expiresAt`;
+  - `id`, `session`, `label`, `at` and `expiresAt` ([how long it waits](#how-long-a-request-waits));
   - `kind`: `permission`, `question` or `plan`;
   - `tool` and `title`;
   - `risky`, `hidden` (it had invisible characters), `cut` (something shown only in part),
     `commandCut` (the command itself: it can't be allowed from the phone) and `length` (a cut
-    preview's full length);
+    preview's full length); `trimmed`, when so much is waiting that this one came with its start only
+    (it comes whole once others are answered);
   - `canAlways`, and `always`: `[{"i":0,"text":"Allow Bash(npm test:*) in this project, for you"}]`;
   - depending on the tool: `command`, `description`, `file`, `preview`, `questions` or `plan`.
 
@@ -474,6 +547,7 @@ web app.
 - Inside it: `{"v":2,"id","session","kind","risky","quick","exp","title","body","mac"}`.
   - `quick` means the body shows the whole request and it isn't risky.
   - `exp` is when the request runs out.
+  - `kind` `settled` replaces a request's notification with what became of it.
   - `kind` is also `done` (a long task finished; `replies`, the quick replies, when the session
     has an inbox), `usage` (a plan limit at 90%) or `digest` (the morning summary, between 8 and 11,
     once a day). The web app sends a quick reply from the notification as a `prompt`.
@@ -488,7 +562,7 @@ web app.
     good for 12 hours). The relay makes that key pair the first time it needs it and keeps it in a
     Durable Object of its own (`Keys`). The app subscribes with the public half, from
     `GET /v1/vapid`.
-  - TTL 600 seconds, urgency high.
+  - TTL 12 hours, as long as a request can wait, and urgency high. The same for every push.
   - The relay sends only to Apple's, Google's, Mozilla's and Microsoft's push services.
   - The app's service worker (`relay/app/sw.js`) opens `x` with each paired Mac's key in turn, and
     shows the session, the title and the command. Where the browser has notification buttons, it
@@ -559,7 +633,13 @@ Away mode: turned on from a phone, what was waiting answered, each kind's note g
 nothing sent to the phone, the Stop hook as the installer writes it (once a turn, main thread only,
 and an impostor on the port getting only the fixed note through), and off again. The buddy's screens:
 one picked from a phone, on the buddy and in the phone's state; a timer, with what comes back after
-it; stopped; and no unknown screen or overlong timer. That makes 182 checks.
+it; stopped; and no unknown screen or overlong timer.
+
+How long requests wait: the installer's hook and the bridge agree on 12 hours; an older hook and a
+program get ten minutes; a short wait that runs out leaves the session "at the Mac"; Claude Code's list
+saying the dialog is gone; the relay stopped and started again with a request waiting and another
+asked meanwhile; the bridge killed with one waiting; and a hundred at once. That makes 208 checks, in
+about a minute. The waits in them are seconds long: the hours were measured by hand, above.
 - `cd relay && node test/shots.mjs` drives the web app's real screens in Chromium (a local Chrome,
   or `--cdp <url>` for one elsewhere). It pairs through the pairing screen, answers a permission
   and a question and approves a plan with Accept Edits, with the app's buttons, and checks that the

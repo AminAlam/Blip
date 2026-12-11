@@ -39,6 +39,10 @@ final class PhoneAccess: NSObject {
         // installed, but the session that asked started before: it keeps the hooks it began with
         menu.addItem(info("Start older sessions again to answer them from phones"))
       }
+      if hooksReady == true && longWaits == false {
+        menu.addItem(info("Requests wait ten minutes on phones"))
+        menu.addItem(action("Let Them Wait Up to 12 Hours…", #selector(installHooks)))
+      }
     }
     menu.addItem(.separator())
     menu.addItem(action(r.enabled ? "Turn Off Phone Access" : "Turn On Phone Access", #selector(toggle(_:)), r.enabled))
@@ -155,8 +159,11 @@ final class PhoneAccess: NSObject {
 
   /// What `install-hooks.js --check` said: true, installed with the approval hook (nil: not known yet).
   private var hooksReady: Bool?
-  /// And with away mode's Stop hook (the check's exit 3: everything else is there).
+  /// And with away mode's Stop hook (the check's exit 3, or 5: the rest works).
   private(set) var awayHookReady: Bool?
+  /// And does the approval hook give phones 12 hours, rather than an earlier version's ten minutes
+  /// (the check's exit 4, or 5)?
+  private var longWaits: Bool?
   /// settings.json's modification date when that was asked: changed since, it's asked again.
   private var hooksCheckedFor: Date?
   private var checkingHooks = false
@@ -194,8 +201,9 @@ final class PhoneAccess: NSObject {
   }
 
   private func heard(_ check: (status: Int32, out: String)) {
-    hooksReady = check.status == 0 || check.status == 3
-    awayHookReady = check.status == 0
+    hooksReady = [0, 3, 4, 5].contains(check.status)
+    awayHookReady = check.status == 0 || check.status == 4
+    longWaits = check.status == 0 || check.status == 3
   }
 
   /// For away mode: is its Stop hook installed (asked again if settings.json changed)?
@@ -221,9 +229,12 @@ final class PhoneAccess: NSObject {
 
   @objc private func installHooks() {
     NSApp.activate(ignoringOtherApps: true)
+    let update = hooksReady == true   // it's there, from an earlier version
     let alert = NSAlert()
-    alert.messageText = "Let your phones answer Claude's approvals?"
-    alert.informativeText = "Blip adds its approval hook to Claude Code's settings (~/.claude/settings.json), so Claude Code sends each approval to Blip too and a paired phone can answer it. Your Mac still shows its own dialog, and the first answer wins. The file is backed up first, and only Blip's own hooks change.\n\nSessions open now keep the hooks they started with: start them again to answer them from a phone."
+    alert.messageText = update ? "Let requests wait up to 12 hours on your phones?" : "Let your phones answer Claude's approvals?"
+    alert.informativeText = update
+      ? "Blip's approval hook in Claude Code's settings (~/.claude/settings.json) is from an earlier version: a phone has ten minutes to answer, and after that only your Mac can. Blip replaces it with one that waits up to 12 hours. Your Mac still shows its own dialog, and the first answer wins. The file is backed up first, and only Blip's own hooks change."
+      : "Blip adds its approval hook to Claude Code's settings (~/.claude/settings.json), so Claude Code sends each approval to Blip too and a paired phone can answer it. Your Mac still shows its own dialog, and the first answer wins. The file is backed up first, and only Blip's own hooks change.\n\nSessions open now keep the hooks they started with: start them again to answer them from a phone."
     alert.addButton(withTitle: "Install")
     alert.addButton(withTitle: "Cancel")
     guard alert.runModal() == .alertFirstButtonReturn else { return }
@@ -231,8 +242,8 @@ final class PhoneAccess: NSObject {
         NSApp.activate(ignoringOtherApps: true)
         let done = NSAlert()
         if ok {
-          done.messageText = "Phones can answer approvals"
-          done.informativeText = "Claude Code sessions you start from now on send their approvals to your phones too. Sessions open now keep their old hooks until you start them again."
+          done.messageText = update ? "Requests can wait up to 12 hours" : "Phones can answer approvals"
+          done.informativeText = update ? "If a session that's open now still gives phones ten minutes, start it again." : "Claude Code sessions you start from now on send their approvals to your phones too. Sessions open now keep their old hooks until you start them again."
         } else {
           done.alertStyle = .warning
           done.messageText = "The hook wasn't installed"

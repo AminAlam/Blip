@@ -416,6 +416,7 @@ function readTodos(s, name, input = {}) {
 // and the menu offers to install the hook (approvalHook).
 const APPROVAL_GRACE_MS = 4000;
 const approvalSeen = new Map();   // session id -> when its last request came to /hook/permission
+let saidShort = false;            // said in the log that a hook is from before requests could wait for hours
 let approvalHook = null;          // null: no request since the bridge started; then, did the last one come with it
 
 function approvalArrived(sid) {
@@ -1412,6 +1413,10 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, awayAnswer(body.tool_name));
       }
       const s = sessions.get(String(body.session_id || ''));
+      if (!url.searchParams.has('wait') && !saidShort) {
+        saidShort = true;
+        log('approvals: the hook is from an earlier version, so a phone has ten minutes to answer. Run install-hooks.js (or the installer) again to let requests wait up to 12 hours');
+      }
       return remote.hold(body, req, res, { label: s ? label(s) : '', wait: url.searchParams.get('wait') });
     }
     // the optional PreToolUse hook that waits for an answer: it records the step like /hook, and

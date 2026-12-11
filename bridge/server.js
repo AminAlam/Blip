@@ -1475,6 +1475,12 @@ const server = http.createServer(async (req, res) => {
       }
       if (url.pathname === '/api/state') return sendJson(res, 200, publicState());
       if (url.pathname === '/api/remote') return sendJson(res, 200, remote.status());
+      // is this the bridge? asked before anybody shows it the local key (control.js, proves)
+      if (url.pathname === '/api/remote/proof') {
+        const nonce = url.searchParams.get('nonce') || '';
+        if (!control.NONCE.test(nonce)) return sendJson(res, 400, { error: 'this needs ?nonce= and 64 hex characters' });
+        return sendJson(res, 200, { proof: control.proof(controlKey, nonce) });
+      }
       if (url.pathname === '/api/device') return sendJson(res, 200, { ...publicDevice(), status: await deviceStatus() });
       if (url.pathname === '/api/events') {
         res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });

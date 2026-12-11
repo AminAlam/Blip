@@ -835,6 +835,7 @@ The bridge's HTTP side, for anything else you want to build on it:
 | `POST /api/away` | `{"on":true}` or `{"on":false}`: [away mode](#away-mode). `/api/state` has it as `away`: `on`, `since`, `hook` (`false` when the last turn ended through the old async hook, `null` before any) and `log` (the last 20: `at`, `session`, `label`, `kind` (`tool`, `question`, `plan` or `nudge`), `what`) |
 | `POST /hook/pretool` | the optional stop hook, a synchronous `PreToolUse` HTTP hook. Counts as a `PreToolUse` event, and answers `{}` unless a phone asked to stop that session in the last 10 minutes: then, once, it refuses the tool call and ends the turn (`continue: false`) |
 | `GET /api/remote` | phone access: `enabled`, `relay`, `online`, `error`, `name`, `pairing` (`{"expiresAt":…}` while a code is open), `pending` (the phone that waits for a yes, or empty: `id`, `name`, `code`, its six digits, `at`, `expiresAt`, `online`), `devices` (`id`, `name`, `addedAt`, `lastSeen`, `online`, `push`), `waiting` (requests held for a phone). `/api/state` has a shorter form, as `remote`, with `approvalHook` (`false` when Claude Code's last request came without the phone's hook, `null` before any) |
+| `GET /api/remote/proof` | `?nonce=<64 hex characters>`: `{"proof":"<hex>"}`, HMAC-SHA256 with the local key (the 64 characters in `control.key`) over the text `blip-proof:` and the nonce. No key needed; 400 without a well-formed nonce. Ask it, with a new random nonce, before each request that carries the key ([why](05-phone.md#the-local-key)) |
 | `POST /api/remote` | with the key (below). Any of `{"enabled":true,"relay":"wss://…","name":"Studio"}`, and the switches `conversations`, `startSessions` and `keepAwake` (true or false). The relay may be given as `https://`; it is stored as `wss://` |
 | `POST /api/remote/check` | with the key. `{}` checks again that the relay serves the expected web app; `GET /api/remote` has the result as `check` (`ok`, `error`, `changed`, `at`) |
 | `POST /api/remote/pair` | with the key. `{}` opens a pairing code and returns `{"link":"agentbuddy://pair/…","expiresAt":…}` (one phone, 10 minutes); `{"close":true}` cancels it. A phone that scans it shows up in `pending` |
@@ -901,8 +902,10 @@ phone access, every `POST` to `/api/remote` and below it, needs the **local key*
 `X-Blip-Key`, with what's in `control.key`, next to the state file (`~/Library/Application
 Support/Claude Buddy/`, `~/.local/share/claude-buddy/`, or `bridge/` for a bridge run by hand). Only
 your user can read that file (mode 0600). The bridge makes it when it's missing, compares in constant
-time, and answers 403 without it. Don't put the key on a command line, where `ps` shows it to
-everyone: [05-phone.md](05-phone.md#without-the-app) has a `curl` that doesn't.
+time, and answers 403 without it. Before sending it, ask the bridge to prove that it has the key
+(`GET /api/remote/proof`, below; `proves()` in `control.js` does it): while Blip is down, anybody
+can listen on its port. Use `127.0.0.1`, not `localhost`, and don't put the key on a command line,
+where `ps` shows it to everyone. `node bridge/pair.js --set` and `--remove` do all three.
 
 The key protects phone access, and only from others. A program running as you can read it, as it can
 change Blip's own files. Everything else needs no key: any user of the computer can read `GET

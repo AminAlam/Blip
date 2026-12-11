@@ -35,6 +35,9 @@ warn() { printf '  !!   %s\n' "$*"; }
 die()  { printf '\nError: %s\n' "$*" >&2; exit 1; }
 would() { printf '  (dry run) would %s\n' "$*"; }
 
+# is this answer a yes? Only "y" and "yes" are, as in bridge/pair.js; anything else is a no.
+is_yes() { case "$1" in [yY]|[yY][eE][sS]) return 0 ;; *) return 1 ;; esac; }
+
 # a path for people: ~/… instead of /Users/you/…
 tilde() {
   case "$1" in
@@ -48,15 +51,30 @@ tilde() {
 rx() { printf '%s' "$1" | sed 's/[][\.*^$+?(){}|]/\\&/g'; }
 BRIDGE_RX=$(rx "$DATA/bridge/server.js")   # the bridge this install runs, and no other
 
-# the command line of the program listening on 127.0.0.1:$PORT, when lsof or ss can tell
-port_owner() {
-  local pid=""
+# the command line of the program listening on 127.0.0.1:$PORT, when lsof or ss can tell (they
+# can't for another user's). Returns 1 when neither of them is there.
+port_command() {
+  local pid="" PATH="$PATH:/usr/sbin:/sbin"
   if command -v lsof >/dev/null 2>&1; then
     pid=$(lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t 2>/dev/null | head -n 1) || true
   elif command -v ss >/dev/null 2>&1; then
     pid=$(ss -ltnpH "sport = :$PORT" 2>/dev/null | grep -o 'pid=[0-9]*' | head -n 1 | cut -d= -f2) || true
+  else return 1
   fi
-  [ -z "$pid" ] || ps -p "$pid" -o command= 2>/dev/null | cut -c1-200 || true
+  [ -z "$pid" ] || ps -ww -p "$pid" -o command= 2>/dev/null || true
+}
+port_owner() { { port_command || true; } | cut -c1-200; }   # the same, for people
+
+# Is the bridge on 127.0.0.1:$PORT this home folder's install, and not another user's, another home
+# folder's, or one run by hand? It is when it knows our key, or when it runs our copy (a bridge from
+# before the key can't prove anything). Uses NODE and ROOT.
+bridge_is_ours() {
+  local running
+  "$NODE" "$ROOT/scripts/phone.mjs" mine "$PORT" "$DATA" >/dev/null 2>&1 && return 0
+  if running=$(port_command); then
+    case "$running" in *"$DATA/bridge/server.js"*) return 0 ;; *) return 1 ;; esac
+  fi
+  pgrep -f "$BRIDGE_RX" >/dev/null 2>&1
 }
 
 # the port of the installed bridge service, or else the one our hooks report to
@@ -91,7 +109,15 @@ probe_port() {
   fi
 }
 
-has_systemd() { command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; }
+# Does systemd --user run this home folder's services? Its units are the account's: with another HOME
+# (a test install) it doesn't see ours, and the one it has under the same name isn't ours to stop.
+has_systemd() {
+  local env dir
+  command -v systemctl >/dev/null 2>&1 && env=$(systemctl --user show-environment 2>/dev/null) || return 1
+  dir=$(printf '%s\n' "$env" | sed -n 's/^XDG_CONFIG_HOME=//p')
+  [ -n "$dir" ] || dir=$(printf '%s\n' "$env" | sed -n 's|^HOME=\(.*\)|\1/.config|p')
+  [ "$dir" = "${UNIT%/systemd/user/*}" ] || [ "$dir" -ef "${UNIT%/systemd/user/*}" ]
+}
 
 launchd_loaded() { launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; }
 

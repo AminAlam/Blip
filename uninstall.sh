@@ -49,6 +49,8 @@ trap 'rm -rf "$TMP"' EXIT
 [ -n "${BUDDY_PORT:-}" ] || PORT=$(installed_port)
 # the relay on Cloudflare, if phone access was set up: it isn't ours to delete, but say so at the end
 relay=$(sed -n 's/^  "relay": "wss:\/\/\([^"]*\)".*/\1/p' "$DATA/remote.json" 2>/dev/null | head -n 1 || true)
+# (or deployed, and phone access never turned on)
+[ -n "$relay" ] || relay=$(sed -n 's/^  "address": "https:\/\/\([^"]*\)".*/\1/p' "$DATA/relay.json" 2>/dev/null | head -n 1 || true)
 
 echo "Blip: uninstalling."
 [ "$DRY" = 0 ] || echo "Dry run: nothing will be changed."

@@ -115,10 +115,21 @@ HOME=$H BUDDY_PORT=7338 ./uninstall.sh --purge
   `install.sh` refuses, and `uninstall.sh` leaves another home folder's agent alone.
 - The plist and the systemd unit set `HOME` to the install's home, so the test bridge reads the
   throwaway home's `~/.claude.json` and transcripts (none), not the real ones.
-- `--menubar` can't be sandboxed this way: it replaces the user's real app.
+- `--menubar` can't be sandboxed this way: the app's login item and its one running copy belong to the
+  account, not to `$HOME`. So `install.sh` and `app/build.sh` refuse when `HOME` isn't the account's
+  own home folder, and a dry run says so too. Use `--bridge-only` and a port of your own.
+- The user's real bridge can answer on 7337 whatever `HOME` says. The installer asks it one thing, whether
+  it is a Blip bridge (`GET /api/state`). It goes on only with a bridge that is this home folder's: one that
+  proves it knows the key here, or runs the copy here (`bridge_is_ours` in `scripts/lib.sh`). What is set up, and which
+  relay to deploy to, comes from this home folder's files, never from the port; and the key goes only to a
+  bridge that has proved it knows it (`proves` in `bridge/control.js`). Keep it that way.
+- systemd works like launchd: the user's manager reads the units of the real home folder. With another
+  `HOME` the installer leaves it alone and runs the bridge in the background (`has_systemd`).
 - The phone part never needs the real Cloudflare: give `install.sh` a stand-in with
   `BUDDY_WRANGLER=/path/to/script`. It has to answer `whoami --json` (`{"loggedIn":true,"email":…,
-  "accounts":[{"id":<32 hex digits>,"name":…}]}`, or `{"loggedIn":false}` and exit 1), `login`, and
+  "accounts":[{"id":<32 hex digits>,"name":…}]}`, or `{"loggedIn":false}` and exit 1), `login`,
+  `deployments list --name <name> --json` (exit 0: the Worker exists; `{"type":"command-failed","code":10007}`
+  in `$WRANGLER_OUTPUT_FILE_PATH` and exit 1: it doesn't; anything else: can't tell), and
   `deploy --name <name> --var RELAY_BUILD:<hash>`, which appends
   `{"type":"deploy","targets":["http://127.0.0.1:<port>"]}` to `$WRANGLER_OUTPUT_FILE_PATH`. With a
   `wrangler dev` of `relay/` on that port, started with the same `--var`, the rest is real: the relay

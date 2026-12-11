@@ -260,7 +260,8 @@ phone app, a web app. The messages are end-to-end encrypted, so the relay can't 
 
 **Ask** the user these, and wait for all the answers:
 
-1. "May I deploy Blip's relay to your Cloudflare account, as a Worker called `blip-relay`? If you
+1. "May I deploy Blip's relay to your Cloudflare account, as a Worker called `blip-relay`? If the
+   account has a Worker with that name already, from Blip on another computer, this updates it. If you
    aren't logged in to Cloudflare's command-line tool, your browser opens and you allow it there; you
    can make an account on the same page. I also download that tool, wrangler (about 270 MB), into the
    Blip folder."
@@ -298,8 +299,9 @@ It keeps the setup from step 5. Before you run it:
 Expected: `==> Blip on your phone: the relay`, `ok   deployed: https://blip-relay.<their name>.workers.dev`,
 `ok   phone access is on`, `ok   the bridge is connected to the relay`, `Blip is installed.`, and
 `==> Pairing your phone` with what is left for the user. Exit code 0. When it stops earlier it says
-why, and nothing is half done: run the same command again once that is fixed, and it carries on from
-there.
+why. What was done by then stays done: a relay that was deployed is on the user's Cloudflare account,
+for example, while phone access isn't on yet. Run the same command again once that is fixed, and it
+carries on from there.
 
 | It says | What to do |
 |---|---|
@@ -396,6 +398,9 @@ On the Mac, the popover now mirrors the buddy itself, and shows its controls.
 | `The menu bar app is installed … runs its own bridge` | `--bridge-only` on a Mac that has the app | Keep the app (`./install.sh --menubar`), or remove it first: `./uninstall.sh --keep-hooks`, then `./install.sh --bridge-only` |
 | `A Blip bridge that this installer didn't set up answers on port 7337` | A bridge run by hand (`make bridge`, `npm start`), or someone else's: another account, another home folder's install | `Listening there:` under it shows the program (also `lsof -nP -iTCP:7337 -sTCP:LISTEN`). Only if the user says they started it: they stop it (Ctrl-C in its terminal), then run again. Otherwise leave it alone and use the command the error prints (another port, `--no-hardware`) |
 | `A Blip bridge service (local.claude-buddy.bridge) is already loaded, but from …` | Another home folder on this account has a bridge-only install | Uninstall that one with its own `uninstall.sh`, or keep using it |
+| `HOME is …, but this account's home folder is …` | `HOME` points at another folder, as in a test install | The menu bar app goes with the account, so it can only be installed from the real home folder. In another one: `--bridge-only`, on another port |
+| `Something else answers on 127.0.0.1:7337, so the bridge just installed can't` | Another program, or another user's Blip, took the port while this one was starting | `Listening there:` shows it, when it's the user's own. Stop it and run `./install.sh` again, or use the other port the error prints |
+| `The bridge on port 7337 isn't this install's` | The bridge that answers there couldn't prove that it has this Blip's key, so it wasn't sent any | As for the row above |
 | `Something other than Blip is using 127.0.0.1:7337` | Another program has the port | `Listening there:` under it shows which (also `lsof -nP -iTCP:7337 -sTCP:LISTEN`). The user stops it, or use the bridge alone on another port: the command the error prints (the hooks follow the port) |
 | `The bridge isn't answering` | It failed to start | Its log: macOS `tail -n 50 ~/Library/Logs/Claude\ Buddy.log`; Linux `journalctl --user -u claude-buddy-bridge -n 50` (without systemd: `tail -n 50 ~/.local/share/claude-buddy/bridge.log`). Then run `./install.sh` again |
 | `npm ci failed` | No network, or the registry refused | Not fatal: the bridge runs without hardware support (`serialport` is optional). Run `./install.sh` again when online |
@@ -406,7 +411,7 @@ On the Mac, the popover now mirrors the buddy itself, and shows its controls.
 | `no systemd user session` (Linux) | A system without systemd | The bridge then runs until logout. To keep it running: enable systemd, run `./install.sh` again |
 | `the relay serves another version of the phone app` | The relay and Blip on this computer are from different versions | `./install.sh --update` brings both to the newest. Until then conversations and starting sessions are held back on the phone |
 | The phone stopped working after a Node change | Phone access needs Node 22 or newer, and the bridge now runs on an older one | Install a newer Node, then `./install.sh --phone` |
-| `That made a second relay` | Wrangler is logged in to another Cloudflare account than the one with the relay | Delete the new one with the command it prints, then `cd relay && npx wrangler logout && npx wrangler login` with the right account, and run it again |
+| `This Cloudflare account has no Worker called …`, or `That made a second relay` | Wrangler is logged in to another Cloudflare account than the one with the relay | If it made one, delete it with the command it prints. Then `cd relay && npx wrangler logout && npx wrangler login` with the right account, and run it again |
 | `git pull didn't work` | Changes in the clone are in the way, for example a contact address in `relay/wrangler.toml` | `git stash`, `./install.sh --update`, `git stash pop`, then `./install.sh --update` once more if `relay/wrangler.toml` was among them |
 | The service stops when you log out (Linux over SSH) | User services stop with the last session | `loginctl enable-linger $USER` |
 | Linux: the buddy isn't found | No permission for the serial port | `dialout` group, see [step 9](#9-the-buddy-hardware-only-with-a-buddy) |

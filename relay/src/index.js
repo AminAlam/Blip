@@ -281,7 +281,7 @@ export class Room extends DurableObject {
         'apns-topic': this.env.APNS_TOPIC,
         'apns-push-type': 'alert',
         'apns-priority': '10',
-        'apns-expiration': String(Math.floor(now / 1000) + 600),
+        'apns-expiration': String(Math.floor(now / 1000) + webpush.PUSH_TTL),
       },
       body: JSON.stringify(body),
     }).catch((e) => ({ ok: false, status: 0, text: async () => e.message }));

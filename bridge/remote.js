@@ -23,26 +23,31 @@ import crypto from 'node:crypto';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { readFile, writeFile, appendFile, stat, chmod, mkdir, open } from 'node:fs/promises';
+import { readFile, writeFile, appendFile, stat, chmod, mkdir, open, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import * as e2e from './e2e.js';
-import { claudeSessions } from './claude-sessions.js';
+import { claudeSessions, isOpenSession } from './claude-sessions.js';
 import * as conv from './conversation.js';
 import * as work from './workspace.js';
 import * as passkey from './passkey.js';
 import { checkRelay, expected as expectedApp } from './relay-check.js';
 import { findClaude } from './plan-refresh.js';
+import { holdMs } from './waits.js';
 
 const PAIRING_MS = 10 * 60_000;     // a QR code works this long, once
-const HOLD_MS = 590_000;            // the hook's own timeout is 600 s: answer "no decision" before that
+const MAX_HELD = 100;               // requests held for phones at once; past that, they're answered at the Mac only
+const REQUESTS_FIT = 110_000;       // bytes of JSON: what the waiting requests may take of one message to a phone (see publicRequests)
 const STATE_EVERY_MS = 250;         // state updates to phones, at most this often
 const PING_MS = 25_000;             // the relay answers "ping" without waking up (auto-response)
+const DEAD_MS = 2.5 * PING_MS;      // nothing heard from the relay for this long: the link is dead (the Mac slept, or changed networks)
 const PROMPTS_PER_10MIN = 20;
 const MAX_PROMPT = 8000;
 const WATCH_MS = 700;               // an open conversation: new lines are looked for this often
 const CHAT_FRAME = 100_000;         // a message of items holds about this much JSON at most
 const STOP_MS = 10 * 60_000;        // "stop" waits this long for the session's next step
 const SETTLED_MS = 1000;            // a held request's transcript is looked at this often, for an answer at the desk
+const LIST_EVERY = 5;               // ... and Claude Code's list of sessions every this many looks
+const PROMPT_GRACE_MS = 2000;       // a prompt reported this soon after a request came before it (see observe)
 const CHECK_MS = 6 * 3600_000;      // the relay's web app is checked this often (and on connecting)
 const UPLOAD_MAX = 6 * 1024 * 1024;
 const DONE_AFTER_MS = 60_000;       // a turn at least this long gets a "finished" notification
@@ -246,8 +251,8 @@ function pushTarget(p) {
 }
 
 // Which sessions have an inbox, and where they run: Claude Code's own list (claude-sessions.js).
-async function registry() {
-  return (await claudeSessions()).sessions;
+async function registry(opt) {
+  return (await claudeSessions(opt)).sessions;
 }
 
 const surfaceOf = (entrypoint) => (/vscode/.test(entrypoint) ? 'vscode' : /desktop/.test(entrypoint) ? 'desktop'
@@ -271,13 +276,15 @@ async function postToInbox(sessionId, text) {
 
 // session(id): what server.js knows of a session ({ transcript, cwd, label, status, title });
 // buddyLines(): the lines that bring a buddy's screen up to date; setNote(title, text): the buddy's note;
-// setScreen({mode} | {minutes, label}): what the buddy shows, or a countdown on it
-export async function createRemote({ stateFile, log = console.log, snapshot, onChange = () => {}, session = () => null, buddyLines = () => [], setNote = () => {}, setAway = () => {}, setScreen = () => {} }) {
+// setScreen({mode} | {minutes, label}): what the buddy shows, or a countdown on it; onLapsed(session):
+// a request of its can't be answered from a phone any more, and may still be open at the Mac
+export async function createRemote({ stateFile, log = console.log, snapshot, onChange = () => {}, session = () => null, buddyLines = () => [], setNote = () => {}, setAway = () => {}, setScreen = () => {}, onLapsed = () => {} }) {
   // next to the state file, hidden when it is (bridge/.remote.json in a checkout)
   const dir = path.dirname(stateFile);
   const dot = path.basename(stateFile).startsWith('.') ? '.' : '';
   const FILE = path.join(dir, `${dot}remote.json`);
   const AUDIT = path.join(dir, `${dot}remote-log.jsonl`);
+  const WAITING = path.join(dir, `${dot}remote-waiting.json`);   // what phones were told is waiting (see noteWaiting)
 
   let cfg = { enabled: false, relay: process.env.BUDDY_RELAY || '', name: '', roomSecret: '', macKey: '', devices: [], conversations: false, startSessions: false, keepAwake: false };
   try { Object.assign(cfg, JSON.parse(await readFile(FILE, 'utf8'))); } catch { /* first run */ }
@@ -345,22 +352,38 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
     url.searchParams.set('role', 'mac');
     const sock = new WebSocket(url, ['agentbuddy.v1', `key.${cfg.roomSecret}`, `auth.${e2e.macToken(mac)}`]);
     ws = sock;
+    let heard = Date.now();
+    let over = false;
     sock.onopen = () => {
-      online = true; lastError = ''; backoff = 1000;
+      if (ws !== sock) return;
+      online = true; lastError = ''; backoff = 1000; heard = Date.now();
       log(`remote: connected to the relay ${url.host}`);
-      pingTimer = setInterval(() => { try { sock.send('ping'); } catch { /* closing */ } }, PING_MS);
+      clearInterval(pingTimer);
+      pingTimer = setInterval(() => {
+        // a link that died quietly (the Mac slept, or changed networks) can look open for many
+        // minutes, and a waiting request would reach nobody: start a new one
+        if (Date.now() - heard > DEAD_MS) { try { sock.close(); } catch { /* gone */ } return lost({ reason: 'no answer' }); }
+        try { sock.send('ping'); } catch { /* closing */ }
+      }, PING_MS);
       runCheck();
+      settleLeftovers();
+      for (const r of requests.values()) if (!r.pushed) notify(r);   // asked while the link was down
       onChange();
     };
     // the relay is untrusted: nothing it sends may take the bridge down
     sock.onmessage = (m) => {
+      if (ws !== sock) return;
+      heard = Date.now();
       if (typeof m.data !== 'string' || m.data === 'pong') return;
       try { onRelay(m.data); } catch (e) { log(`remote: ignored a frame from the relay (${e.message})`); }
     };
-    sock.onerror = (e) => { lastError = e?.message || e?.error?.message || 'could not reach the relay'; };
-    sock.onclose = (e) => {
+    sock.onerror = (e) => { if (ws === sock) lastError = e?.message || e?.error?.message || 'could not reach the relay'; };
+    sock.onclose = (e) => lost(e);
+    const lost = (e) => {
+      if (over || (ws && ws !== sock)) return;   // dealt with, or another took its place
+      over = true;
       clearInterval(pingTimer);
-      if (ws === sock) ws = null;
+      ws = null;
       const was = online;
       online = false;
       channels.clear();
@@ -476,7 +499,7 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
   const HEAVY = new Set(['history', 'full', 'diff', 'search', 'digest', 'folders', 'recent', 'start', 'resume', 'upload', 'stop', 'watch']);
   const queues = new Map();   // device id -> { tail, size }
   function enqueue(id, msg) {
-    const fail = (e) => sendSealed(id, { t: 'ack', n: msg.n, ok: false, error: e.message });
+    const fail = (e) => sendSealed(id, { t: 'ack', n: msg.n, ok: false, error: e.message, ...(e.code === 'gone' ? { gone: true } : {}) });
     if (!HEAVY.has(msg.t)) return handle(id, msg).catch(fail);
     const q = queues.get(id) || { tail: Promise.resolve(), size: 0 };
     if (q.size >= 16) return fail(new Error('The Mac is busy with this phone: try again in a moment.'));
@@ -507,7 +530,7 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
       }
       case 'decide': {
         const r = requests.get(String(msg.id || ''));
-        if (!r) throw new Error('this request was already answered');
+        if (!r) throw Object.assign(new Error('this request is no longer waiting: it was answered, or the phone can no longer answer it'), { code: 'gone' });
         // a phone with a passkey signs every approval (answers and plans too): nothing is allowed
         // from it without a touch of the sensor, whatever code the phone runs
         if (msg.behavior === 'allow') needPasskey(id, 'decide', r.id, msg.pk);
@@ -857,6 +880,7 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
     if (behavior === 'allow') {
       // a command the phone saw only in part can't be allowed from there
       if (r.view.commandCut) throw new Error('this command is too long to check on the phone: answer it at your Mac');
+      if (r.trimmed) throw new Error('too much is waiting to show this one in full: answer others first, or answer it at your Mac');
       if (r.view.kind === 'question') {
         // the phone names a question by the text it was shown (or its number); Claude Code wants
         // the answer under the question exactly as it asked it
@@ -897,22 +921,31 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
 
   function finish(r, output, how) {
     if (!requests.delete(r.id)) return;
-    clearTimeout(r.timer);
+    // its tool call is done with: the same command asked again is another one (see claimPre)
+    if (r.toolUseId) forgetPre(r.session, r.toolUseId);
     if (!r.res.writableEnded) {
       r.res.writeHead(200, { 'Content-Type': 'application/json' });
       r.res.end(JSON.stringify(output));
     }
     if (how !== 'desk') log(`remote: ${r.view.tool} in ${r.label}: ${output.hookSpecificOutput?.decision?.behavior || 'no decision'} (${how})`);
-    settledPush(r, how);
+    if (r.pushed?.length) {
+      if (online) settledPush(r, how);
+      else leftovers.push({ id: r.id, session: r.session, label: r.label, pushTitle: r.pushTitle, pushed: r.pushed, how });   // said when the link is back
+      noteWaiting();
+    }
+    if (how === 'timeout') onLapsed(r.session);
     changed();
     onChange();
   }
 
   // POST /hook/permission: Claude Code waits for our answer while it shows its own dialog; the
-  // first answer wins. With nobody to ask we answer at once, with no decision.
+  // first answer wins. With nobody to ask we answer at once, with no decision. It's held while the
+  // relay can't be reached too: the phones hear of it when the link is back.
+  // info: { label, wait }, the hook's own timeout in seconds (waits.js)
   function hold(ev, req, res, info = {}) {
     const none = () => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{}'); };
-    if (!cfg.enabled || !online || !cfg.devices.length || !ev || ev.hook_event_name !== 'PermissionRequest') return none();
+    if (!usable() || !cfg.devices.length || !ev || ev.hook_event_name !== 'PermissionRequest') return none();
+    if (requests.size >= MAX_HELD) { log(`remote: ${MAX_HELD} requests are waiting already: this one is answered at the Mac`); return none(); }
     // a phone asked this session to stop: its next request is denied, with "interrupt"
     const stopAt = stops.get(String(ev.session_id || ''));
     if (stopAt && Date.now() - stopAt < STOP_MS) {
@@ -922,14 +955,15 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
     }
     const id = crypto.randomBytes(9).toString('base64url');
     const view = describeRequest(ev);
+    const at = Date.now();
     const r = {
       id, res, view,
       session: String(ev.session_id || ''),
       label: info.label || path.basename(ev.cwd || '') || 'claude',
       input: ev.tool_input && typeof ev.tool_input === 'object' ? ev.tool_input : {},
       suggestions: Array.isArray(ev.permission_suggestions) ? ev.permission_suggestions : [],
-      at: Date.now(),
-      timer: null,
+      at,
+      expires: at + holdMs(info.wait),
       // to see it answered elsewhere (see observe): the tool call it's for, and whose it is
       tool: String(ev.tool_name || ''),
       key: inputKey(ev.tool_input),
@@ -937,16 +971,30 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
       toolUseId: '',
       transcript: null,
       offset: -1,
+      asked: false,      // Claude Code's list said "waiting" since the request came ...
+      moved: 0,          // ... and then not, this many looks in a row
     };
     r.toolUseId = claimPre(r);
-    r.timer = setTimeout(() => finish(r, {}, 'timeout'), HOLD_MS);
     // the desk answered (or the session went away): Claude Code closes the request
     res.on('close', () => { if (requests.has(id)) finish(r, {}, 'desk'); });
     requests.set(id, r);
+    settleTimer ??= setInterval(settleTick, SETTLED_MS);
     watchTranscript(r, ev);
+    unattended(r, info);
     changed();
     onChange();
     notify(r);
+  }
+
+  // `claude -p` and programs that drive Claude Code: there may be no dialog at the Mac, and nothing
+  // goes on until this is settled (measured: `claude -p` waits for the hook). They get the ten
+  // minutes they always had, so a script nobody is watching doesn't hang all night.
+  async function unattended(r, info) {
+    const who = (await registry({ maxAge: 0 }).catch(() => new Map())).get(r.session);
+    if (!who || isOpenSession(who) || !requests.has(r.id)) return;
+    if (!online) return finish(r, {}, 'no phone to ask');
+    r.expires = r.at + holdMs(info.wait, { unattended: true });
+    changed();
   }
 
   // ---------------------------------------------------------------- answered elsewhere
@@ -958,11 +1006,13 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
   //     the same tool and input: that links them, whichever of the two arrives first;
   //   - approved: PostToolUse (or PostToolUseFailure) for that tool call;
   //   - denied: no hook says so, but the transcript gets the tool call's result, an error;
-  //   - and the turn ending, or a new prompt, settles whatever the session was asking.
+  //   - the turn ending, or a new prompt, settles whatever the session was asking;
+  //   - and Claude Code's own list of sessions says "waiting" while a dialog is open: once it has
+  //     said so and then says otherwise, twice in a row, the dialog is gone.
   // A wrong guess costs only the phone's card: the hook answers "no decision", and Claude Code's
   // own dialog carries on.
 
-  const inputKey = (input) => { try { return JSON.stringify(input ?? {}); } catch { return ''; } };
+  const inputKey = (input) => { try { return crypto.createHash('sha256').update(JSON.stringify(input ?? {})).digest('base64'); } catch { return ''; } };
   const recentPre = new Map();   // session id -> [{ id, tool, key, at }], its latest PreToolUse events
   let settleTimer = null;
 
@@ -974,6 +1024,13 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
       if (p.tool === r.tool && p.key === r.key && !taken.has(p.id)) return p.id;
     }
     return '';
+  }
+
+  // The same command can be asked about again and again, and its PreToolUse may come after the
+  // request: a tool call that's over must not be taken for the new one
+  function forgetPre(sid, tuid) {
+    const list = recentPre.get(sid);
+    if (list) recentPre.set(sid, list.filter((x) => x.id !== tuid));
   }
 
   // Every hook event, from server.js
@@ -994,12 +1051,18 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
     }
     if ((name === 'PostToolUse' || name === 'PostToolUseFailure') && tuid) {
       for (const r of [...requests.values()]) if (r.session === sid && r.toolUseId === tuid) finish(r, {}, 'answered at the Mac');
+      forgetPre(sid, tuid);
       return;
     }
     // the session moved on: what it asked was answered (a subagent's own requests only when it ends)
     const main = !ev.agent_id;
     if ((main && ['UserPromptSubmit', 'Stop', 'StopFailure'].includes(name)) || name === 'SessionEnd') {
-      for (const r of [...requests.values()]) if (r.session === sid && (name === 'SessionEnd' || !r.agent)) finish(r, {}, 'answered at the Mac');
+      for (const r of [...requests.values()]) {
+        if (r.session !== sid || (name !== 'SessionEnd' && r.agent)) continue;
+        // the reporting hooks are async: the prompt that led to this request can be reported after it
+        if (name === 'UserPromptSubmit' && Date.now() - r.at < PROMPT_GRACE_MS) continue;
+        finish(r, {}, 'answered at the Mac');
+      }
     }
     if (name === 'SubagentStop' && ev.agent_id) {
       for (const r of [...requests.values()]) if (r.session === sid && r.agent === String(ev.agent_id)) finish(r, {}, 'answered at the Mac');
@@ -1014,13 +1077,22 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
     if (!file || !requests.has(r.id)) return;
     try { r.offset = (await stat(file)).size; } catch { return; }
     r.transcript = file;
-    settleTimer ??= setInterval(settleTick, SETTLED_MS);
   }
 
+  let looks = 0;
   async function settleTick() {
-    const held = [...requests.values()].filter((r) => r.transcript && r.offset >= 0);
     if (!requests.size) { clearInterval(settleTimer); settleTimer = null; return; }
-    for (const r of held) {
+    // by the clock on the wall, which goes on while the Mac sleeps: what the phone shows and what
+    // the bridge does agree after a night with the lid closed
+    for (const r of [...requests.values()]) if (Date.now() >= r.expires) finish(r, {}, 'timeout');
+    if (++looks % LIST_EVERY === 0) {
+      const list = await registry().catch(() => new Map());
+      for (const r of [...requests.values()]) {
+        const status = r.agent ? '' : list.get(r.session)?.status;
+        if (status === 'waiting') { r.asked = true; r.moved = 0; } else if (status && r.asked && ++r.moved >= 2) finish(r, {}, 'answered at the Mac');
+      }
+    }
+    for (const r of [...requests.values()].filter((x) => x.transcript && x.offset >= 0)) {
       if (!r.toolUseId || r.reading) continue;
       r.reading = true;
       try {
@@ -1064,16 +1136,66 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
     const targets = cfg.devices.filter((d) => r.pushed.includes(d.id) && d.push?.web && d.id !== by
       && !(channels.get(d.id)?.ready && channels.get(d.id).visible && phonesOnline.has(d.id)));
     const body = how === 'timeout' ? 'The phone can no longer answer this one: answer it at your Mac.'
+      : how === 'restart' ? 'Blip started again, so the phone can no longer answer this one. If Claude is still asking, answer it at your Mac.'
+      : how === 'off' ? 'Phone access was turned off. If Claude is still asking, answer it at your Mac.'
       : how === 'away' ? 'Away mode is on: Claude was told to carry on without it.'
       : by ? 'Answered on another phone.' : 'Answered at your Mac.';
     pushTo(targets, () => ({ v: 2, id: r.id, session: r.session, kind: 'settled', exp: Date.now() + 12 * 3600_000, title: r.pushTitle || r.label, body, mac: macName() }));
   }
 
+  // What phones were told is waiting, kept on disk while it is: if the bridge stops, its requests are
+  // gone (Claude Code's connection went with it, and it doesn't ask twice), but the notifications on
+  // the phones would still offer to answer them. The next start says so (settleLeftovers), and so does
+  // the next connection for what was settled while the relay couldn't be reached.
+  let writingWaiting = Promise.resolve();
+  function noteWaiting() {
+    writingWaiting = writingWaiting.then(async () => {
+      const list = [...requests.values()].filter((r) => r.pushed?.length)
+        .map((r) => ({ id: r.id, session: r.session, label: r.label, pushTitle: r.pushTitle, pushed: r.pushed }));
+      if (list.length || leftovers.length) await writeFile(WAITING, JSON.stringify([...leftovers, ...list]), { mode: 0o600 });
+      else await rm(WAITING, { force: true });
+    }).catch((e) => log(`remote: couldn't note what's waiting (${e.message})`));
+  }
+
+  let leftovers = [];
+  try { leftovers = JSON.parse(await readFile(WAITING, 'utf8')).filter((r) => r && typeof r.id === 'string' && Array.isArray(r.pushed)).slice(-MAX_HELD); } catch { /* none */ }
+  function settleLeftovers() {
+    if (!leftovers.length) return;
+    const list = leftovers;
+    leftovers = [];
+    for (const r of list) settledPush(r, r.how || 'restart');
+    noteWaiting();
+  }
+
   const publicRequest = (r) => ({
-    id: r.id, session: r.session, label: r.label, at: r.at, expiresAt: r.at + HOLD_MS,
+    id: r.id, session: r.session, label: r.label, at: r.at, expiresAt: r.expires,
     canAlways: r.suggestions.length > 0, always: r.suggestions.map((x, i) => ({ i, text: describeSuggestion(x) })),
     ...r.view,
   });
+
+  // The waiting requests for one message to a phone, which must stay under the relay's limit for a
+  // frame (256 KB, or the relay closes the link). Over hours they can add up: the oldest come whole,
+  // and the ones past what fits come with their start only, marked as cut. A command, a question or
+  // a plan cut like that can't be allowed from the phone (decide); as others are answered, it comes
+  // whole.
+  function publicRequests() {
+    let left = REQUESTS_FIT;
+    const bytes = (o) => Buffer.byteLength(JSON.stringify(o));
+    return [...requests.values()].map((r) => {
+      let q = publicRequest(r);
+      let size = bytes(q);
+      r.trimmed = false;
+      if (size > left) {
+        const short = (v) => (typeof v === 'string' && v.length > 300 ? `${v.slice(0, 300)}…` : v);
+        r.trimmed = q.kind !== 'permission' || String(q.command || '').length > 300;
+        q = { ...q, command: short(q.command), preview: short(q.preview), plan: short(q.plan), file: short(q.file), cut: true, commandCut: Boolean(q.commandCut || r.trimmed), trimmed: r.trimmed, always: [], canAlways: false };
+        if (q.kind === 'question') q.questions = (q.questions || []).map((x) => ({ question: short(x.question), header: x.header, multiSelect: x.multiSelect, options: [] }));
+        size = bytes(q);
+      }
+      left -= size;
+      return q;
+    });
+  }
 
   // ---------------------------------------------------------------- push notifications
   // The relay sends them: through Apple for the iPhone app (the relay holds Apple's key), by Web Push
@@ -1095,7 +1217,7 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
     // everything the phone acts on comes from inside the seal: the relay can't swap the request,
     // its kind or its buttons, and an old notification runs out with the request
     const content = {
-      v: 2, id: r.id, session: r.session, kind: v.kind, risky: v.risky, quick, exp: r.at + HOLD_MS,
+      v: 2, id: r.id, session: r.session, kind: v.kind, risky: v.risky, quick, exp: r.expires,
       title: `${r.label} · ${v.title}`, body: clip(body, 300), mac: macName(),
     };
     r.pushed = targets.map((d) => d.id);
@@ -1106,6 +1228,7 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
       return d.push.web ? { web: d.push.web, x } : { token: d.push.token, env: d.push.env, x };
     });
     relaySend({ to: 'relay', t: 'push', items });
+    noteWaiting();
   }
 
   // Notifications to the web app only: the iPhone app doesn't know these kinds
@@ -1247,7 +1370,7 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
       awake: cfg.keepAwake,
     };
     const you = { passkey: dev?.passkey ? { id: dev.passkey.id } : null, prefs: prefsOf(dev) };
-    const body = { mac: macName(), sessions, requests: [...requests.values()].map(publicRequest), today: snap.today, usage: snap.usage, away: snap.away || null, screen: snap.screen || null, features, you };
+    const body = { mac: macName(), sessions, requests: publicRequests(), today: snap.today, usage: snap.usage, away: snap.away || null, screen: snap.screen || null, features, you };
     const key = JSON.stringify(body);
     if (!force && key === c.lastState) return;
     c.lastState = key;
@@ -1298,9 +1421,9 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
       cfg.enabled = Boolean(enabled);
       audit(cfg.enabled ? 'on' : 'off');
       if (!cfg.enabled) {
+        for (const r of [...requests.values()]) finish(r, {}, 'off');   // while the link is up, to tell the phones
         disconnect();
         pairing = null;
-        for (const r of [...requests.values()]) finish(r, {}, 'off');
       }
     }
     await save();
@@ -1341,5 +1464,5 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
   }
 
   connect();
-  return { status, configure, openPairing, closePairing, removeDevice, hold, observe, changed, pending: () => requests.size, turnDone, buddyLine, pretool, answerAll, recheck: runCheck, keepAwake: () => Boolean(cfg.keepAwake) };
+  return { status, configure, openPairing, closePairing, removeDevice, hold, observe, changed, pending: () => requests.size, holds: (sid) => [...requests.values()].some((r) => r.session === sid), turnDone, buddyLine, pretool, answerAll, recheck: runCheck, keepAwake: () => Boolean(cfg.keepAwake) };
 }

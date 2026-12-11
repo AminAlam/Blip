@@ -105,7 +105,7 @@ self.addEventListener('push', (e) => e.waitUntil((async () => {
   const prefs = (await Blip.store.get('prefs').catch(() => null)) || {};
   const many = (await Blip.store.macs().catch(() => [])).length > 1;
   const options = {
-    body: late ? `${c.body}\n(answered or timed out)` : String(c.body || ''),
+    body: late ? `${c.body}\n(answered since, or it waited too long)` : String(c.body || ''),
     tag: `r:${c.id}`,
     icon: ICON,
     badge: BADGE,
@@ -167,10 +167,16 @@ async function note(mac, c, looking) {
   if (c.kind === 'done' && options.data.replies.length && self.Notification && 'actions' in self.Notification.prototype) {
     options.actions = options.data.replies.slice(0, max).map((r, i) => ({ action: `q${i}`, title: r.slice(0, 30) }));
   }
+  const late = Number(c.exp) < Date.now();
+  if (late) { options.silent = true; delete options.actions; }
   await self.registration.showNotification(many && c.mac ? `${c.title} · ${c.mac}` : String(c.title || 'Blip'), options);
+  // the phone was off for hours: "the plan is at 90%" from then is no news. A push must show
+  // something, so it's shown and closed.
+  if (late) for (const n of await self.registration.getNotifications({ tag: options.tag }).catch(() => [])) n.close();
 }
 
-// Connect as this phone, ask, let go: answering from a notification
+// Connect as this phone, ask, let go: answering from a notification. true, false (couldn't), or
+// 'gone' (the Mac says that request isn't waiting any more)
 async function viaMac(macId, body) {
   const m = (await Blip.store.macs().catch(() => [])).find((x) => x.id === macId);
   if (!m) return false;
@@ -182,8 +188,8 @@ async function viaMac(macId, body) {
     if (!(await link.ready(15000))) return false;
     await link.ask(body);
     return true;
-  } catch {
-    return false;
+  } catch (e) {
+    return e?.gone ? 'gone' : false;
   } finally {
     link.close();
   }
@@ -191,7 +197,8 @@ async function viaMac(macId, body) {
 
 // Allow or Deny from the notification
 async function answer(d, allow) {
-  if (!d.mac || !d.id || Number(d.exp) < Date.now()) return false;
+  if (!d.mac || !d.id) return false;
+  if (Number(d.exp) < Date.now()) return 'gone';
   return viaMac(d.mac, allow ? { t: 'decide', id: d.id, behavior: 'allow' } : { t: 'decide', id: d.id, behavior: 'deny', message: 'Denied from the phone.' });
 }
 
@@ -206,13 +213,20 @@ self.addEventListener('notificationclick', (e) => {
     const q = /^q(\d)$/.exec(locked ? '' : e.action || '');
     if (q && d.kind === 'done' && d.session && Number(d.exp) > Date.now()) {
       const text = d.replies?.[Number(q[1])];
-      if (text && !(await viaMac(d.mac, { t: 'prompt', session: d.session, text }))) {
+      if (text && (await viaMac(d.mac, { t: 'prompt', session: d.session, text })) !== true) {
         await self.registration.showNotification("Blip couldn't send it", { body: 'Open Blip to write to it there.', tag: `d:${d.session}`, icon: ICON, badge: BADGE, data: { ...d, replies: [] } });
       }
       return;
     }
     if (!locked && (e.action === 'allow' || e.action === 'deny') && d.id) {
-      if (!(await answer(d, e.action === 'allow'))) {
+      const done = await answer(d, e.action === 'allow');
+      if (done === 'gone') {
+        // hours may have passed: answered already, run out, or the bridge has started again since
+        await self.registration.showNotification('Not waiting any more', {
+          body: 'Nothing was sent: the phone can no longer answer this one. If Claude is still asking, answer it at your Mac.',
+          tag: `r:${d.id}`, icon: ICON, badge: BADGE, silent: true, data: { ...d, kind: 'settled' },
+        });
+      } else if (!done) {
         await self.registration.showNotification("Blip couldn't answer", {
           body: 'Open Blip to answer it there.', tag: `r:${d.id}`, icon: ICON, badge: BADGE, data: d,
         });

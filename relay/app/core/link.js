@@ -360,7 +360,8 @@
         if (!w) return;
         this.waiting.delete(msg.n);
         if (msg.ok) w.resolve(msg);
-        else w.reject(new LinkError(msg.error || 'The Mac said no.'));
+        // gone: the request isn't waiting any more (bridge/remote.js decide)
+        else w.reject(Object.assign(new LinkError(msg.error || 'The Mac said no.'), { gone: msg.gone === true }));
       }
     }
 

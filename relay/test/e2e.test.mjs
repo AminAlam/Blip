@@ -27,9 +27,13 @@ import { isRisky, isRiskyPath } from '../../bridge/remote.js';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RELAY_DIR = path.join(HERE, '..');
 const BRIDGE_DIR = path.join(HERE, '..', '..', 'bridge');
-const RELAY_PORT = 8790 + Math.floor(Math.random() * 100);
-const BRIDGE_PORT = 7400 + Math.floor(Math.random() * 100);
-const PUSH_PORT = 9100 + Math.floor(Math.random() * 100);
+// ports nobody is using: a fixed or random one can belong to another test, or to a bridge at work
+const freePort = () => new Promise((resolve, reject) => {
+  const s = net.createServer().on('error', reject).listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
+});
+const RELAY_PORT = await freePort();
+const BRIDGE_PORT = await freePort();
+const PUSH_PORT = await freePort();
 const B = `http://127.0.0.1:${BRIDGE_PORT}`;
 // --swift <binary>: also run the app's own Swift core (ios/Tools/InteropTest.swift) as a second phone
 const SWIFT = process.argv.includes('--swift') ? process.argv[process.argv.indexOf('--swift') + 1] : null;
@@ -251,14 +255,17 @@ await chmod(path.join(bin, 'caffeinate'), 0o755);
 const webApp = path.join(tmp, 'web-app.json');
 await copyFile(path.join(BRIDGE_DIR, 'web-app.json'), webApp);
 
-const relay = start(path.join(RELAY_DIR, 'node_modules', '.bin', 'wrangler'),
+const startRelay = () => start(path.join(RELAY_DIR, 'node_modules', '.bin', 'wrangler'),
   ['dev', '--port', String(RELAY_PORT), '--ip', '127.0.0.1', '--persist-to', path.join(tmp, 'wrangler'), '--var', 'WEB_PUSH_TEST_ENDPOINTS:1'], { cwd: RELAY_DIR }, 'relay');
-const bridge = start(process.execPath, ['server.js'], {
+const startBridge = () => start(process.execPath, ['server.js'], {
   cwd: BRIDGE_DIR,
   env: { ...process.env, BUDDY_PORT: String(BRIDGE_PORT), BUDDY_DEVICE: 'off', BUDDY_USAGE_REFRESH: 'off', BUDDY_STATE_FILE: path.join(tmp, 'state.json'),
     BUDDY_RELAY: `ws://127.0.0.1:${RELAY_PORT}`, CLAUDE_CONFIG_DIR: claudeDir, HOME: tmp,
     BUDDY_CLAUDE: path.join(bin, 'claude'), BUDDY_CAFFEINATE: path.join(bin, 'caffeinate'), BUDDY_WEB_APP: webApp, TMPDIR: tmp },
 }, 'bridge');
+let relay = startRelay();
+let bridge = startBridge();
+const stopped = async (p, sig) => { p.stopping = true; const gone = new Promise((resolve) => p.on('exit', resolve)); p.kill(sig); await gone; };
 
 try {
   await waitFor(() => fetch(`http://127.0.0.1:${RELAY_PORT}/health`).then((r) => r.ok).catch(() => false), 60000, 'the relay');
@@ -591,7 +598,7 @@ try {
   const wreq = await waitFor(() => w.link.state?.requests?.[0], 5000, 'the request in the web app');
   ok(wreq.command === 'npm run build', 'the web app sees the command');
   const delivered = await waitFor(() => pushed[0], 10000, 'the web push');
-  ok(delivered.url === '/push/sub1' && delivered.headers['content-encoding'] === 'aes128gcm' && delivered.headers.ttl === '600', 'the relay posts it to the subscription, encrypted');
+  ok(delivered.url === '/push/sub1' && delivered.headers['content-encoding'] === 'aes128gcm' && delivered.headers.ttl === String(12 * 3600), 'the relay posts it to the subscription, encrypted');
   ok(await vapidOk(delivered.headers.authorization, `http://127.0.0.1:${PUSH_PORT}`) === vapidKey, 'signed with the relay\'s VAPID key, for that push service');
   const outer = openWebPush(delivered.body);
   ok(Object.keys(outer).join() === 'x', 'the browser finds only the sealed blob inside');
@@ -934,6 +941,162 @@ try {
   await copyFile(path.join(BRIDGE_DIR, 'web-app.json'), webApp);
   r = await post('/api/remote/check', {});
   ok(r.body.check?.ok === true, 'until it serves the right one again');
+
+  // ---------------------------------------------------------------- how long a request waits
+  // The hook says how long Claude Code waits for it (?wait=, in seconds: bridge/waits.js), so the test
+  // can ask for two seconds where Blip's hook asks for twelve hours.
+  const ask = (command, { wait = '', sid = SID, ...extra } = {}) => post(`/hook/permission${wait === '' ? '' : `?wait=${wait}`}`,
+    { hook_event_name: 'PermissionRequest', session_id: sid, cwd: proj, tool_name: 'Bash', tool_input: { command }, ...extra });
+  const card = (command) => waitFor(() => L.state?.requests?.find((x) => x.command === command), 8000, `"${command}" on the phone`);
+  const gone = (id) => waitFor(() => !L.state.requests.some((x) => x.id === id), 8000, 'the card to go');
+  const onMac = (sid) => L.state.sessions.find((x) => x.id === sid);
+  const told = (id) => waitFor(async () => (await settledPushes()).find((c) => c.id === id), 10000, 'what its notification says');
+  const given = (q) => Math.round((q.expiresAt - q.at) / 1000);
+  const waits = {};
+  for (const [name, wait] of [['Blip\'s hook', 43200], ['an older hook', ''], ['a week', 604800], ['nonsense', 'x']]) {
+    h = ask(`echo ${name}`, { wait });
+    const q2 = await card(`echo ${name}`);
+    waits[name] = given(q2);
+    await L.deny(q2);
+    await h;
+  }
+  ok(waits["Blip's hook"] === 43140 && waits['an older hook'] === 590 && waits['a week'] === 43140 && waits.nonsense === 590,
+    `12 hours, less a minute, with Blip's hook; under ten minutes with an older one (${JSON.stringify(waits)})`);
+  const hooksHome = path.join(tmp, 'hooks-home');
+  const hooksRun = (...a) => new Promise((resolve) => {
+    const p = spawn(process.execPath, [path.join(BRIDGE_DIR, 'install-hooks.js'), ...a], { env: { ...process.env, HOME: hooksHome, BUDDY_PORT: String(BRIDGE_PORT) } });
+    let out = '';
+    p.stdout.on('data', (d) => { out += d; });
+    p.on('close', (code) => resolve({ code, out }));
+  });
+  const settingsFile = path.join(hooksHome, '.claude', 'settings.json');
+  await hooksRun();
+  const newHooks = readFileSync(settingsFile, 'utf8');
+  const httpHook = JSON.parse(newHooks).hooks.PermissionRequest[0].hooks.find((x) => x.type === 'http');
+  ok(httpHook.timeout === 43200 && httpHook.url.endsWith('/hook/permission?wait=43200') && (await hooksRun('--check')).code === 0, 'the installed hook waits 12 hours, and says so to the bridge');
+  await writeFile(settingsFile, newHooks.replace('?wait=43200', '').replace('"timeout": 43200', '"timeout": 600'));
+  let ck = await hooksRun('--check');
+  ok(ck.code === 4 && /10 minutes to answer, not 12 hours/.test(ck.out), 'a hook from an older version is noticed (exit 4)');
+  await hooksRun();
+  ok(readFileSync(settingsFile, 'utf8') === newHooks && (await hooksRun('--uninstall')).code === 0 && !/hook\/permission/.test(readFileSync(settingsFile, 'utf8')), 'replaced by the installer, and either is removed');
+
+  // it runs out: the card goes, its notification says so, and the session says where to answer
+  pushed.length = 0;
+  await shook({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'sleep 1' } });
+  t = Date.now();
+  h = ask('sleep 1', { wait: 3 });
+  let wq = await card('sleep 1');
+  r = await h;
+  ok(JSON.stringify(r.body) === '{}' && Date.now() - t > 2500 && Date.now() - t < 5000, `a request that runs out gets no decision (${Date.now() - t} ms of 3 s)`);
+  await gone(wq.id);
+  ok(/no longer answer/.test((await told(wq.id)).body), 'the card goes, and its notification says the phone can no longer answer');
+  await waitFor(() => onMac(SID)?.macWhy === 'timeout', 5000, 'the session to say why');
+  ok(onMac(SID).macOnly === true && onMac(SID).status === 'waiting', 'the session still waits, and says to answer it at the Mac');
+  ok(await L.allow(wq).then(() => false, (e) => e.gone === true), 'an answer that comes too late is refused, as "gone"');
+
+  // `claude -p`, or a program that runs Claude: ten minutes, as before
+  const PSID = 'b1b2c3d4-0000-4000-8000-0000000000cc';
+  const list = (n, o) => writeFile(path.join(claudeDir, 'sessions', `${n}.json`), JSON.stringify({ pid: process.pid, cwd: proj, kind: 'interactive', ...o }));
+  await list(999993, { sessionId: PSID, entrypoint: 'sdk-cli', status: 'busy' });
+  h = ask('echo unattended', { wait: 43200, sid: PSID });
+  wq = await card('echo unattended');
+  await waitFor(() => given(L.state.requests.find((x) => x.id === wq.id) || wq) === 590, 5000, 'the shorter wait');
+  ok(true, 'claude -p waits ten minutes at most, not twelve hours');
+  await L.deny(wq);
+  await h;
+
+  // reports that come late, as async hooks can: the prompt that led to it, and the PreToolUse of the
+  // same command asked again
+  h = ask('make same', { wait: 43200 });
+  wq = await card('make same');
+  await shook({ hook_event_name: 'UserPromptSubmit', prompt: 'late' });
+  await shook({ hook_event_name: 'PreToolUse', tool_use_id: 'toolu_same1', tool_name: 'Bash', tool_input: { command: 'make same' } });
+  await sleep(500);
+  ok(L.state.requests.some((x) => x.id === wq.id), 'a prompt reported just after the request it led to leaves it alone');
+  await L.allow(wq);
+  await h;
+  await shook({ hook_event_name: 'PostToolUse', tool_use_id: 'toolu_same1', tool_name: 'Bash', tool_input: {} });
+  h = ask('make same', { wait: 43200 });
+  wq = await card('make same');
+  await shook({ hook_event_name: 'PreToolUse', tool_use_id: 'toolu_same2', tool_name: 'Bash', tool_input: { command: 'make same' } });
+  await shook({ hook_event_name: 'PostToolUse', tool_use_id: 'toolu_same2', tool_name: 'Bash', tool_input: {} });
+  await gone(wq.id);
+  ok(JSON.stringify((await h).body) === '{}', 'the same command asked again is its own request: its own tool call settles it');
+  // nothing said it was answered, but Claude Code's list no longer says "waiting"
+  await list(999991, { sessionId: SID, entrypoint: 'claude-vscode', messagingSocketPath: inboxPath, status: 'waiting' });
+  h = ask('make quiet', { wait: 43200 });
+  wq = await card('make quiet');
+  await sleep(7000);
+  ok(L.state.requests.some((x) => x.id === wq.id), 'while Claude Code\'s list says "waiting", it waits');
+  await list(999991, { sessionId: SID, entrypoint: 'claude-vscode', messagingSocketPath: inboxPath, status: 'busy' });
+  await waitFor(() => !L.state.requests.some((x) => x.id === wq.id), 20000, 'the card to go');
+  ok(JSON.stringify((await h).body) === '{}', 'and goes once the list says it moved on');
+
+  // the relay goes away while one waits, another is asked meanwhile, and one is answered at the Mac
+  pushed.length = 0;
+  h = ask('before the drop', { wait: 43200 });
+  const dropped = ask('answered meanwhile', { wait: 43200, transcript_path: transcript });
+  wq = await card('before the drop');
+  const dm = await card('answered meanwhile');
+  await waitFor(() => pushed.length >= 2, 10000, 'their notifications');
+  await stopped(relay, 'SIGINT');
+  await waitFor(() => L.phase !== 'ready', 10000, 'the phone to notice');
+  const during = ask('asked during', { wait: 43200 });
+  await shook({ hook_event_name: 'PreToolUse', tool_use_id: 'toolu_meanwhile', tool_name: 'Bash', tool_input: { command: 'answered meanwhile' } });
+  await shook({ hook_event_name: 'PostToolUse', tool_use_id: 'toolu_meanwhile', tool_name: 'Bash', tool_input: {} });
+  ok(JSON.stringify((await dropped).body) === '{}', 'answered at the Mac while the relay is away');
+  pushed.length = 0;
+  relay = startRelay();
+  await waitFor(async () => (await (await fetch(`${B}/api/remote`)).json()).online, 60000, 'the bridge to come back');
+  L.wake();
+  await waitFor(() => L.phase === 'ready' && L.state.requests.some((x) => x.command === 'asked during'), 40000, 'the phone to come back');
+  ok(L.state.requests.some((x) => x.id === wq.id) && !L.state.requests.some((x) => x.id === dm.id), 'back again: what still waits is there, with what was asked meanwhile, and what was answered is not');
+  ok((await told(dm.id)).body === 'Answered at your Mac.', 'the notification of the one answered meanwhile hears of it');
+  await waitFor(async () => (await Promise.all(pushed.map((p) => Blip.e2e.pushKey(w.key, L.macPub).then((k) => Blip.e2e.openPush(k, openWebPush(p.body).x)).catch(() => null))))
+    .some((c) => c?.kind === 'permission' && c.body === 'asked during'), 10000, 'its notification');
+  await L.allow(L.state.requests.find((x) => x.command === 'asked during'));
+  ok((await during).body.hookSpecificOutput?.decision?.behavior === 'allow', 'asked while the relay was away: the phone is told, and answers it');
+  await L.allow(wq);
+  ok((await h).body.hookSpecificOutput?.decision?.behavior === 'allow', 'and the one from before is answered too');
+
+  // the bridge starts again while one waits: Claude Code won't ask twice, so it must leave the phone
+  pushed.length = 0;
+  await list(999991, { sessionId: SID, entrypoint: 'cli', messagingSocketPath: inboxPath, status: 'waiting' });
+  h = ask('before the restart', { wait: 43200 }).catch(() => null);
+  wq = await card('before the restart');
+  await waitFor(() => pushed.length, 10000, 'its notification');
+  await waitFor(() => existsSync(path.join(tmp, 'remote-waiting.json')), 5000, 'the note of what is waiting');
+  const noted = readFileSync(path.join(tmp, 'remote-waiting.json'), 'utf8');
+  ok(noted.includes(wq.id) && !noted.includes('before the restart') && (statSync(path.join(tmp, 'remote-waiting.json')).mode & 0o777) === 0o600, 'noted on disk while it waits, without the command');
+  await stopped(bridge, 'SIGKILL');
+  await waitFor(() => L.phase === 'macAway', 5000, 'the phone to hear the Mac is away');
+  ok(true, 'the phone hears the Mac is away (the app shows no requests then)');
+  bridge = startBridge();
+  await waitFor(() => L.phase === 'ready' && !L.state.requests.length, 20000, 'a state without it');
+  ok(/started again/.test((await told(wq.id)).body), 'after the restart the request is gone from the phone, and its notification says why');
+  await waitFor(() => onMac(SID)?.macWhy === 'restart' && onMac(SID).macOnly, 5000, 'the session to say so');
+  await waitFor(() => !existsSync(path.join(tmp, 'remote-waiting.json')), 5000, 'the note to go');
+  ok(await L.allow(wq).then(() => false, (e) => e.gone === true), 'the session says to answer it at the Mac, and the note is gone');
+
+  // many at once (last: the relay sends at most 30 notifications a minute): one message to the phone stays small enough for the relay, and nothing is allowed
+  // from a phone that saw only its start
+  const big = (n) => `echo ${String(n).padStart(3, '0')} ${'x'.repeat(5000)}`;
+  const many = [];
+  for (let i = 0; i < 100; i++) many.push(ask(big(i), { wait: 43200, sid: 's1' }));
+  await waitFor(() => L.state?.requests?.length === 100, 15000, 'a hundred requests');
+  ok(JSON.stringify((await ask('one more', { wait: 43200, sid: 's1' })).body) === '{}', 'past a hundred waiting, a request is answered at the Mac only, at once');
+  const whole = L.state.requests.filter((x) => !x.trimmed);
+  const trimmed = L.state.requests.filter((x) => x.trimmed);
+  ok(whole.length >= 10 && trimmed.length >= 50 && whole[0].command.length === 5009 && trimmed.every((x) => x.command.length <= 301 && x.commandCut) && L.phase === 'ready',
+    `a hundred waiting, ${whole.length} in full, the rest with their start only, and the link holds`);
+  ok(/too much is waiting/.test(await fails(L.allow(trimmed[0]))), 'one that came with its start only can\'t be allowed');
+  const firstCut = trimmed[0];
+  for (const x of whole) await L.deny(x);
+  await waitFor(() => L.state.requests.find((x) => x.id === firstCut.id)?.trimmed === undefined, 8000, 'the next ones in full');
+  ok(L.state.requests.find((x) => x.id === firstCut.id).command.length === 5009, 'as others are answered, it comes whole');
+  await hook({ hook_event_name: 'SessionEnd' });
+  await Promise.all(many);
+  await waitFor(() => !L.state.requests.length, 8000, 'none left');
   L.close();
 
   if (SWIFT) {

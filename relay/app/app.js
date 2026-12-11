@@ -206,7 +206,13 @@
 
   // ---------------------------------------------------------------- what to show
 
-  const requests = () => app.links.flatMap((l) => (l.state?.requests || []).map((r) => ({ link: l, r }))).sort((a, b) => a.r.at - b.r.at);
+  // What a Mac has waiting that can still be answered here. Not what has run out (after hours without
+  // a connection, the last state is old), and nothing while the Mac is out of reach: it may have been
+  // answered there since, and if Blip has started again its requests are gone (bridge/remote.js).
+  // It sends what's still waiting the moment it's back.
+  const REACHABLE = ['ready', 'idle', 'connecting', 'handshaking'];
+  const waitingOn = (l) => (REACHABLE.includes(l.phase) ? (l.state?.requests || []).filter((r) => !(r.expiresAt <= l.macTime())) : []);
+  const requests = () => app.links.flatMap((l) => waitingOn(l).map((r) => ({ link: l, r }))).sort((a, b) => a.r.at - b.r.at);
   const sessions = () => app.links.flatMap((l) => (l.state?.sessions || []).map((x) => ({ link: l, s: x })));
   const anyConnected = () => app.links.some((l) => l.phase === 'ready');
   const isDemo = () => app.links.some((l) => l.isDemo);
@@ -343,6 +349,13 @@
     if (reqs.length) {
       body.push(h('section', { class: 'stack' }, sectionTitle('Needs you', reqs.length), reqs.map(({ link, r }) => requestCard(link, r, true))));
     }
+    for (const l of app.links) {
+      const n = l.phase === 'macAway' ? (l.state?.requests || []).length : 0;
+      if (n) {
+        body.push(h('div', { class: 'card quiet' }, h('div', { class: 'sub dim' },
+          `${l.name} is asleep or offline. ${n === 1 ? 'A request was' : `${n} requests were`} waiting: what still needs an answer shows up again when it's back.`)));
+      }
+    }
     const note = notifyNotice();
     if (note) body.push(note);
     body.push(sessionsSection(), todayCard());
@@ -416,10 +429,15 @@
   // without Blip's approval hook (the bridge's macOnly)
   const macOnlyNow = (link, x) => isWaiting(x) && x.macOnly && !(link.state?.requests || []).some((q) => q.session === x.id);
 
-  function macOnlyNotice() {
+  // ... or the phone could have answered, and can't any more (macWhy)
+  const MAC_WHY = {
+    timeout: 'It waited here as long as a request can: 12 hours, or ten minutes for a program that runs Claude by itself or when the hooks on the Mac are from an older Blip. Claude is still asking there.',
+    restart: 'Blip started again on the Mac while Claude was asking, and Claude asks only once. What it asks next can be answered here.',
+  };
+  function macOnlyNotice(x) {
     return h('div', { class: 'card quiet' }, h('div', { class: 'notice' }, icon('warn'),
       h('div', { class: 'grow' }, h('div', { class: 'headline' }, 'Answer this one at your Mac'),
-        h('div', { class: 'sub dim' }, "Claude is asking there, and this session can't send its approvals to the phone: Blip's approval hook wasn't installed when it started. "
+        h('div', { class: 'sub dim' }, MAC_WHY[x.macWhy] || "Claude is asking there, and this session can't send its approvals to the phone: Blip's approval hook wasn't installed when it started. "
           + 'On the Mac, choose Blip, then Phone Access, then Let Phones Answer Approvals. Sessions you start after that can be answered here.'))));
   }
 
@@ -489,7 +507,8 @@
   function requestCard(link, r, showSession) {
     const key = `${link.id}/${r.id}`;
     const session = link.state?.sessions?.find((x) => x.id === r.session);
-    const sending = Boolean(ui.sending[key]);
+    // no buttons to press until the Mac is there to hear them
+    const sending = Boolean(ui.sending[key]) || link.phase !== 'ready';
     const age = h('span', { class: 'tiny dim num' }, `${elapsed(link.macTime() - r.at)} ago`);
     const card = h('article', { class: `card ${r.risky ? 'risky' : 'accent'}` });
     if (showSession) {
@@ -504,11 +523,24 @@
       r.risky ? h('span', { class: 'pill red' }, icon('shield'), 'Careful') : null,
       !showSession ? h('span', { class: 'grow' }) : null, !showSession ? age : null);
 
-    if (r.kind === 'question') add(card, questionBody(link, r, key, sending));
+    if (r.trimmed) add(card, [titleRow(), trimmedBody(link, r, key, sending)]);
+    else if (r.kind === 'question') add(card, questionBody(link, r, key, sending));
     else if (r.kind === 'plan') add(card, [titleRow(), planBody(link, r, key, sending)]);
     else add(card, [titleRow(), permissionBody(link, r, key, sending)]);
     if (ui.errors[key]) card.append(h('div', { class: 'error' }, icon('warn'), h('span', {}, ui.errors[key])));
+    const left = r.expiresAt - link.macTime();
+    if (link.phase !== 'ready') card.append(h('div', { class: 'tiny dim' }, `Connecting to ${link.name}…`));
+    else if (left < 30 * 60_000) card.append(h('div', { class: 'tiny dim num' }, `${elapsed(left)} left to answer it here. After that, only at your Mac.`));
     return card;
+  }
+
+  // So much is waiting that this one came with its start only (bridge/remote.js publicRequests): it
+  // comes whole once others are answered
+  function trimmedBody(link, r, key, sending) {
+    const start = r.command || r.plan || r.questions?.[0]?.question || r.file || '';
+    return [start ? codeBox(start, 8, `${key}:cmd`) : null,
+      warn('Too much is waiting to show all of this one. Answer others first and it comes whole, or answer it at your Mac.'),
+      h('div', { class: 'btns' }, h('button', { class: 'btn', disabled: sending, onclick: () => run(key, () => link.deny(r)) }, 'Deny'))];
   }
 
   function permissionBody(link, r, key, sending) {
@@ -748,7 +780,7 @@
       : x.result === 'error' ? `Stopped with an error · ${since} ago`
         : x.result === 'done' && x.lastDuration > 0 ? `Done in ${elapsed(x.lastDuration)} · ${since} ago` : `Ready · ${since}`;
     const t = x.todos;
-    const mine = (link.state.requests || []).filter((q) => q.session === x.id);
+    const mine = waitingOn(link).filter((q) => q.session === x.id);
     const head = h('div', { class: 's-head compact' }, face(moodOf(x), 44, { seed: x.id.length }),
       h('div', { class: 'grow' },
         h('div', { class: `headline${isWaiting(x) ? ' orange' : ''}` }, statusLine),
@@ -770,7 +802,7 @@
         isBusy(x) && x.tools > 0 ? h('div', { class: 'tiny dim' }, `${plural(x.tools, 'tool call')}${x.files > 0 ? `, ${plural(x.files, 'file')} changed` : ''} this turn`) : null);
       return {
         title: x.label, left: back(), right: stop,
-        body: [head, status, macOnlyNow(link, x) ? macOnlyNotice() : null, mine.map((q) => requestCard(link, q, false)),
+        body: [head, status, macOnlyNow(link, x) ? macOnlyNotice(x) : null, mine.map((q) => requestCard(link, q, false)),
           x.prompt ? h('div', { class: 'stack tight' }, sectionTitle('Your last message'), h('div', { class: 'bubble' }, x.prompt)) : null,
           conversationsNotice(f)],
         dock: () => composer(link, x, null),
@@ -787,7 +819,7 @@
     const chat = chatUI().chatFor(link, x.id);
     return {
       title: x.label, left: back(), right: stop,
-      body: [head, tabs, chat.el, chatUI().liveLine(x, link), macOnlyNow(link, x) ? macOnlyNotice() : null, mine.map((q) => requestCard(link, q, false))],
+      body: [head, tabs, chat.el, chatUI().liveLine(x, link), macOnlyNow(link, x) ? macOnlyNotice(x) : null, mine.map((q) => requestCard(link, q, false))],
       chat,
       dock: () => composer(link, x, chat),
       dockKey: `${link.id}/${x.id}/${x.inbox !== false}/chat/${(link.state.you?.prefs?.quick || []).join('|')}/${isBusy(x) || isWaiting(x)}`,

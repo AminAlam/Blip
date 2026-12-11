@@ -38,7 +38,7 @@ const HARDWARE_OFF = /^(off|0|false|no)$/i.test(process.env.BUDDY_DEVICE || '');
 const HANDSHAKE_MS = 3000;                 // a port that hasn't said it is a buddy by then is not one
 const MODES = ['auto', 'claude', 'sessions', 'clock', 'message', 'stats', 'usage', 'timer'];
 const SIMULATIONS = ['sleep', 'idle', 'busy', 'waiting'];
-const STALE_BUSY_MS = 10 * 60_000;        // Stop doesn't fire on Esc: stop showing "working" after 10 min of silence
+const STALE_BUSY_MS = 10 * 60_000;        // Stop doesn't fire on Esc: stop showing "working" after 10 min of silence (see stillGoing)
 const FORGET_SESSION_MS = 3 * 60 * 60_000; // drop sessions we haven't heard from in 3 h
 const ARCHIVE_AFTER_MS = 12 * 60 * 60_000; // an open session quiet this long goes to the archive (see isArchived)
 const FOLLOW_HOLD_MS = 20_000;             // "follow" stays on a session this long after its turn ends, for the summary
@@ -236,14 +236,20 @@ async function syncOpenSessions() {
   const now = Date.now();
   for (const [id, r] of open) {
     missing.delete(id);
-    if (!isOpenSession(r) || sessions.has(id)) continue;
+    const known = sessions.get(id);
+    // "No" at the Mac has no hook of its own: the session would look like it's waiting long after
+    if (known?.status === 'waiting' && r.status === 'idle' && r.since > known.since + 1000 && !remote?.holds(id)) {
+      endTurn(known, null, r.since); known.since = r.since; known.detail = 'idle'; changed = true;
+    }
+    if (!isOpenSession(r) || known) continue;
     const s = newSession(sessions, id, path.basename(r.cwd) || 'claude');
     s.startedAt = r.startedAt || now;
     s.since = r.since || now;
     if (r.status === 'busy') {
       s.status = 'busy'; s.turnStart = s.since; s.detail = 'thinking...'; setAction(s, THINKING);
     } else if (r.status === 'waiting') {
-      s.status = 'waiting'; s.detail = 'waiting for you';
+      // it asked before this bridge started: the phones can't answer it (Claude Code asks once)
+      s.status = 'waiting'; s.detail = 'waiting for you'; s.macWhy = 'restart';
     } else {
       s.detail = 'idle';
       s.updatedAt = Math.min(now, s.since);   // quiet since then, not since we looked: the archive goes by it
@@ -350,6 +356,7 @@ async function readTitle(s) {
 
 function setStatus(s, status, at = Date.now()) {
   if (s.status !== status) s.since = at;
+  if (status !== 'waiting') s.macWhy = '';
   s.status = status;
 }
 
@@ -416,6 +423,7 @@ function approvalArrived(sid) {
   approvalSeen.set(sid, now);
   for (const [k, at] of approvalSeen) if (now - at > 3600_000) approvalSeen.delete(k);
   const s = sessions.get(sid);
+  if (s) s.macWhy = '';
   if (approvalHook !== true || s?.macOnly) {
     approvalHook = true;
     if (s) s.macOnly = false;
@@ -962,12 +970,14 @@ function push({ done = null } = {}) {
 }
 
 // "Keep the Mac awake while agents work" (Phone Access): no idle sleep while a session is busy or
-// waiting, so a phone can keep up with it. Off again two minutes after the last one goes quiet.
+// waiting, so a phone can keep up with it. Off again two minutes after the last one goes quiet. One
+// that has waited a while counts only while a phone can still answer it: not for days.
 const keepAwake = createKeepAwake({ log });
 function stayAwake() {
   if (!remote) return;
   if (!remote.keepAwake()) return keepAwake.off();
-  keepAwake.set([...activeWorld().values()].some((s) => s.status !== 'idle'));
+  keepAwake.set([...activeWorld().values()].some((s) => s.status === 'busy'
+    || (s.status === 'waiting' && (remote.holds(s.id) || Date.now() - s.since < STALE_BUSY_MS))));
 }
 
 // ------------------------------------------------------------------ timer
@@ -1202,7 +1212,8 @@ function publicSession(s, focusId) {
     result: s.result,
     lastDuration: s.lastDuration,
     mode: s.mode,
-    macOnly: Boolean(s.macOnly),   // its approvals come without the phone's hook: answered at the Mac only
+    macOnly: Boolean(s.macOnly || (s.status === 'waiting' && s.macWhy)),   // what it asks can be answered at the Mac only ...
+    macWhy: s.macOnly ? 'hook' : s.status === 'waiting' ? s.macWhy || '' : '',   // ... because its approvals come without the phone's hook, or (see lapsed) 'timeout' or 'restart'
     focused: s.id === focusId,
     archived: isArchived(s),   // quiet for 12 h: kept out of the way (see isArchived)
   };
@@ -1401,7 +1412,7 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, awayAnswer(body.tool_name));
       }
       const s = sessions.get(String(body.session_id || ''));
-      return remote.hold(body, req, res, { label: s ? label(s) : '' });
+      return remote.hold(body, req, res, { label: s ? label(s) : '', wait: url.searchParams.get('wait') });
     }
     // the optional PreToolUse hook that waits for an answer: it records the step like /hook, and
     // stops the session there if a phone asked it to
@@ -1559,6 +1570,8 @@ remote = await createRemote({
   setNote: (title, text) => { showMessage(title, text); saveSettings(); push(); },
   setAway,
   setScreen,
+  // a request ran out on the phones, and the dialog at the Mac is still open: the session says so
+  onLapsed: (id) => { const s = sessions.get(id); if (s?.status === 'waiting') { s.macWhy = 'timeout'; push(); } },
 });
 
 server.listen(HTTP_PORT, HOST, () => {
@@ -1587,6 +1600,10 @@ setInterval(() => {
 }, 5000);
 // "follow" moves on by itself when a hold runs out
 let lastFocusId = null;
+// No hook for a while, and still at it: Claude Code's list says when a quiet session is working (a
+// long command) or waiting for you, and a request held for the phones is waiting, however long.
+// (And an open session is still open, however long it has been quiet.)
+const stillGoing = (s) => remote.holds(s.id) || (openIds?.has(s.id) && ['busy', 'waiting'].includes(openStatus(s.id)));
 let lastArchived = '';   // ids in the archive at the last sweep
 setInterval(() => {
   const id = focusState().id;
@@ -1596,10 +1613,8 @@ setInterval(() => {
   const now = Date.now();
   let changed = false;
   for (const s of sessions.values()) {
-    // Claude Code's list says when a quiet session is still working (a long command), and that an
-    // open session is still open, however long it has been quiet
-    const stillOpen = openIds?.has(s.id);
-    if (s.status !== 'idle' && now - s.updatedAt > STALE_BUSY_MS && !(stillOpen && openStatus(s.id) === 'busy')) {
+    const stillOpen = openIds?.has(s.id) || remote.holds(s.id);
+    if (s.status !== 'idle' && now - s.updatedAt > STALE_BUSY_MS && !stillGoing(s)) {
       endTurn(s, null, s.updatedAt); s.since = now; s.detail = 'idle'; changed = true;
     }
     if (now - s.updatedAt > FORGET_SESSION_MS && !stillOpen) { sessions.delete(s.id); changed = true; }

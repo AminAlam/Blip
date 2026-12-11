@@ -32,13 +32,8 @@ import crypto from 'node:crypto';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import * as control from '../bridge/control.js';
+import { HEADER, keyFile, proves, readKey } from '../bridge/control.js';
 import { checkRelay, expected } from '../bridge/relay-check.js';
-
-// proves(): whether what answers on the port has the key, asked without showing it. A control.js from
-// before it has none, and then no bridge proves anything: the key goes nowhere.
-const { HEADER, keyFile, readKey } = control;
-const proves = control.proves || (async () => false);
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 // what /health calls itself: the second is a relay deployed before it was renamed

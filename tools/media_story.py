@@ -6,8 +6,8 @@
     impatient   impatient.webp, impatient.png: how Blip takes it when Claude is kept waiting
     phones      phone-answer.png, phone-work.png: pairs of phone screens, each also as ...-dark.png
     social      social.png: GitHub's social preview, 1280 x 640, from the hero's recording
-  --keep: use the last recordings in build/media/story if there are any, and leave them there (they
-  take up to 300 MB; without it they are deleted at the end).
+  --keep: use the last recordings in build/media/story if there are any, and leave them there.
+Needs about 600 MB of disk while it runs; without --keep all of it is deleted at the end.
 
 What is real: the Mac's popover, the phone's app, the robot's screen and the notification's words all
 come from one running bridge and relay (tools/media_world.py), so it is the answer on the phone that
@@ -589,6 +589,9 @@ def record_wait(work, timers=False):
 
 
 def impatient(out, keep_old):
+    if "WAIT_FROM" not in open(os.path.join(ROOT, "firmware", "buddy", "buddy.ino")).read():
+        print("==> impatient: left out, this firmware waits with the same face for ever")
+        return
     rec = Recording(recording("wait", record_wait, keep_old))
     print("==> impatient")
     for m, (secs, _, _, look) in zip(rec.m, STAGES):
@@ -770,12 +773,14 @@ def main():
     out = args.pop(0) if args and args[0] not in parts else os.path.join(ROOT, "docs", "media")
     keep_old = "--keep" in sys.argv
     os.makedirs(out, exist_ok=True)
-    print("==> compiling the recorders")
-    mw.build()
-    for name in args or parts:
-        parts[name](os.path.abspath(out), keep_old)
-    if not keep_old:
-        shutil.rmtree(WORK, ignore_errors=True)
+    try:
+        print("==> compiling the recorders")
+        mw.build()
+        for name in args or parts:
+            parts[name](os.path.abspath(out), keep_old)
+    finally:
+        if not keep_old:
+            shutil.rmtree(WORK, ignore_errors=True)
 
 
 if __name__ == "__main__":

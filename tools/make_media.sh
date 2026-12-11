@@ -16,7 +16,7 @@
 # how-it-works.svg and how-it-works-dark.svg are written by hand.
 # Needs ffmpeg and python3, and:
 #   story     swiftc, node 22 or later, the relay's packages (npm install in relay/), img2webp (brew
-#             install webp). Ports 7451 to 7454
+#             install webp). Ports 7451 to 7454, and about 600 MB of disk while it runs
 #   screens   what `make screens` needs (a C++ compiler, the Arduino libraries U8g2 and ArduinoJson), swiftc
 #   app       the same, and node
 #   case      the same as `make screens`, and OpenSCAD (a recent snapshot: --backend=manifold)

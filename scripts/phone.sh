@@ -279,7 +279,7 @@ phone_connected() {
 phone_pair() {
   say "Pairing your phone"
   if [ "$DRY" = 1 ]; then would "run: node bridge/pair.js, which shows the codes to scan and asks you to compare six digits"; return; fi
-  if [ "$hooks_status" != installed ]; then
+  if [ -z "$hooks_status" ]; then
     warn "the hooks aren't installed, so your phone would have nothing to show: $(rerun --hooks)"
   fi
   if [ ! -t 0 ] || [ ! -t 1 ]; then

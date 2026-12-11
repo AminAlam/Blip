@@ -453,7 +453,8 @@ it, and without a terminal, the command stops at that point and says so. With Bl
 computers that share a relay, update all of them, one after the other.
 
 Hooks that are in place stay as they are; if a new version changed them, it shows the change and asks,
-as in [step 4](#4-ask-before-connecting-claude-code-the-hooks) (`--hooks` says yes). With a buddy, flash it again too (`make upload`, see
+as in [step 4](#4-ask-before-connecting-claude-code-the-hooks) (`--hooks` says yes; until then the old
+ones keep working). If the user said no to hooks, an update doesn't ask again. With a buddy, flash it again too (`make upload`, see
 [step 9](#9-the-buddy-hardware-only-with-a-buddy)), in case the firmware changed.
 
 A relay deployed before December 2026 is called `agent-buddy-relay`, and stays that: its address is

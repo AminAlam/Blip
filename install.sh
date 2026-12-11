@@ -505,8 +505,9 @@ hooks_diff() {
 say "Connecting Claude Code (hooks)"
 note "On each Claude Code event (a session starts, you send a prompt, a tool runs, Claude finishes)"
 note "a one-line curl posts the event to the bridge on 127.0.0.1:$PORT, on this computer."
-hooks_status="" hooks_new=1
-if hooks --check >/dev/null 2>&1; then
+hooks_status="" hooks_new=1 hooks_rc=0
+hooks --check >/dev/null 2>&1 || hooks_rc=$?
+if [ "$hooks_rc" = 0 ]; then
   ok "already in $(tilde "$SETTINGS"); nothing to change"
   hooks_status=installed hooks_new=0
 elif [ "$HOOKS" = no ]; then
@@ -517,6 +518,7 @@ elif [ "$UPDATE" = 1 ] && [ "$HOOKS" = ask ] && ! grep -qs "127\.0\.0\.1:$PORT/h
 else
   hooks_diff > "$TMP/hooks.diff" || die "Couldn't read $(tilde "$SETTINGS") (above). Fix it, or restore a backup, then run ./install.sh again."
   echo
+  [ "$hooks_rc" -lt 3 ] || note "Yours are from an earlier version of Blip. They still work; this brings them up to date."
   if [ -f "$SETTINGS" ]; then keep="Everything else in the file stays as it is, and a backup is made first."
   else keep="The file doesn't exist yet: it will be created."
   fi
@@ -630,7 +632,9 @@ else
   running="the bridge, in the background until you log out (no systemd)"
   logs=$(tilde "$LOG")
 fi
-if hooks --check >/dev/null; then hooks_line="installed in $(tilde "$SETTINGS")"; hooks_status=installed
+hooks_rc=0; hooks --check >/dev/null || hooks_rc=$?
+if [ "$hooks_rc" = 0 ]; then hooks_line="installed in $(tilde "$SETTINGS")"; hooks_status=installed
+elif [ "$hooks_rc" -ge 3 ]; then hooks_line="installed, from an earlier version: ./install.sh --hooks updates them"; hooks_status=older
 else hooks_line="not installed: ./install.sh --hooks"
 fi
 
@@ -657,7 +661,9 @@ Blip is $([ "$UPDATE" = 1 ] && echo "up to date" || echo installed).
   Uninstall:      $(tilde "$ROOT")/uninstall.sh   (keeps your settings; --purge deletes them too)
 
 EOF
-if [ "$hooks_status" = installed ]; then
+if [ "$hooks_status" = older ]; then
+  echo "Claude Code's hooks are from an earlier version. They still work; to update them: ./install.sh --hooks"
+elif [ "$hooks_status" = installed ]; then
   [ "$hooks_new" = 0 ] || echo "Start a new Claude Code session so the hooks load: sessions that are already open won't report."
 else
   echo "Claude Code isn't connected yet. Run ./install.sh --hooks, then start a new Claude Code session."

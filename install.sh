@@ -451,7 +451,9 @@ EOF
     if [ "$DRY" = 1 ]; then would "start it in the background (nohup), logging to $(tilde "$LOG")"
     else
       mkdir -p "$DATA"
-      (cd "$DATA/bridge" && BUDDY_PORT="$PORT" BUDDY_STATE_FILE="$STATE" nohup "$NODE" "$DATA/bridge/server.js" >>"$LOG" 2>&1 &)
+      # (`cd && node &` would leave a shell waiting for node, with this script's output still open:
+      # whoever reads that output, an agent for one, would wait for as long as the bridge runs)
+      (cd "$DATA/bridge"; BUDDY_PORT="$PORT" BUDDY_STATE_FILE="$STATE" nohup "$NODE" "$DATA/bridge/server.js" </dev/null >>"$LOG" 2>&1 &)
       ok "started in the background (no systemd: it stops when you log out; run ./install.sh again to restart it)"
     fi
   fi
@@ -509,6 +511,9 @@ if hooks --check >/dev/null 2>&1; then
   hooks_status=installed hooks_new=0
 elif [ "$HOOKS" = no ]; then
   note "left alone (--no-hooks). To connect Claude Code later: ./install.sh --hooks"
+elif [ "$UPDATE" = 1 ] && [ "$HOOKS" = ask ] && ! grep -qs "127\.0\.0\.1:$PORT/hook" "$SETTINGS"; then
+  # an update changes hooks that are there; it doesn't ask again for ones that were left out
+  note "not installed, and an update leaves it so. To connect Claude Code: ./install.sh --hooks"
 else
   hooks_diff > "$TMP/hooks.diff" || die "Couldn't read $(tilde "$SETTINGS") (above). Fix it, or restore a backup, then run ./install.sh again."
   echo
@@ -569,13 +574,17 @@ command_line="./install.sh"
 [ "$DEPLOY" = yes ] && command_line="$command_line --deploy"
 case "$CONVERSATIONS" in yes) command_line="$command_line --conversations" ;; no) command_line="$command_line --no-conversations" ;; esac
 case "$START_SESSIONS" in yes) command_line="$command_line --start-sessions" ;; no) command_line="$command_line --no-start-sessions" ;; esac
-[ "$UPDATE" = 0 ] || command_line="./install.sh --update$([ "$DEPLOY" = ask ] || echo " --deploy")"
+if [ "$UPDATE" = 1 ]; then
+  command_line="./install.sh --update"
+  [ "$HOOKS" = ask ] || command_line="$command_line --$([ "$HOOKS" = yes ] || echo no-)hooks"
+  [ "$DEPLOY" = ask ] || command_line="$command_line --deploy"
+fi
 [ "$PORT" = 7337 ] || command_line="BUDDY_PORT=$PORT $command_line"
 
 if [ "$DRY" = 1 ]; then
   echo
   do_it="To install"; [ "$UPDATE" = 0 ] || do_it="To update"
-  if [ "$HOOKS" = ask ] && [ "$hooks_status" != installed ]; then
+  if [ "$HOOKS" = ask ] && [ -s "$TMP/hooks.diff" ]; then
     echo "Dry run finished: nothing was changed. $do_it: $command_line --hooks   (or --no-hooks)"
   else
     echo "Dry run finished: nothing was changed. $do_it: $command_line"

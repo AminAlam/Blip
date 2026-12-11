@@ -52,16 +52,20 @@ rx() { printf '%s' "$1" | sed 's/[][\.*^$+?(){}|]/\\&/g'; }
 BRIDGE_RX=$(rx "$DATA/bridge/server.js")   # the bridge this install runs, and no other
 
 # the command line of the program listening on 127.0.0.1:$PORT, when lsof or ss can tell (they
-# can't for another user's). Returns 1 when neither of them is there.
+# can't for another user's). Returns 1 when neither of them is there, or ps can't read the command
+# (a sandbox keeps setuid programs like /bin/ps from running), so the caller asks pgrep instead.
 port_command() {
-  local pid="" PATH="$PATH:/usr/sbin:/sbin"
+  local pid="" cmd="" PATH="$PATH:/usr/sbin:/sbin"
   if command -v lsof >/dev/null 2>&1; then
     pid=$(lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t 2>/dev/null | head -n 1) || true
   elif command -v ss >/dev/null 2>&1; then
     pid=$(ss -ltnpH "sport = :$PORT" 2>/dev/null | grep -o 'pid=[0-9]*' | head -n 1 | cut -d= -f2) || true
   else return 1
   fi
-  [ -z "$pid" ] || ps -ww -p "$pid" -o command= 2>/dev/null || true
+  [ -n "$pid" ] || return 0
+  cmd=$(ps -ww -p "$pid" -o command= 2>/dev/null) || true
+  [ -n "$cmd" ] || return 1
+  printf '%s\n' "$cmd"
 }
 port_owner() { { port_command || true; } | cut -c1-200; }   # the same, for people
 

@@ -4,6 +4,8 @@
 //                        the way, RFC 8291). The seal is the Mac's (bridge/e2e.js sealPush): only this
 //                        phone's key for that Mac opens it, so the push service and the relay see
 //                        neither the request nor its kind. The notification is made from what's inside.
+//                        A request nobody answers for 15 minutes is pushed once more, with a line
+//                        from Blip after the request ("still").
 //                        Also, for the web app only: a long task finished (kind "done", with your quick
 //                        replies as buttons where the browser has them), plan usage at 90 % ("usage"),
 //                        the morning summary ("digest"), and a request answered elsewhere ("settled":
@@ -106,13 +108,19 @@ self.addEventListener('push', (e) => e.waitUntil((async () => {
   const many = (await Blip.store.macs().catch(() => [])).length > 1;
   const options = {
     body: late ? `${c.body}\n(answered or timed out)` : String(c.body || ''),
-    tag: `r:${c.id}`,
+    tag: `r:${c.id}`,   // a reminder has the first one's tag, so it takes its place
     icon: ICON,
     badge: BADGE,
     timestamp: Date.now(),
     silent: looking,
     data: { mac: mac.id, id: c.id, session: c.session, kind: c.kind, exp: c.exp },
   };
+  // Still nobody: the reminder (remote.js, remind). What is asked comes first, Blip's line after it,
+  // and it makes a sound again (Android replaces a notification quietly unless told to)
+  if (c.still && !late) {
+    options.body += `\n${c.still}`;
+    options.renotify = !looking;
+  }
   // Allow from the notification only when it shows the whole thing and it isn't risky (the Mac
   // decides `quick`), and not when you asked to confirm every approval. Stricter than the iPhone
   // app's: Android's pop-up and the desktop browsers show the buttons next to a message cut to a

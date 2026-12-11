@@ -260,7 +260,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
   }
 
   private func updateIcon(_ face: Face) {
-    icon.show(face)
+    icon.show(face, waitingSince: model.waitingSince)
     if let hw = state?.hardware, hw != lastHardware {   // one line in the log per change
       lastHardware = hw
       appLog(hw == .live ? "buddy connected: showing its screen and controls"
@@ -429,6 +429,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
       item.state = (state?.simulate ?? "live") == sim ? .on : .off
       faces.addItem(item)
     }
+    // the same, skipping ahead: how Blip runs out of patience when nobody answers
+    faces.addItem(.separator())
+    for (title, stage) in [("Kept Waiting 2 Minutes", "watch"), ("5 Minutes", "drum"), ("15 Minutes", "sigh"),
+                           ("Half an Hour", "web"), ("Two Hours", "bones")] {
+      let item = NSMenuItem(title: title, action: #selector(simulateWait(_:)), keyEquivalent: "")
+      item.target = self
+      item.representedObject = stage
+      item.state = state?.simulateStage == stage ? .on : .off
+      faces.addItem(item)
+    }
+    let answer = NSMenuItem(title: "Answered at Last", action: #selector(simulate(_:)), keyEquivalent: "")
+    answer.target = self
+    answer.representedObject = "answered"
+    faces.addItem(answer)
     let facesItem = NSMenuItem(title: "Try the Faces", action: nil, keyEquivalent: "")
     facesItem.submenu = faces
     menu.addItem(facesItem)
@@ -501,6 +515,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
 
   @objc private func simulate(_ sender: NSMenuItem) {
     if let sim = sender.representedObject as? String { model.simulate(sim) }
+  }
+
+  @objc private func simulateWait(_ sender: NSMenuItem) {
+    if let stage = sender.representedObject as? String { model.simulate("waiting", stage: stage) }
   }
 
   @objc private func sendMessage() {

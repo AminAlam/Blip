@@ -57,11 +57,11 @@
           }],
         },
       ],
-      today: { prompts: 23, tools: 412, workMs: 3.2 * 60 * min },
+      today: { prompts: 23, tools: 412, workMs: 3.2 * 60 * min, waitMs: 14 * min, usualMs: 40_000, waitLine: 'Claude waited for you 14 min today. You usually answer in 40 s.' },
       features: { conversations: true, start: true, held: false, awake: false },
       away: { on: false, since: 0, hook: true, log: [] },
       screen: { mode: 'auto', timer: null },
-      you: { passkey: null, prefs: { done: true, usage: true, digest: false, quick: ['Continue', 'Commit it'] } },
+      you: { passkey: null, prefs: { remind: true, done: true, usage: true, digest: false, quick: ['Continue', 'Commit it'] } },
       usage: [
         { label: '5h', name: 'This session', used: 38, resetsAt: t + 140 * min },
         { label: 'week', name: 'This week, all models', used: 61, resetsAt: t + 3 * 24 * 60 * min },

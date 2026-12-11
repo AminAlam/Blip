@@ -48,7 +48,11 @@ const UPLOAD_MAX = 6 * 1024 * 1024;
 const DONE_AFTER_MS = 60_000;       // a turn at least this long gets a "finished" notification
 const STARTS_PER_10MIN = 6;
 const READS_PER_10MIN = 120;         // diffs, searches and summaries, a phone
-const DEFAULT_PREFS = { done: true, usage: true, digest: false, quick: ['Continue', 'Commit it'] };
+const DEFAULT_PREFS = { remind: true, done: true, usage: true, digest: false, quick: ['Continue', 'Commit it'] };
+const REMIND_MS = Number(process.env.BUDDY_REMIND_MS) || 15 * 60_000;   // a request open this long gets one more notification
+// What that one adds in Blip's own words, after the request itself and how long it has waited
+const REMINDERS = ['I have started a web.', 'I have counted my pixels: 8192. Still 8192.',
+  'I am not drumming my fingers. They do it on their own.', 'The spider says hello.'];
 const WEB_APP = process.env.BUDDY_WEB_APP || path.join(path.dirname(fileURLToPath(import.meta.url)), 'web-app.json');
 
 const clip = (s, n) => {
@@ -271,8 +275,9 @@ async function postToInbox(sessionId, text) {
 
 // session(id): what server.js knows of a session ({ transcript, cwd, label, status, title });
 // buddyLines(): the lines that bring a buddy's screen up to date; setNote(title, text): the buddy's note;
-// setScreen({mode} | {minutes, label}): what the buddy shows, or a countdown on it
-export async function createRemote({ stateFile, log = console.log, snapshot, onChange = () => {}, session = () => null, buddyLines = () => [], setNote = () => {}, setAway = () => {}, setScreen = () => {} }) {
+// setScreen({mode} | {minutes, label}): what the buddy shows, or a countdown on it;
+// onSettled(r, how, behavior): a request held for the phones is over (see finish)
+export async function createRemote({ stateFile, log = console.log, snapshot, onChange = () => {}, session = () => null, buddyLines = () => [], setNote = () => {}, setAway = () => {}, setScreen = () => {}, onSettled = () => {} }) {
   // next to the state file, hidden when it is (bridge/.remote.json in a checkout)
   const dir = path.dirname(stateFile);
   const dot = path.basename(stateFile).startsWith('.') ? '.' : '';
@@ -810,7 +815,7 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
       case 'prefs': {
         if (!dev) throw new Error('not paired');
         const p = prefsOf(dev);
-        for (const k of ['done', 'usage', 'digest']) if (typeof msg[k] === 'boolean') p[k] = msg[k];
+        for (const k of ['remind', 'done', 'usage', 'digest']) if (typeof msg[k] === 'boolean') p[k] = msg[k];
         if (Array.isArray(msg.quick)) p.quick = msg.quick.map((q) => clip(String(q ?? '').replace(/\s+/g, ' ').trim(), 60)).filter(Boolean).slice(0, 3);
         dev.prefs = p;
         await save();
@@ -906,6 +911,8 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
     settledPush(r, how);
     changed();
     onChange();
+    clearTimeout(r.remind);
+    onSettled(r, how, output.hookSpecificOutput?.decision?.behavior || '');
   }
 
   // POST /hook/permission: Claude Code waits for our answer while it shows its own dialog; the
@@ -947,6 +954,7 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
     changed();
     onChange();
     notify(r);
+    r.remind = setTimeout(remind, REMIND_MS, r);
   }
 
   // ---------------------------------------------------------------- answered elsewhere
@@ -1081,8 +1089,8 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
   // know; the iPhone app's notification extension, or the web app's service worker, opens it to
   // show the real text.
 
-  function notify(r) {
-    const targets = cfg.devices.filter((d) => d.push?.token || d.push?.web);
+  // still: the reminder's extra line (see remind)
+  function notify(r, { targets = cfg.devices.filter((d) => d.push?.token || d.push?.web), still = '' } = {}) {
     if (!targets.length || !online) return;
     const v = r.view;
     const body = v.kind === 'question' ? (v.questions?.[0]?.question || 'Claude has a question')
@@ -1097,8 +1105,9 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
     const content = {
       v: 2, id: r.id, session: r.session, kind: v.kind, risky: v.risky, quick, exp: r.at + HOLD_MS,
       title: `${r.label} · ${v.title}`, body: clip(body, 300), mac: macName(),
+      ...(still ? { still } : {}),
     };
-    r.pushed = targets.map((d) => d.id);
+    r.pushed = [...new Set([...(r.pushed || []), ...targets.map((d) => d.id)])];
     r.pushTitle = content.title;
     const items = targets.map((d) => {
       // a phone with a passkey allows only in the app, where it can sign
@@ -1106,6 +1115,20 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
       return d.push.web ? { web: d.push.web, x } : { token: d.push.token, env: d.push.env, x };
     });
     relaySend({ to: 'relay', t: 'push', items });
+  }
+
+  // Nobody has answered for a quarter of an hour: the phone hears of it once more. It is the first
+  // notification again, sealed the same way, with the same id, text and buttons, so it takes the
+  // first one's place; plus one line after the request (`still`). Only to the web app, not to a phone
+  // that has Blip on its screen or turned reminders off, and once for all a session asks at a time.
+  function remind(r) {
+    if (!requests.has(r.id)) return;
+    if (!online) { r.remind = setTimeout(remind, Math.min(REMIND_MS, 60_000), r); return; }   // once the relay is back
+    if ([...requests.values()].some((x) => x.session === r.session && x.reminded)) return;
+    const targets = webPhones('remind').filter((d) => !(channels.get(d.id)?.ready && channels.get(d.id).visible && phonesOnline.has(d.id)));
+    if (!targets.length) return;
+    r.reminded = true;
+    notify(r, { targets, still: `Still waiting, ${ago(Date.now() - r.at)} now. ${REMINDERS[crypto.randomInt(REMINDERS.length)]}` });
   }
 
   // Notifications to the web app only: the iPhone app doesn't know these kinds
@@ -1341,5 +1364,5 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
   }
 
   connect();
-  return { status, configure, openPairing, closePairing, removeDevice, hold, observe, changed, pending: () => requests.size, turnDone, buddyLine, pretool, answerAll, recheck: runCheck, keepAwake: () => Boolean(cfg.keepAwake) };
+  return { status, configure, openPairing, closePairing, removeDevice, hold, observe, changed, pending: () => requests.size, holds: (sid) => [...requests.values()].some((r) => r.session === sid), turnDone, buddyLine, pretool, answerAll, recheck: runCheck, keepAwake: () => Boolean(cfg.keepAwake) };
 }

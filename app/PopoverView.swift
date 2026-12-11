@@ -128,6 +128,12 @@ struct PopoverView: View {
           if let u = model.state?.usage?.value {
             UsageCard(usage: u, now: tl.date)
           }
+          if let line = model.state?.today?.waitLine, !line.isEmpty {
+            Text(line).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85)
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .padding(.horizontal, 2)
+              .help("Time on the clock while at least one session waited for your answer, with this Mac awake and away mode off. \"Usually\" is the median of your last 50 answers.")
+          }
         }
       }
       if let s = model.state {

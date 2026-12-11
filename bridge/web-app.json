@@ -1,12 +1,12 @@
 {
   "note": "made by relay/hash-app.mjs from relay/app; the bridge checks the relay against it",
   "files": {
-    "/app.css": "e42f2d9b7686f996a14a7b8ce3a4768570b59acf7f0390b39483c1ab4de5aa1c",
-    "/app.js": "fd7c01fcd64c43a883042e069f94ce09d320c2894792d2d946debc77f09e4e63",
+    "/app.css": "5e18dc80f6cec932c74d0fb66167bc44883089e848e5195b76adf2ebc83003cc",
+    "/app.js": "2a092c1a6f00926490020716ad78d8086c6cadb74bd28de84dc8c587b540e332",
     "/buddy.wasm": "8b29623118f66791a73be4fe8bd4ab442c1bfd90b5cac1380a5d563307930b8e",
     "/chat.js": "18484d222f68bbf174dc168a1f1b97997940f91da011440477465c2bee4e22b2",
     "/core/buddy.js": "13a5caed2951a3bae9a2a38a559c1d5960c728c90300bc102b1a07ef5c8c2d8c",
-    "/core/demo.js": "9490bb6e13a09c2378ad34ed041f3a8ce1270fe929929c1e452211b3b791a536",
+    "/core/demo.js": "0a7e8cb9d4c1498ce91f2851e33b335a2a4eb27f7518fef30e13bf4387a9e94d",
     "/core/e2e.js": "681490ae5bd8c8f1f04d04074a1cc1c21cd3411ce7790291bc96256018252cd5",
     "/core/link.js": "51a571dccf5a695cd3e19164a555fda64023b93699bfd85d960b223793db27ca",
     "/core/store.js": "5af91b6820010badecc937d1395e9cbecdb8192f5acee4e7d174a9d89912f544",
@@ -17,7 +17,7 @@
     "/icons/icon-maskable-512.png": "51897969c9ccf319ebdebcca479a4229e9b58422bed814fd96604e1e8e4f902d",
     "/index.html": "a5639b057b26402d5931af980e4154bf129feb4ffcd211186e548c1d8a26803a",
     "/manifest.webmanifest": "c9725164e09cf51ffceb91cc9946b9c358b2a7953abdbe31bfac2d6a23f02612",
-    "/sw.js": "0b51b97dbcc4ebb039c116d80b8e0dd2af9ac00432ab277c0e31e6aebfdd6e1f",
+    "/sw.js": "6dc80ac5715fac8f38cf7600dd041c6ba405903da190795ab9169106c9b48906",
     "/vendor/jsQR-LICENSE.txt": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08",
     "/vendor/jsQR.js": "bc40c8a15196236b2314db0856f72ca0b49980cd5413b8c852a7349f5fee0859"
   }

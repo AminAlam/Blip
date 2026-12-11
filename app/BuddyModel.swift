@@ -68,7 +68,10 @@ struct BuddyState: Decodable, Equatable {
     let following: Bool     // true: the bridge follows the active session; false: you picked `id`
     let pinned: String?
   }
-  struct Today: Decodable, Equatable { let prompts: Int; let tools: Int; let workMs: Double; let hours: [Int] }
+  struct Today: Decodable, Equatable {
+    let prompts: Int; let tools: Int; let workMs: Double; let hours: [Int]
+    let waitLine: String?   // "Claude waited for you 14 min today." (nil from an older bridge)
+  }
   /// Plan limits from Claude Code's own cache, and output tokens per day from the transcripts.
   struct Usage: Decodable, Equatable {
     struct Limit: Decodable, Equatable {
@@ -108,6 +111,7 @@ struct BuddyState: Decodable, Equatable {
   let settings: Settings
   let device: Device
   let simulate: String?
+  let simulateStage: String?   // ... and how far it has got while "waiting"
   let heartbeat: Heartbeat
   let focus: Focus?
   let sessions: [Session]
@@ -267,6 +271,8 @@ final class BuddyModel: ObservableObject {
   @Published private(set) var state: BuddyState?
   @Published private(set) var reachable = false
   @Published private(set) var face: Face = .offline
+  /// When the request that has waited longest came: the icon gets impatient too (nil: nobody waits)
+  @Published private(set) var waitingSince: Date?
   let screenFeed = ScreenFeed()
 
   /// Called when the bridge stops answering, so the app can (re)start it.
@@ -337,6 +343,9 @@ final class BuddyModel: ObservableObject {
 
   private func refreshFace() {
     let now = computeFace()
+    let since = state.flatMap { s in s.sessions.filter { $0.status == "waiting" }.compactMap(\.since).min() }
+      .map { Date(timeIntervalSince1970: $0 / 1000) }
+    if since != waitingSince { waitingSince = since }
     if now != face { face = now }
     doneTimer?.invalidate()
     if let until = doneUntil, until > Date() {
@@ -366,7 +375,10 @@ final class BuddyModel: ObservableObject {
 
   func setMode(_ mode: String) { post("api/mode", ["mode": mode]) }
   func setBrightness(_ value: Int) { post("api/settings", ["brightness": value]) }
-  func simulate(_ state: String) { post("api/simulate", ["state": state]) }
+  /// stage: how far Blip's patience has run out while "waiting" (bridge/patience.js, STAGES)
+  func simulate(_ state: String, stage: String? = nil) {
+    post("api/simulate", ["state": state].merging(stage.map { ["stage": $0] } ?? [:]) { $1 })
+  }
   func showMessage(title: String, text: String) { post("api/message", ["title": title, "text": text]) }
   /// Pick the session the buddy shows; nil goes back to following the active one.
   func setAway(_ on: Bool) { post("api/away", ["on": on]) }

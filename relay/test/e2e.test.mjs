@@ -23,12 +23,14 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import * as e2e from '../../bridge/e2e.js';
 import { isRisky, isRiskyPath } from '../../bridge/remote.js';
+import { createMeter, meterLine, span } from '../../bridge/patience.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RELAY_DIR = path.join(HERE, '..');
 const BRIDGE_DIR = path.join(HERE, '..', '..', 'bridge');
 const RELAY_PORT = 8790 + Math.floor(Math.random() * 100);
 const BRIDGE_PORT = 7400 + Math.floor(Math.random() * 100);
+const REMIND_MS = 3000;   // the reminder for a request nobody answers: 15 minutes, outside the tests
 const PUSH_PORT = 9100 + Math.floor(Math.random() * 100);
 const B = `http://127.0.0.1:${BRIDGE_PORT}`;
 // --swift <binary>: also run the app's own Swift core (ios/Tools/InteropTest.swift) as a second phone
@@ -176,6 +178,162 @@ function start(cmd, args, opts, tag) {
   return p;
 }
 
+// The waiting meter: first with a clock of its own (midnight, sleep, a restart), then in a bridge of
+// its own, with a stand-in for Claude Code's list of sessions
+async function waitingMeter() {
+  const MIN = 60_000;
+  let now = new Date(2026, 11, 4, 12, 0, 0).getTime();
+  const pass = (m, ms, step = 5000) => { for (let left = ms; left > 0; left -= step) { now += Math.min(step, left); m.look(); } };
+  let m = createMeter({ now: () => now });
+  pass(m, 3 * MIN);
+  ok(m.ms() === 0, 'meter: nobody waits, nothing counts');
+  m.look(true);
+  pass(m, 14 * MIN);
+  m.look(false);
+  pass(m, MIN);
+  ok(m.ms() === 14 * MIN, 'meter: 14 minutes of waiting are 14 minutes');
+  m.look(true);
+  now += 8 * 60 * MIN;   // the lid is closed
+  m.look();
+  ok(m.ms() === 14 * MIN, 'meter: a sleeping computer keeps nobody waiting');
+  pass(m, MIN);
+  m = createMeter({ now: () => now, waitMs: m.ms(), answers: m.answers() });
+  ok(m.ms() === 15 * MIN, 'meter: a restart keeps the count');
+  now = new Date(2026, 11, 4, 23, 59, 30).getTime();
+  m = createMeter({ now: () => now, waitMs: 15 * MIN });
+  m.look(true);
+  pass(m, 50_000);
+  ok(m.ms() === 20_000, 'meter: midnight splits a wait; the new day starts with its own 20 s');
+  for (const s of [10, 20, 3000, 40]) m.answered(s * 1000);
+  ok(m.usual() === null, 'meter: four answers are too few to say "usually"');
+  m.answered(30_000);
+  ok(m.usual() === 30_000, 'meter: from five on, it is the median, and one lunch break does not move it');
+  for (let i = 0; i < 60; i++) m.answered(5000);
+  ok(m.answers().length === 50 && m.usual() === 5000, 'meter: of the last 50 answers');
+  ok(span(40_000) === '40 s' && span(14 * MIN) === '14 min' && span(125 * MIN) === '2 h 5 min' && span(120 * MIN) === '2 h'
+    && meterLine({ waitMs: 14 * MIN, usualMs: 40_000, prompts: 3 }) === 'Claude waited for you 14 min today. You usually answer in 40 s.'
+    && meterLine({ waitMs: 14 * MIN, usualMs: null, prompts: 3 }) === 'Claude waited for you 14 min today.'
+    && meterLine({ waitMs: 0, usualMs: null, prompts: 0 }) === '', 'meter: and the line says so');
+
+  const dir = path.join(tmp, 'meter');
+  const claude = path.join(dir, 'claude');
+  await mkdir(path.join(claude, 'sessions'), { recursive: true });
+  const port = BRIDGE_PORT + 1;
+  const boot = async () => {
+    const b = start(process.execPath, ['server.js'], {
+      cwd: BRIDGE_DIR,
+      env: { ...process.env, BUDDY_PORT: String(port), BUDDY_DEVICE: 'off', BUDDY_USAGE_REFRESH: 'off', BUDDY_STATE_FILE: path.join(dir, 'state.json'), CLAUDE_CONFIG_DIR: claude, HOME: dir },
+    }, 'the meter\'s bridge');
+    await waitFor(() => fetch(`http://127.0.0.1:${port}/api/state`).then((x) => x.ok).catch(() => false), 15000, 'the meter\'s bridge');
+    return b;
+  };
+  const halt = async (b) => { b.stopping = true; const gone = new Promise((res) => b.on('exit', res)); b.kill(); await gone; };
+  const send = (p, body) => fetch(`http://127.0.0.1:${port}${p}`, { method: 'POST', body: JSON.stringify(body) }).then(async (x) => ({ status: x.status, body: await x.json() }));
+  const state = async () => (await fetch(`http://127.0.0.1:${port}/api/state`)).json();
+  const ev = (id, name, extra = {}) => send('/hook', { session_id: id, cwd: `/tmp/${id}`, hook_event_name: name, ...extra });
+  const bash = (command, id) => ({ tool_name: 'Bash', tool_input: { command }, ...(id ? { tool_use_id: id } : {}) });
+  const asks = async (id, command, use) => { await ev(id, 'PreToolUse', bash(command, use)); await ev(id, 'PermissionRequest', bash(command)); };
+  const status = async (id) => (await state()).sessions.find((x) => x.id === id)?.status;
+  const answers = async () => { await sleep(700); return JSON.parse(await readFile(path.join(dir, 'state.json'), 'utf8')).answers; };
+  const list = (id, st, since = Date.now()) => writeFile(path.join(claude, 'sessions', '999990.json'), JSON.stringify({ pid: process.pid, sessionId: id, cwd: `/tmp/${id}`, kind: 'interactive', entrypoint: 'cli', status: st, statusUpdatedAt: since }));
+  const saveNow = () => send('/api/settings', {});   // any change is saved within half a second
+  let b = await boot();
+  try {
+    await ev('one', 'UserPromptSubmit', { prompt: 'x' });
+    ok((await state()).today.waitLine === "Claude hasn't had to wait for you today.", 'a day without waiting says so');
+    await asks('one', 'make', 'toolu_1');
+    await ev('two', 'UserPromptSubmit', { prompt: 'x' });
+    await asks('two', 'make', 'toolu_2');
+    const from = Date.now();
+    await sleep(2000);
+    let st = await state();
+    ok(st.today.waitMs >= 1900 && st.today.waitMs <= Date.now() - from + 400, `two sessions waiting at once: the time counts once (${st.today.waitMs} ms)`);
+    ok(st.heartbeat.wait_today === Math.floor(st.today.waitMs / 1000) || st.heartbeat.wait_today === 2, 'the buddy gets it as wait_today');
+    // the session does other things meanwhile
+    await ev('one', 'PostToolUse', { tool_name: 'Read', tool_input: { file_path: '/a' }, tool_use_id: 'toolu_parallel' });
+    await ev('one', 'PreToolUse', { tool_name: 'Grep', tool_input: { pattern: 'x' }, tool_use_id: 'toolu_sub', agent_id: 'sub1' });
+    st = (await state()).sessions.find((x) => x.id === 'one');
+    ok(st.status === 'waiting' && st.obj === 'make' && Date.now() - st.since >= 2000, 'a tool that ran at the same time, or a subagent, does not end the wait, nor hide what is asked');
+    await ev('one', 'PostToolUse', { ...bash('make', 'toolu_1'), duration_ms: 1000 });
+    ok(await status('one') === 'busy' && await status('two') === 'waiting', 'its own tool call does');
+    await saveNow();
+    let a = await answers();
+    ok(a.length === 1 && a[0] >= 900 && a[0] <= Date.now() - from - 700, `answered after ${a[0]} ms: the time the command ran is not yours`);
+    // closed while it waits: the wait counted, and it isn't an answer
+    await ev('two', 'SessionEnd');
+    const closed = (await state()).today.waitMs;
+    await sleep(1200);
+    await saveNow();
+    ok((await state()).today.waitMs === closed && (await answers()).length === 1, 'a session closed while it waits: no answer, and the meter stops');
+    // Claude Code's own list: yes to a command that still runs, then no
+    await list('one', 'busy', Date.now() - 60_000);
+    await asks('one', 'sleep 500', 'toolu_3');
+    await sleep(1500);
+    await list('one', 'waiting');
+    await sleep(1500);
+    ok(await status('one') === 'waiting', 'the list says waiting: it is');
+    await list('one', 'busy');
+    await waitFor(async () => await status('one') === 'busy', 10000, 'the approved command');
+    st = (await state()).sessions.find((x) => x.id === 'one');
+    ok(st.verb === 'Run' && st.obj === 'sleep 500', 'approved at the computer, and still running: no longer waiting for you');
+    await ev('one', 'PostToolUse', bash('sleep 500', 'toolu_3'));
+    await asks('one', 'rm x', 'toolu_4');
+    await sleep(1500);
+    await list('one', 'idle');
+    await waitFor(async () => await status('one') === 'idle', 10000, 'the refusal');
+    await saveNow();
+    ok((await answers()).length === 3, 'refused at the computer, which no hook tells: not waiting either, and both were answers');
+    // Claude goes on after an answer nobody reported
+    await ev('one', 'UserPromptSubmit', { prompt: 'x' });
+    await asks('one', 'make lint', 'toolu_5');
+    await sleep(1700);
+    await ev('one', 'PreToolUse', { tool_name: 'Read', tool_input: { file_path: '/b' }, tool_use_id: 'toolu_6' });
+    ok(await status('one') === 'busy', 'the session takes its next step: it had been answered');
+    // away: the meter stops, and what was open is no measure of how fast you answer
+    await asks('one', 'make all', 'toolu_7');
+    await sleep(300);
+    await send('/api/away', { on: true });
+    const away = (await state()).today.waitMs;
+    await sleep(1200);
+    ok((await state()).today.waitMs === away, 'away mode: nobody is being kept waiting');
+    await send('/api/away', { on: false });
+    await ev('one', 'PostToolUse', bash('make all', 'toolu_7'));
+    await saveNow();
+    ok((await answers()).length === 4, 'and what was open then is not counted as an answer');
+    // a restart: the count stays, the time without a bridge doesn't count, and an open request is found again
+    await asks('one', 'make test', 'toolu_8');
+    await list('one', 'waiting', Date.now());
+    await sleep(1500);
+    await saveNow();
+    await sleep(800);
+    await halt(b);
+    const kept = JSON.parse(await readFile(path.join(dir, 'state.json'), 'utf8')).today.waitMs;
+    await sleep(2000);
+    const up = Date.now();
+    b = await boot();
+    await waitFor(async () => await status('one') === 'waiting', 5000, 'the request from before the restart');
+    const after = (await state()).today.waitMs;
+    ok(kept > 10_000 && after >= kept && after <= kept + Date.now() - up, `a restart keeps the count, without the time in between (${kept} -> ${after} ms)`);
+    ok((await answers()).length === 4, 'and the answers');
+    // "Try the faces": any stage, and the answer
+    for (const [stage, secs] of [['watch', 120], [2, 300], ['sigh', 900], ['web', 1800], [5, 7200]]) {
+      const x = await send('/api/simulate', { state: 'waiting', stage });
+      st = await state();
+      if (x.status !== 200 || Math.abs(st.heartbeat.focus.t - secs) > 1 || st.simulateStage === 'fine') ok(false, `stage ${stage}`);
+    }
+    ok((await state()).simulateStage === 'bones', 'the demo goes to any stage');
+    ok((await send('/api/simulate', { state: 'waiting', waited: 2460 })).status === 200 && (await state()).heartbeat.focus.t === 2460, 'or to any number of seconds');
+    ok((await send('/api/simulate', { state: 'waiting', stage: 'furious' })).status === 400, 'and to no stage there is none of');
+    await send('/api/simulate', { state: 'answered' });
+    st = await state();
+    ok(st.heartbeat.waiting === 0 && st.heartbeat.focus.name === 'api' && st.heartbeat.focus.st === 'busy', 'answered: the demo goes back to work');
+    await saveNow();
+    ok((await answers()).length === 4, 'and the demo leaves the meter alone');
+  } finally {
+    await halt(b);
+  }
+}
+
 const tmp = await mkdtemp(path.join(os.tmpdir(), 'agent-buddy-test-'));
 const claudeDir = path.join(tmp, 'claude');
 await mkdir(path.join(claudeDir, 'sessions'), { recursive: true });
@@ -256,7 +414,7 @@ const relay = start(path.join(RELAY_DIR, 'node_modules', '.bin', 'wrangler'),
 const bridge = start(process.execPath, ['server.js'], {
   cwd: BRIDGE_DIR,
   env: { ...process.env, BUDDY_PORT: String(BRIDGE_PORT), BUDDY_DEVICE: 'off', BUDDY_USAGE_REFRESH: 'off', BUDDY_STATE_FILE: path.join(tmp, 'state.json'),
-    BUDDY_RELAY: `ws://127.0.0.1:${RELAY_PORT}`, CLAUDE_CONFIG_DIR: claudeDir, HOME: tmp,
+    BUDDY_RELAY: `ws://127.0.0.1:${RELAY_PORT}`, CLAUDE_CONFIG_DIR: claudeDir, HOME: tmp, BUDDY_REMIND_MS: String(REMIND_MS),
     BUDDY_CLAUDE: path.join(bin, 'claude'), BUDDY_CAFFEINATE: path.join(bin, 'caffeinate'), BUDDY_WEB_APP: webApp, TMPDIR: tmp },
 }, 'bridge');
 
@@ -555,6 +713,9 @@ try {
   const refused = await new Promise((resolve) => { wrong.onopen = () => resolve(false); wrong.onerror = () => resolve(true); wrong.onclose = () => resolve(true); });
   ok(refused, 'the relay refuses a room key that does not match');
 
+  // ---------------------------------------------------------------- the waiting meter (bridge/patience.js)
+  await waitingMeter();
+
   // ---------------------------------------------------------------- the web app
   const R = `http://127.0.0.1:${RELAY_PORT}`;
   const page = await fetch(`${R}/`);
@@ -844,6 +1005,62 @@ try {
   await shook({ hook_event_name: 'SubagentStop', agent_id: 'agent7' });
   r = await h;
   ok(JSON.stringify(r.body) === '{}', 'and goes when the subagent ends');
+
+  // nobody answers: one reminder, on top of the first notification
+  const pushesFor = async (id) => (await Promise.all(pushed.map(async (p) => {
+    try { return await Blip.e2e.openPush(await Blip.e2e.pushKey(w.key, L.macPub), openWebPush(p.body).x); } catch { return null; }
+  }))).filter((c) => c?.id === id);
+  pushed.length = 0;
+  await L.screen(true);
+  await shook({ hook_event_name: 'UserPromptSubmit', prompt: 'and lint' });
+  await shook({ hook_event_name: 'PreToolUse', tool_use_id: 'toolu_slow', tool_name: 'Bash', tool_input: { command: 'npm run lint' } });
+  await shook({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'npm run lint' } });
+  h = deskAsk({ tool_name: 'Bash', tool_input: { command: 'npm run lint' } });
+  dq = await onPhone();
+  const h2 = deskAsk({ tool_name: 'Bash', tool_input: { command: 'npm run fmt' }, agent_id: 'agent8' });   // and a second one in the same session
+  const dq2 = await onPhone();
+  await waitFor(async () => (await pushesFor(dq.id)).length >= 2, REMIND_MS + 5000, 'the reminder');
+  let [first1, again1] = await pushesFor(dq.id);
+  const { still, ...same } = again1;
+  ok(/^Still waiting, \d+ s now\. [A-Z]/.test(still) && !first1.still, `nobody answers: a reminder (${still})`);
+  ok(JSON.stringify(same) === JSON.stringify(first1) && first1.quick === true && first1.body === 'npm run lint', 'the first notification again, word for word and with the same id, so it takes its place');
+  await sleep(REMIND_MS + 500);
+  ok((await pushesFor(dq.id)).length === 2 && (await pushesFor(dq2.id)).length === 1, 'once, and once for all that session asks');
+  ok(L.state.sessions.find((x) => x.id === SID)?.status === 'waiting', 'the session waits for as long as a phone can answer it');
+  await L.allow(dq);
+  r = await h;
+  ok(r.body.hookSpecificOutput?.decision?.behavior === 'allow', 'it can still be allowed');
+  await waitFor(() => L.state.sessions.find((x) => x.id === SID)?.status === 'busy', 3000, 'the session at work');
+  ok(true, 'and the session is at work at once, not when the command is done');
+  const told = await waitFor(() => buddyMsgs.flatMap((x) => x.lines).map((x) => JSON.parse(x)).find((x) => x.evt === 'answered'), 3000, 'the buddy');
+  ok(told.waited >= 6 && told.waited < 20 && told.name, `the buddy hears it, and after how long (${JSON.stringify(told)})`);
+  await L.screen(false);
+  await L.deny(dq2);
+  await h2;
+  // turned off on this phone, or answered in time, or the app on its screen: no reminder
+  ok((await L.setPrefs({ remind: false })).prefs.remind === false, 'reminders can be turned off');
+  pushed.length = 0;
+  h = deskAsk({ tool_name: 'Bash', tool_input: { command: 'npm run one' } });
+  dq = await onPhone();
+  await sleep(REMIND_MS + 1500);
+  ok((await pushesFor(dq.id)).length === 1, 'then there is none');
+  await L.deny(dq);
+  await h;
+  await L.setPrefs({ remind: true });
+  h = deskAsk({ tool_name: 'Bash', tool_input: { command: 'npm run two' } });
+  dq = await onPhone();
+  await L.deny(dq);
+  await h;
+  await sleep(REMIND_MS + 1000);
+  ok(!(await pushesFor(dq.id)).some((x) => x.still), 'nor for one that was answered in time');
+  L.setVisible(true);
+  h = deskAsk({ tool_name: 'Bash', tool_input: { command: 'npm run three' } });
+  dq = await onPhone();
+  await sleep(REMIND_MS + 1000);
+  ok(!(await pushesFor(dq.id)).some((x) => x.still), 'nor while Blip is on the screen');
+  L.setVisible(false);
+  await L.deny(dq);
+  await h;
 
   // pictures
   const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), nodeCrypto.randomBytes(150_000)]);

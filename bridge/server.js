@@ -28,6 +28,7 @@ import { createRemote } from './remote.js';
 import { claudeSessions, isOpenSession } from './claude-sessions.js';
 import { createKeepAwake } from './workspace.js';
 import { awayAnswer, kindOf, nudge } from './away.js';
+import { STAGES, ask, createMeter, isFor, meterLine, newAsk, settle, take } from './patience.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const HTTP_PORT = Number(process.env.BUDDY_PORT || 7337);
@@ -45,6 +46,7 @@ const FOLLOW_HOLD_MS = 20_000;             // "follow" stays on a session this l
 const TIMER_AFTERGLOW_MS = 8000;           // the buddy celebrates the end of a timer this long
 const MIRROR_FPS = 20;                     // screen mirror frame rate while someone watches /api/screen
 const MAX_DEVICE_SESSIONS = 6;             // pips that fit in the buddy's strip
+const LOOK_MS = 5000;                      // the waiting meter is brought up to date this often, and Claude Code's list read while someone waits
 
 const log = (...a) => console.log(new Date().toLocaleTimeString(), ...a);
 const bootAt = Date.now();
@@ -64,6 +66,7 @@ const settings = {
   away: null,           // { since } while you're away: Claude gets a "no" and a note, not a dialog (away.js)
   buddy: null,          // { fw, at } once a buddy has connected and said hello: this Mac has one
   today: null,          // today's counters, so they survive a restart
+  answers: [],          // how long your last answers took, ms (patience.js)
 };
 
 try {
@@ -82,7 +85,7 @@ function saveSettings(delay = 500) {
     saveTimer = null;
     saveDue = Infinity;
     mkdir(path.dirname(STATE_FILE), { recursive: true })
-      .then(() => writeFile(STATE_FILE, JSON.stringify({ ...settings, today }, null, 2))).catch(() => {});
+      .then(() => writeFile(STATE_FILE, JSON.stringify({ ...settings, today: { ...today, waitMs: Math.round(meter.ms()) }, answers: meter.answers() }, null, 2))).catch(() => {});
   }, delay);
 }
 
@@ -93,8 +96,10 @@ const sessions = new Map();
 const entries = [];         // recent activity, newest first: { at, text }
 const today = { key: dayKey(), prompts: 0, tools: 0, workMs: 0, hours: new Array(24).fill(0) };
 if (settings.today?.key === today.key) {
-  Object.assign(today, settings.today, { hours: (settings.today.hours || []).concat(new Array(24).fill(0)).slice(0, 24) });
+  const { waitMs: _meter, ...saved } = settings.today;
+  Object.assign(today, saved, { hours: (settings.today.hours || []).concat(new Array(24).fill(0)).slice(0, 24) });
 }
+const meter = createMeter({ waitMs: settings.today?.key === today.key ? settings.today.waitMs : 0, answers: settings.answers });
 let simulate = null;        // null = live, or one of SIMULATIONS
 let demo = new Map();       // the pretend sessions while simulate is set
 let demoPin = null;         // a session picked while in demo mode (never saved)
@@ -201,6 +206,8 @@ function newSession(map, id, project) {
     prompt: '',              // your last prompt
     startedAt: now, updatedAt: now,
     since: now,              // when the current status began: the turn (busy), the request (waiting), the rest (idle)
+    asks: [],                // what it is asking you now, oldest first (patience.js)
+    steps: [],               // ... and its latest tool calls, to tell which of them a request is for
     turnStart: 0,            // when the turn in progress began (0 = none)
     tools: 0,                // tool calls this turn
     files: new Set(),        // files written this turn
@@ -214,6 +221,7 @@ function newSession(map, id, project) {
     transcript: null,        // its transcript, where that name is kept
     titleAt: 0,              // how far into the transcript readTitle has looked, bytes
     titleBusy: false,
+    answeredAt: 0,           // when you last answered it
   };
 }
 
@@ -225,18 +233,23 @@ function newSession(map, id, project) {
 const OPEN_SYNC_MS = 15_000;
 let openIds = null;              // ids on Claude Code's list at the last look (null: there is no list)
 let openList = new Map();        // ... and what it said about them
+let openAt = 0;                  // when that look was
 const missing = new Map();       // id -> looks in a row it was missing from the list
 const openStatus = (id) => openList.get(id)?.status;
 
 async function syncOpenSessions() {
-  const { ok, sessions: open } = await claudeSessions();
+  const { ok, sessions: open, at } = await claudeSessions();
+  if (at === openAt) return;   // the same look as last time: it doesn't count twice
+  openAt = at;
   if (!ok) { openIds = null; openList = new Map(); return; }
   openList = open;
   let changed = false;
   const now = Date.now();
   for (const [id, r] of open) {
     missing.delete(id);
-    if (!isOpenSession(r) || sessions.has(id)) continue;
+    const known = sessions.get(id);
+    if (known && listSays(known, r, now)) changed = true;
+    if (!isOpenSession(r) || known) continue;
     const s = newSession(sessions, id, path.basename(r.cwd) || 'claude');
     s.startedAt = r.startedAt || now;
     s.since = r.since || now;
@@ -251,6 +264,7 @@ async function syncOpenSessions() {
     s.transcript = await findTranscript(id, r.cwd);
     if (!s.transcript && r.nameSource === 'user') s.title = cleanTitle(r.name);
     if (sessions.has(id)) continue;            // a hook got there while we looked
+    if (s.status === 'waiting') s.asks = [newAsk(s.since)];
     sessions.set(id, s);
     readTitle(s);
     changed = true;
@@ -271,6 +285,27 @@ async function syncOpenSessions() {
   }
   openIds = new Set([...open.keys(), ...missing.keys()]);
   if (changed) push();
+}
+
+// Claude Code's list says "waiting" while a dialog is open, and since when. That tells two things no
+// hook does: that you said no at the computer, and that you said yes to a command that still runs.
+function listSays(s, r, now) {
+  if (s.status === 'waiting' && ['busy', 'idle'].includes(r.status)) {
+    const over = take(s, (a) => r.since > a.at + 1000);
+    if (!over.length) return false;
+    if (!s.asks.length) {
+      if (r.status === 'idle') { endTurn(s, null, r.since); s.since = r.since; s.detail = 'idle'; } else goOn(s, r.since);
+    }
+    answered(s, over, r.since);
+    return true;
+  }
+  // we thought it was answered, and it wasn't (tools that ran at the same time can look like that)
+  if (s.status === 'busy' && r.status === 'waiting' && now - Math.max(s.updatedAt, s.answeredAt) > LOOK_MS) {
+    s.asks = [newAsk(r.since)];
+    showAsk(s);
+    return true;
+  }
+  return false;
 }
 
 // A session's transcript: ~/.claude/projects/<its folder, with every other character a dash>/<id>.jsonl,
@@ -355,6 +390,32 @@ function setStatus(s, status, at = Date.now()) {
 
 function setAction(s, a) {
   s.verb = a.verb; s.obj = a.obj; s.icon = a.icon;
+}
+
+// What it asks is what the session shows, for as long as that's open, whatever else it reports.
+function showAsk(s) {
+  const a = s.asks[0];
+  if (!a) return;
+  s.status = 'waiting'; s.since = a.at;
+  if (a.detail) s.detail = a.detail;
+  if (a.action) setAction(s, a.action);
+}
+
+// It was answered: back to the turn. What it asked about runs now (no hook says so until it's done).
+function goOn(s, at, denied = false) {
+  if (s.status === 'waiting') { setStatus(s, 'busy', at); s.since = s.turnStart || at; }
+  if (denied) { s.detail = 'thinking...'; setAction(s, THINKING); }
+}
+
+// You answered these (off the list already), at `at`: the meter counts it, and once the session asks
+// nothing more, the buddy hears how long it took (it makes something of the long ones).
+function answered(s, asks, at = Date.now()) {
+  if (!asks.length) return;
+  s.answeredAt = Date.now();
+  if (settings.away) return;
+  for (const a of asks) if (!a.away) meter.answered(at - a.at);
+  const waited = Math.round((at - Math.min(...asks.map((a) => a.at))) / 1000);
+  if (!s.asks.length && !simulate && waited > 0) send({ evt: 'answered', name: ascii(label(s), 26), waited });
 }
 
 // A turn ended (or we gave up on it): count the time, remember how it went.
@@ -443,8 +504,10 @@ let awayHook = null;     // null: no Stop since the bridge started; then, did th
 
 function setAway(on, by = 'mac') {
   if (Boolean(on) === Boolean(settings.away)) return;
+  meter.look();   // up to here, under the old rule
   settings.away = on ? { since: Date.now() } : null;
   if (on) {
+    for (const s of sessions.values()) for (const a of s.asks) a.away = true;   // these aren't how fast you answer
     awayLog.length = 0;
     // what's already waiting on a phone
     remote?.answerAll((r) => {
@@ -498,6 +561,7 @@ function onHook(ev) {
   if (ev.permission_mode) s.mode = String(ev.permission_mode);
   let done = false;
   const turnStart = s.turnStart;
+  const { asks: over, gone } = settle(s, ev, now, remote?.holds(id));
 
   switch (ev.hook_event_name) {
     case 'SessionStart':
@@ -518,8 +582,8 @@ function onHook(ev) {
       s.detail = toolSummary(ev.tool_name, ev.tool_input);
       setAction(s, toolAction(ev.tool_name, ev.tool_input));
       // a question for you blocks the turn just like a permission prompt does
-      setStatus(s, ev.tool_name === 'AskUserQuestion' ? 'waiting' : 'busy');
-      if (s.status === 'busy') s.since = s.turnStart;
+      if (ev.tool_name === 'AskUserQuestion' && !settings.away) ask(s, ev, { detail: s.detail, action: toolAction(ev.tool_name, ev.tool_input) }, now);
+      setStatus(s, 'busy'); s.since = s.turnStart;
       s.tools++;
       if (EDIT_TOOLS.has(ev.tool_name)) s.files.add(String(ev.tool_input?.file_path || ev.tool_input?.notebook_path || ''));
       readTodos(s, ev.tool_name, ev.tool_input);
@@ -529,10 +593,8 @@ function onHook(ev) {
     }
     case 'PermissionRequest': // fires the moment Claude asks
       if (settings.away) { addEntry(project, `away: ${toolSummary(ev.tool_name, ev.tool_input)}`); break; }   // answered at once (awayRequest)
-      setStatus(s, 'waiting');
-      s.detail = toolSummary(ev.tool_name, ev.tool_input);
-      setAction(s, toolAction(ev.tool_name, ev.tool_input));
-      addEntry(project, `asks: ${s.detail}`);
+      ask(s, ev, { detail: toolSummary(ev.tool_name, ev.tool_input), action: toolAction(ev.tool_name, ev.tool_input) }, now);
+      addEntry(project, `asks: ${toolSummary(ev.tool_name, ev.tool_input)}`);
       setTimeout(checkApproval, APPROVAL_GRACE_MS, id, now).unref();
       break;
     case 'PostToolUse':
@@ -545,8 +607,8 @@ function onHook(ev) {
     case 'Notification':
       if (ev.notification_type === 'permission_prompt') {
         if (s.status !== 'waiting') {
-          setStatus(s, 'waiting');
           if (!s.obj) setAction(s, { verb: 'Allow', obj: clip(ev.message || '', 200), icon: '' });
+          if (!s.asks.length) s.asks = [newAsk(now)];
         }
       } else if (ev.notification_type === 'idle_prompt') {
         endTurn(s, null); s.detail = 'waiting for you';
@@ -565,6 +627,9 @@ function onHook(ev) {
     default:
       break;
   }
+  showAsk(s);
+  // a tool that has run says how long it took: you had answered before that
+  if (!gone) answered(s, over, now - (Number(ev.duration_ms) > 0 ? Number(ev.duration_ms) : 0));
   saveSettings(15_000);  // today's counters
   push({ done: done ? label(s) : null });
 }
@@ -680,6 +745,7 @@ function heartbeat() {
     prompts_today: today.prompts,
     tools_today: today.tools,
     work_today: Math.round(workMs / 1000),
+    wait_today: Math.floor(meter.ms() / 1000),
     hours: today.hours,
     sess: shown.map((s) => [ascii(label(s), 18), st(s), s.id === fs.id ? 1 : 0, secs(s.since), ascii(s.verb, 10)]),
   };
@@ -712,7 +778,8 @@ function busyNowMs(now) {
 }
 
 // "Try the faces": a small pretend world, so every screen can be seen without waiting for Claude.
-function buildDemo(kind) {
+// waited: how long "waiting" has gone on, seconds
+function buildDemo(kind, waited = DEMO_WAITED) {
   const now = Date.now();
   const map = new Map();
   const add = (id, project, ago, props) => {
@@ -747,12 +814,33 @@ function buildDemo(kind) {
   });
   if (kind === 'waiting') {
     Object.assign(api, {
-      status: 'waiting', since: now - 42_000, turnStart: now - 95_000, result: null,
+      status: 'waiting', since: now - waited * 1000, turnStart: now - waited * 1000 - 53_000, result: null,
       detail: '$ git push origin main', verb: 'Run', obj: 'git push origin main', icon: 'run',
       prompt: 'ship the rate limiter',
     });
   }
   return map;
+}
+
+// How long to pretend you've kept it waiting: {"waited": seconds}, or {"stage"}, one of STAGES by
+// name or number (0-5). undefined: not given, null: no such stage.
+const DEMO_WAITED = 42;
+function demoWaited(body) {
+  if (body.waited !== undefined) {
+    const n = Number(body.waited);
+    return Number.isFinite(n) && n >= 0 && n <= 7 * 86_400 ? Math.round(n) : null;
+  }
+  if (body.stage === undefined) return undefined;
+  const names = Object.keys(STAGES);
+  const name = names.includes(body.stage) ? body.stage : names[body.stage];
+  return name === undefined ? null : name === 'fine' ? DEMO_WAITED : STAGES[name];
+}
+
+// Which stage the demo is at (for the buttons in the panel)
+function demoStage() {
+  if (simulate !== 'waiting') return null;
+  const secs = (Date.now() - demo.get('demo-api').since) / 1000;
+  return Object.keys(STAGES).findLast((k) => secs >= STAGES[k]);
 }
 
 // ------------------------------------------------------------------ the buddy (USB serial), optional
@@ -951,6 +1039,7 @@ function sendUsage() {
 let pushTimer = null;
 function push({ done = null } = {}) {
   if (done !== null) celebrate(done);
+  lookAtMeter();
   if (pushTimer) return;
   pushTimer = setTimeout(() => {
     pushTimer = null;
@@ -959,6 +1048,11 @@ function push({ done = null } = {}) {
     remote?.changed();
     stayAwake();
   }, 40);
+}
+
+// The waiting meter runs while anyone waits for you, and you're here to be waited for
+function lookAtMeter() {
+  meter.look(!settings.away && [...sessions.values()].some((s) => s.status === 'waiting'));
 }
 
 // "Keep the Mac awake while agents work" (Phone Access): no idle sleep while a session is busy or
@@ -1208,20 +1302,27 @@ function publicSession(s, focusId) {
   };
 }
 
+// Today's waiting, and a ready-made line about it
+function publicWaits() {
+  const w = { waitMs: Math.round(meter.ms()), usualMs: meter.usual() };
+  return { ...w, waitLine: meterLine({ ...w, prompts: today.prompts }) };
+}
+
 function publicState() {
   const hb = heartbeat();  // also settles who "follow" is on
   const focus = focusState();
-  const { today: _saved, ...shownSettings } = settings;
+  const { today: _saved, answers: _answers, ...shownSettings } = settings;
   return {
     settings: shownSettings,
     device: publicDevice(),
     screen: screenSource(),  // 'buddy' | 'virtual' | null: whose screen GET /api/screen streams
     simulate,
+    simulateStage: demoStage(),
     heartbeat: hb,
     focus,
     sessions: byStart(world()).map((s) => publicSession(s, focus.id)),   // in the order they were opened, so rows stay put
     entries: entries.slice(0, 10),
-    today: { prompts: today.prompts, tools: today.tools, workMs: today.workMs + (simulate ? 0 : busyNowMs(Date.now())), hours: today.hours },
+    today: { prompts: today.prompts, tools: today.tools, workMs: today.workMs + (simulate ? 0 : busyNowMs(Date.now())), hours: today.hours, ...publicWaits() },
     usage: { ...usage.view(), refresh: refreshStatus() },
     remote: remote ? remoteSummary() : null,
     away: publicAway(),
@@ -1249,7 +1350,7 @@ function phoneSnapshot() {
   const plan = usage.view().plan;
   return {
     sessions: byStart(sessions).map((s) => publicSession(s, focus.id)),
-    today: { prompts: today.prompts, tools: today.tools, workMs: today.workMs + busyNowMs(Date.now()) },
+    today: { prompts: today.prompts, tools: today.tools, workMs: today.workMs + busyNowMs(Date.now()), ...publicWaits() },
     usage: plan ? plan.limits.slice(0, 4).map((l) => ({ label: l.label, name: l.name, used: l.used, resetsAt: l.resetsAt })) : [],
     away: publicAway(),
     screen: { mode: settings.mode, timer: settings.timer ? { endsAt: settings.timer.endsAt, total: settings.timer.total, label: settings.timer.label } : null },
@@ -1492,14 +1593,27 @@ const server = http.createServer(async (req, res) => {
           }
           if (simulate === 'busy' || simulate === 'waiting') simulate = 'idle';
           celebrate(f ? label(f) : simulate ? 'website' : '');
+        } else if (body.state === 'answered') {
+          // "finally!": you answer the demo's request, after as long as it has waited (or as given)
+          const given = demoWaited(body);
+          if (given === null) return sendJson(res, 400, { error: `waited must be seconds, stage one of ${Object.keys(STAGES).join(', ')}` });
+          const waited = given ?? (simulate === 'waiting' ? Math.round((Date.now() - demo.get('demo-api').since) / 1000) : 2460);
+          demo = buildDemo('waiting', waited);
+          const api = demo.get('demo-api');
+          setStatus(api, 'busy'); api.since = Date.now(); api.turnStart = api.since;
+          simulate = 'busy';
+          followId = api.id;
+          send({ evt: 'answered', name: label(api), waited });
         } else if (body.state === 'peek') {
           send({ cmd: 'peek' });  // the clock's peeking buddy, now instead of in a few minutes
         } else if (body.state === null || body.state === 'live') {
           simulate = null;
           demoPin = null;
         } else if (SIMULATIONS.includes(body.state)) {
+          const waited = demoWaited(body);
+          if (waited === null) return sendJson(res, 400, { error: `waited must be seconds, stage one of ${Object.keys(STAGES).join(', ')}` });
           simulate = body.state;
-          demo = buildDemo(simulate);
+          demo = buildDemo(simulate, waited);
           if (demoPin && !demo.has(demoPin)) demoPin = null;
           followId = 'demo-website';  // as if you had just prompted it
         } else {
@@ -1550,6 +1664,24 @@ try {
   log(`no virtual buddy (${e.message}): the app and the panel show the buddy's screen only while it is plugged in`);
 }
 
+// A request held for the phones is over (remote.js): answered on a phone or at the computer, or, with
+// any other `how`, only let go, and its dialog may still be open
+function onSettled(r, how, behavior) {
+  const s = sessions.get(r.session);
+  if (!s || !(how.startsWith('phone:') || ['desk', 'answered at the Mac', 'away'].includes(how))) return;
+  const at = Date.now();
+  const end = () => {
+    if (sessions.get(r.session) !== s) return;   // it was closed, not answered
+    const over = take(s, isFor(r));
+    if (!over.length) return;
+    if (s.asks.length) showAsk(s); else goOn(s, at, behavior === 'deny');
+    if (how !== 'away') answered(s, over, at);
+    push();
+  };
+  // a closed session drops its connection too, and its SessionEnd follows
+  if (how === 'desk') setTimeout(end, 700); else end();
+}
+
 remote = await createRemote({
   stateFile: STATE_FILE, log, snapshot: phoneSnapshot, onChange: () => push(), buddyLines,
   session: (id) => {
@@ -1559,6 +1691,7 @@ remote = await createRemote({
   setNote: (title, text) => { showMessage(title, text); saveSettings(); push(); },
   setAway,
   setScreen,
+  onSettled,
 });
 
 server.listen(HTTP_PORT, HOST, () => {
@@ -1585,8 +1718,23 @@ setInterval(() => {
   const now = Date.now();
   for (const s of sessions.values()) if (s.transcript && now - s.updatedAt < TITLE_ACTIVE_MS) readTitle(s);
 }, 5000);
+// The meter, and while anyone waits, whether they still do
+let shownMin = 0;
+setInterval(() => {
+  rollDay();
+  lookAtMeter();
+  if (![...sessions.values()].some((s) => s.status === 'waiting')) return;
+  const min = Math.floor(meter.ms() / 60_000);
+  if (min !== shownMin) { shownMin = min; push(); }   // the line in the app and on the phone keeps up
+  saveSettings(60_000);
+  syncOpenSessions().catch(() => {});
+}, LOOK_MS);
 // "follow" moves on by itself when a hold runs out
 let lastFocusId = null;
+// No hook for a while, and still at it: Claude Code's list says when a quiet session is working (a
+// long command) or waiting for you, and a request held for the phones is waiting, however long.
+// (And an open session is still open, however long it has been quiet.)
+const stillGoing = (s) => remote.holds(s.id) || (openIds?.has(s.id) && ['busy', 'waiting'].includes(openStatus(s.id)));
 let lastArchived = '';   // ids in the archive at the last sweep
 setInterval(() => {
   const id = focusState().id;
@@ -1596,13 +1744,12 @@ setInterval(() => {
   const now = Date.now();
   let changed = false;
   for (const s of sessions.values()) {
-    // Claude Code's list says when a quiet session is still working (a long command), and that an
-    // open session is still open, however long it has been quiet
-    const stillOpen = openIds?.has(s.id);
-    if (s.status !== 'idle' && now - s.updatedAt > STALE_BUSY_MS && !(stillOpen && openStatus(s.id) === 'busy')) {
+    const stillOpen = openIds?.has(s.id) || remote.holds(s.id);
+    if (s.status !== 'idle' && now - s.updatedAt > STALE_BUSY_MS && !stillGoing(s)) {
       endTurn(s, null, s.updatedAt); s.since = now; s.detail = 'idle'; changed = true;
     }
     if (now - s.updatedAt > FORGET_SESSION_MS && !stillOpen) { sessions.delete(s.id); changed = true; }
+    if (s.status === 'idle') s.asks = [];   // given up on: not an answer
   }
   // a session crossing into the archive changes nothing else: say so
   const archived = [...sessions.values()].filter((s) => isArchived(s, now)).map((s) => s.id).sort().join(' ');

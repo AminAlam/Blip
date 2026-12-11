@@ -252,6 +252,15 @@
       <button class="chip" data-sim="waiting">Needs you</button>
       <button class="chip" data-sim="done">Done!</button>
     </div>
+    <p class="hint">Kept waiting, Blip runs out of patience in stages. Skip ahead:</p>
+    <div class="chips" id="sim-wait">
+      <button class="chip" data-stage="watch">2 min</button>
+      <button class="chip" data-stage="drum">5 min</button>
+      <button class="chip" data-stage="sigh">15 min</button>
+      <button class="chip" data-stage="web">30 min</button>
+      <button class="chip" data-stage="bones">2 hours</button>
+      <button class="chip" id="sim-answer">Answer it</button>
+    </div>
     <p class="hint">Pretend Claude is doing something, with three made-up sessions, to see each state. Pick <b>Live</b> to go back to real sessions.</p>
     <p class="hint" id="sim-note" hidden style="color: var(--warn)">Demo mode: your real Claude sessions are ignored until you pick <b>Live</b>.</p>
   </section>
@@ -274,6 +283,7 @@
       <div><b id="st-tools">0</b><span>tool calls</span></div>
       <div><b id="st-work">0m</b><span>Claude working</span></div>
     </div>
+    <p class="hint" id="st-waited" hidden></p>
     <div class="hours" id="hours" aria-label="tool calls per hour today"></div>
     <div class="hour-labels"><span>0</span><span>6</span><span>12</span><span>18</span></div>
     <h2 style="margin-top:18px">Recent activity</h2>
@@ -462,6 +472,7 @@ function render(s) {
   document.querySelectorAll('.mode').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === s.settings.mode)));
   // "Done!" is a one-shot, so it never stays highlighted
   document.querySelectorAll('#sim .chip').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.sim === (s.simulate || 'live'))));
+  document.querySelectorAll('#sim-wait [data-stage]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.stage === s.simulateStage)));
   $('#sim-note').hidden = !s.simulate;
 
   if (!filledMessage) {
@@ -648,6 +659,8 @@ function renderToday(s) {
   $('#st-tools').textContent = t.tools;
   const m = Math.floor(t.workMs / 60000);
   $('#st-work').textContent = m >= 60 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}` : `${m}m`;
+  $('#st-waited').hidden = !t.waitLine;
+  $('#st-waited').textContent = t.waitLine || '';
   const top = Math.max(1, ...t.hours), hour = new Date().getHours();
   $('#hours').innerHTML = t.hours.map((n, h) => `<i class="${n ? '' : 'zero'}${h === hour ? ' now' : ''}" style="height:${n ? Math.max(6, Math.round(n * 100 / top)) : 2}%" title="${h}:00 · ${n} tool call${n === 1 ? '' : 's'}"></i>`).join('');
 }
@@ -658,6 +671,8 @@ function esc(t) {
 
 document.querySelectorAll('.mode').forEach((b) => b.addEventListener('click', () => post('/api/mode', { mode: b.dataset.mode })));
 document.querySelectorAll('#sim .chip').forEach((b) => b.addEventListener('click', () => post('/api/simulate', { state: b.dataset.sim })));
+document.querySelectorAll('#sim-wait [data-stage]').forEach((b) => b.addEventListener('click', () => post('/api/simulate', { state: 'waiting', stage: b.dataset.stage })));
+$('#sim-answer').addEventListener('click', () => post('/api/simulate', { state: 'answered' }));
 $('#msg-send').addEventListener('click', () => post('/api/message', { title: $('#msg-title').value, text: $('#msg-text').value }));
 $('#follow').addEventListener('click', () => post('/api/focus', { session: null }));
 for (const list of [$('#sessions'), $('#archived-list')]) list.addEventListener('click', (e) => {

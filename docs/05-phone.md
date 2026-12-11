@@ -475,6 +475,11 @@ off until you turn it on.
   key. It's a net, not a guarantee: a password in plain words looks like any other word.
 - **What changed** runs `git status` and `git diff` in the session's own folder, with hooks, the
   pager and the fsmonitor turned off, and the diff goes through `redact()` too, before it's cut.
+  The session's folder is the one it started in (Claude Code's list of open sessions, or the
+  transcript's first record), not wherever a `cd` took it last; but when the start folder isn't a
+  repository and the current one is, the current one. When there's nothing to compare, the phone
+  says why: no such folder any more, not a repository (git's own words, and only those), git taking
+  too long, git missing, the Mac refusing the folder, or the first line git wrote.
 - **Pictures** are checked to be pictures by their first bytes, and saved in a folder of the Mac's
   temporary space that only you can open (`blip-photos-<your user id>`), for a day, 200 MB at most.
 - **Markdown becomes elements, never HTML.** Claude's replies are Markdown. The app turns them into
@@ -649,7 +654,7 @@ With **See Conversations** on (and the relay check passing):
 | `{"t":"watch","session":"…","from":offset}` | send new items as they're written (one session per phone; the Mac looks every 0.7 s) |
 | `{"t":"unwatch"}` | stop |
 | `{"t":"full","session":"…","id":"…","kind":"…"}` | one cut item, whole (150,000 characters at most) |
-| `{"t":"diff","session":"…"}` | `{"git","branch","root","files":[{"path","st","add","del","diff","cut"}],"cut"}` from `git` in the session's folder (`st`: `git status` letters) |
+| `{"t":"diff","session":"…"}` | `{"git","branch","root","files":[{"path","st","add","del","diff","cut"}],"cut"}` from `git` in the session's folder (`st`: `git status` letters), or `{"git":false,"reason","why","folder"}` (`reason`: `gone`, `not-folder`, `denied`, `no-git`, `timeout`, `not-repo` or `git`) |
 | `{"t":"search","q":"…"}` | `{"hits":[{"session","id","who","at","snippet","title","folder"}]}`, from the last 30 days |
 | `{"t":"recent"}` | sessions of the last 14 days, to pick up again |
 | `{"t":"upload","session":"…","id":"…","i":0,"of":n,"data":"<base64>","text":"…"}` | a picture in parts of 60 KB; after the last one the Mac saves it and tells the session |
@@ -800,7 +805,8 @@ Claude Code checks `session_id`, so a message can't land in the wrong session.
 
   Then, with a sample transcript, a `git` folder and a stand-in `claude`: the switches (off, on,
   held back by a changed web app), the conversation's items, secrets hidden in output and in diffs,
-  live items, cut and whole texts, search, the summary, the buddy's lines and notes, every way to
+  live items, cut and whole texts, what changed (in the folder a session started in, after a `cd` out of
+  it, and why not, for a folder that isn't a repository or isn't there), search, the summary, the buddy's lines and notes, every way to
   stop, the stop hook, "finished" notifications, pictures (and things that aren't), starting only in
   known folders and never with skipped permissions, resuming, keep-awake, and passkeys (a missing,
   wrong or reused signature refused, and every approval needing it), the stop hook as the installer
@@ -822,7 +828,7 @@ while Blip is on that phone's screen. Its 15 minutes are 3 seconds in the test.
 How long requests wait: the installer's hook and the bridge agree on 12 hours; an older hook and a
 program get ten minutes; a short wait that runs out leaves the session "at the Mac"; Claude Code's list
 saying the dialog is gone; the relay stopped and started again with a request waiting and another
-asked meanwhile; the bridge killed with one waiting; and a hundred at once. That makes 322 checks, in
+asked meanwhile; the bridge killed with one waiting; and a hundred at once. That makes 328 checks, in
 about three minutes. The waits in them are seconds long: the hours were measured by hand, above.
 - `cd relay && node test/shots.mjs` drives the web app's real screens in Chromium (a local Chrome,
   or `--cdp <url>` for one elsewhere). It pairs through the pairing screen, with the waiting screen's

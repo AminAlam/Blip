@@ -919,6 +919,22 @@
 
   // ---- what changed (git)
 
+  // Why there's nothing to compare (bridge/workspace.js gitTop), in plain words
+  function noChanges(r) {
+    switch (r.reason) {
+      case 'not-repo': return "This folder isn't a git repository, so there's nothing to compare.";
+      case 'gone': return "The session's folder isn't there any more: it was moved or deleted.";
+      case 'not-folder': return "The session's folder isn't a folder any more.";
+      case 'denied': return "The Mac didn't let Blip open the session's folder. On the Mac, allow Blip in System Settings, Privacy & Security, Files and Folders.";
+      case 'timeout': return 'git took too long to answer in this folder. Try again in a moment.';
+      case 'no-git': return "git isn't installed on the Mac (on macOS, it comes with the Command Line Tools: xcode-select --install).";
+      case 'git': return /dubious ownership/.test(r.why || '')
+        ? `git won't read this repository: it belongs to another user of the Mac. git said: ${r.why}`
+        : `git couldn't read this folder. It said: ${r.why}`;
+      default: return r.why === 'not a git repository' ? "This folder isn't a git repository, so there's nothing to compare." : `Can't see the changes: ${r.why}.`;
+    }
+  }
+
   function changesView(link, id) {
     const key = `${link.id}/${id}`;
     const d = ui.diffs[key] || (ui.diffs[key] = { loading: false, data: null, error: '', open: {} });
@@ -935,7 +951,11 @@
       h('button', { class: 'btn small', disabled: d.loading, onclick: load }, icon('refresh'), d.loading ? 'Looking…' : 'Refresh')));
     if (d.error) out.append(h('div', { class: 'error' }, icon('warn'), h('span', {}, d.error)));
     if (!r) return out;
-    if (!r.git) { out.append(h('div', { class: 'card' }, h('div', { class: 'sub dim' }, r.why === 'not a git repository' ? "This folder isn't a git repository, so there's nothing to compare." : `Can't see the changes: ${r.why}.`))); return out; }
+    if (!r.git) {
+      out.append(h('div', { class: 'card' }, h('div', { class: 'row top' }, icon(r.reason === 'not-repo' ? 'folder' : 'warn', 'icon dim'),
+        h('div', { class: 'grow stack tight' }, h('div', { class: 'sub' }, noChanges(r)), r.folder ? h('div', { class: 'tiny faint clip', dir: 'rtl' }, `‎${r.folder}`) : null))));
+      return out;
+    }
     if (!r.files.length) { out.append(h('div', { class: 'card' }, h('div', { class: 'row' }, face('done', 40, { animated: false }), h('div', { class: 'sub dim grow' }, 'No uncommitted changes.')))); return out; }
     out.append(h('div', { class: 'card flush' }, r.files.map((f) => {
       const open = Boolean(d.open[f.path]);

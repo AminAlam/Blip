@@ -165,7 +165,8 @@ const KINDS = {
   AskUserQuestion: 'ask', ExitPlanMode: 'plan', EnterPlanMode: 'plan',
 };
 
-const shortPath = (p) => {
+// /Users/you/code/x as ~/code/x
+export const shortPath = (p) => {
   const s = String(p || '');
   const home = os.homedir();
   return s.startsWith(home + path.sep) ? `~${s.slice(home.length)}` : s;

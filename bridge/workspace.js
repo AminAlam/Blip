@@ -30,10 +30,12 @@ function cleanEnv() {
   return env;
 }
 
+// late: it ran out of time (and was killed); missing: there's no such program
 function run(bin, args, { cwd, timeout = 20_000, max = 512 * 1024, env = cleanEnv() } = {}) {
   return new Promise((resolve) => {
     execFile(bin, args, { cwd, timeout, maxBuffer: max, env, windowsHide: true }, (err, stdout, stderr) => {
-      resolve({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, out: String(stdout || ''), err: String(stderr || ''), cut: err?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' });
+      resolve({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, out: String(stdout || ''), err: String(stderr || ''), cut: err?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
+        late: Boolean(err?.killed && err.signal), missing: err?.code === 'ENOENT' });
     });
   });
 }
@@ -102,22 +104,52 @@ function gitBins() {
   return process.platform === 'darwin' ? [] : ['git'];
 }
 
-// The project's uncommitted changes: { git, branch, files: [{ path, st, add, del, diff, cut }], cut }
-export async function gitChanges(cwd, { redact = (t) => t } = {}) {
-  const env = { ...cleanEnv(), GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GIT_PAGER: 'cat', LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1' };
+const gitEnv = () => ({ ...cleanEnv(), GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GIT_PAGER: 'cat', LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1' });
+
+// Whether a folder is in a git repository: { ok, bin, top, prefix } (prefix: the folder's path from
+// the top, "" or "app/"), or { ok: false, reason, why } with what went wrong. `reason` is one word
+// for the app to put in its own words: gone (no such folder), not-folder, denied (the Mac won't let
+// Blip read it), no-git, timeout, not-repo (git's own "not a git repository", and only that), or git
+// (anything else git said: `why` has its first line, as git wrote it).
+export async function gitTop(cwd) {
   const bins = gitBins();
-  let bin = null;
-  let top;
-  for (const b of bins) {
-    top = await run(b, [...GIT_SAFE, '-C', cwd, 'rev-parse', '--show-toplevel'], { env, timeout: 8000 });
-    if (top.code === 0) { bin = b; break; }
+  if (!bins.length) return { ok: false, reason: 'no-git', why: 'git is not installed' };
+  try {
+    if (!(await stat(cwd)).isDirectory()) return { ok: false, reason: 'not-folder', why: 'not a folder' };
+  } catch (e) {
+    if (e.code === 'EACCES' || e.code === 'EPERM') return { ok: false, reason: 'denied', why: 'the Mac did not let Blip open the folder' };
+    return { ok: false, reason: 'gone', why: 'the folder is not there any more' };
   }
-  if (!bin) return { git: false, why: bins.length ? 'not a git repository' : 'git is not installed' };
+  let first = null;
+  for (const b of bins) {
+    const r = await run(b, [...GIT_SAFE, '-C', cwd, 'rev-parse', '--show-toplevel', '--show-prefix'], { env: gitEnv(), timeout: 8000 });
+    if (r.code === 0) {
+      const [top, prefix = ''] = r.out.split('\n');
+      return { ok: true, bin: b, top: top.trim(), prefix: prefix.trim() };
+    }
+    if (!r.missing) first ||= r;
+  }
+  if (!first) return { ok: false, reason: 'no-git', why: 'git is not installed' };
+  if (first.late) return { ok: false, reason: 'timeout', why: 'git took too long' };
+  const said = first.err.split('\n').map((l) => l.trim()).find(Boolean) || `git exited with ${first.code}`;
+  if (/^fatal: not a git repository\b/.test(said)) return { ok: false, reason: 'not-repo', why: 'not a git repository' };
+  return { ok: false, reason: 'git', why: said.slice(0, 300) };
+}
+
+// The project's uncommitted changes: { git, branch, root, files: [{ path, st, add, del, diff, cut }], cut },
+// or { git: false, reason, why } (gitTop)
+export async function gitChanges(cwd, { redact = (t) => t } = {}) {
+  const env = gitEnv();
+  const top = await gitTop(cwd);
+  if (!top.ok) return { git: false, reason: top.reason, why: top.why };
+  const bin = top.bin;
   const git = (args, max) => run(bin, [...GIT_SAFE, '-C', cwd, ...args], { env, timeout: 12_000, max });
   const branch = (await git(['rev-parse', '--abbrev-ref', 'HEAD'])).out.trim();
   const hasHead = (await git(['rev-parse', '--verify', '-q', 'HEAD'])).code === 0;
   const base = hasHead ? ['HEAD'] : ['--cached'];
-  const status = await git(['status', '--porcelain=v1', '-z'], 256 * 1024);
+  // without renames, like the diff below: a rename is a file gone and a new one (and -z would
+  // otherwise add the old name as an entry of its own)
+  const status = await git(['status', '--porcelain=v1', '-z', '--no-renames'], 256 * 1024);
   const numstat = await git(['diff', ...base, '--numstat', '-z', '--no-ext-diff', '--no-textconv', '--no-renames'], 256 * 1024);
   const patch = await git(['diff', ...base, '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames', '-U3'], 2 * 1024 * 1024);
 
@@ -156,7 +188,7 @@ export async function gitChanges(cwd, { redact = (t) => t } = {}) {
     f.diff = body;
   }
   const list = [...files.values()].sort((a, b) => (a.st === '??') - (b.st === '??') || a.path.localeCompare(b.path)).slice(0, 300);
-  return { git: true, branch, root: top.out.trim(), files: list, cut: cut || files.size > 300 };
+  return { git: true, branch, root: top.top, files: list, cut: cut || files.size > 300 };
 }
 
 // ---------------------------------------------------------------- photos

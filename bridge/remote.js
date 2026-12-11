@@ -674,15 +674,28 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
     if (count > (dev.passkey.count || 0)) { dev.passkey.count = count; save().catch(() => {}); }
   }
 
-  // What we know of a session: server.js's view, Claude Code's list, and its transcript
+  // What we know of a session: server.js's view, Claude Code's list, and its transcript.
+  //   started: the folder it started in. Claude Code's list has it, and so does the transcript's
+  //     first record; Claude Code keeps the transcript under that folder's name, and resumes it there.
+  //   now: where it is now, from the hooks' cwd, which a `cd` moves (to /tmp, to a scratch folder).
+  //   cwd: the folder it started in when that's known, else where it is now.
   async function sessionOf(sid) {
     if (!conv.isSessionId(sid)) throw new Error('no such session');
     const info = session(sid) || {};
     const reg = (await registry()).get(sid) || null;
-    let cwd = info.cwd || reg?.cwd || '';
-    const file = await conv.transcriptFor(sid, { known: info.transcript, cwd });
-    if (!cwd && file) cwd = await conv.cwdOf(file);
-    return { ...info, id: sid, cwd, file, reg };
+    const now = info.cwd || '';
+    const file = await conv.transcriptFor(sid, { known: info.transcript, cwd: reg?.cwd || now });
+    const started = reg?.cwd || (file ? await conv.cwdOf(file) : '') || '';
+    return { ...info, id: sid, cwd: started || now, started, now, file, reg };
+  }
+
+  // The session's project folder, for what changed (and its files): where it started, unless that
+  // isn't a git repository and where it is now is one. Where it is now when nothing else is known.
+  async function projectOf(s) {
+    const { started, now } = s;
+    if (!started || !now || started === now) return started || now;
+    const [a, b] = await Promise.all([work.gitTop(started), work.gitTop(now)]);
+    return !a.ok && b.ok ? now : started;
   }
 
   // Items to a phone, in messages of at most CHAT_FRAME of JSON
@@ -792,9 +805,10 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
       case 'diff': {
         need('read');
         rateLimit(readLog, id, READS_PER_10MIN, 'requests');
-        const s = await sessionOf(String(msg.session || ''));
-        if (!s.cwd) throw new Error("Couldn't find this session's folder.");
-        return ack(fitDiff(await work.gitChanges(s.cwd, { redact: conv.redact })));
+        const dir = await projectOf(await sessionOf(String(msg.session || '')));
+        if (!dir) throw new Error("Couldn't find this session's folder.");
+        const r = await work.gitChanges(dir, { redact: conv.redact });
+        return ack(fitDiff(r.git ? r : { ...r, folder: conv.shortPath(dir) }));
       }
       case 'search': {
         need('read');
@@ -869,6 +883,8 @@ export async function createRemote({ stateFile, log = console.log, snapshot, onC
         const s = await sessionOf(String(msg.session || ''));
         if (!s.file || !s.cwd) throw new Error("Couldn't find that session's conversation on this Mac.");
         if (s.reg) throw new Error("It's still open: write to it instead.");
+        // in the folder it started in: Claude Code looks for the conversation under that folder's name
+        if (!(await stat(s.cwd).then((x) => x.isDirectory(), () => false))) throw new Error(`The folder it ran in (${conv.shortPath(s.cwd)}) isn't there any more.`);
         rateLimit(startLog, id, STARTS_PER_10MIN, 'new sessions');
         needPasskey(id, 'resume', s.id, msg.pk);
         const r = await work.resumeSession(claude(), { sessionId: s.id, cwd: s.cwd, mode: msg.mode || 'ask' });

@@ -2,7 +2,7 @@
   "note": "made by relay/hash-app.mjs from relay/app; the bridge checks the relay against it",
   "files": {
     "/app.css": "6c5e8b1fe5fd72f0923192a29c85d5be6a8a92ec773f6468b514a48ed9548d18",
-    "/app.js": "f38fcc05fea7b997291b71227c74cd782dc41f6cab1be52d0f993e2e2197a887",
+    "/app.js": "d15584ac7af557e5548130970c16e5fd3a979bfa3284c89c55bfc43730028e7f",
     "/buddy.wasm": "8b29623118f66791a73be4fe8bd4ab442c1bfd90b5cac1380a5d563307930b8e",
     "/chat.js": "18484d222f68bbf174dc168a1f1b97997940f91da011440477465c2bee4e22b2",
     "/core/buddy.js": "13a5caed2951a3bae9a2a38a559c1d5960c728c90300bc102b1a07ef5c8c2d8c",

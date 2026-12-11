@@ -237,6 +237,7 @@ class Session:
             except OSError:      # the bridge has been stopped
                 pass
         threading.Thread(target=wait, daemon=True).start()
+        self.w.post("/hook", ev)      # Claude Code runs both of Blip's hooks for each request
         return q
 
 

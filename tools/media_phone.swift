@@ -46,10 +46,7 @@ let shim = """
   delete Navigator.prototype.serviceWorker;
   addEventListener('DOMContentLoaded', () => {
     const s = new CSSStyleSheet();
-    // TEMPORARY: overflow-anchor. Without it the app's home screen jumps by the robot's height when it
-    // redraws (draw() in relay/app/app.js takes the robot out of the old page before the new one is in).
-    // Take it out once the app keeps its place by itself, so a jump would show here too.
-    s.replaceSync('::-webkit-scrollbar { display: none } html { scrollbar-width: none; overflow-anchor: none }'
+    s.replaceSync('::-webkit-scrollbar { display: none } html { scrollbar-width: none }'
       // WebKit's snapshots leave out backdrop blur, so what scrolls under the app's bars would show through
       // them sharply: solid bars are closest to what a phone shows.
       + '.bar.scrolled, .dock { background: var(--page) !important }');

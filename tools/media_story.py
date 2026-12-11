@@ -261,13 +261,43 @@ class Recording:
                 continue
             if at > t + 2 * BEAT:
                 break
-            px = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-vf", "crop=500:16:170:206,scale=1:1", "-f", "rawvideo",
-                                 "-pix_fmt", "rgb24", "-"], capture_output=True, check=True).stdout
-            on = px[0] > 110 and px[1] > 90
+            on = self.lit(path)
             if on and not was:
                 return at
             was = on
         raise RuntimeError("the robot's lamp never lit")
+
+    @staticmethod
+    def colour(path, crop):
+        """The average colour of a part of a picture."""
+        return subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-vf", f"crop={crop},scale=1:1:flags=area", "-f", "rawvideo",
+                               "-pix_fmt", "rgb24", "-"], capture_output=True, check=True).stdout
+
+    def lit(self, path):
+        px = self.colour(path, "500:16:170:206")
+        return px[0] > 110 and px[1] > 90
+
+    def sigh(self, t):
+        """Where to start looking so that the robot says *sigh* (it does every 5.2 s), and a moment at which
+        the word is there and the lamp is lit: (the last time the lamp lights before it speaks, that moment)."""
+        start, spoke, was = self.lamp(t), None, True
+        for at, path in self.mac:
+            if at < start:
+                continue
+            word = self.colour(path, SIGH)[2] > 24
+            if word and not was:
+                spoke = at
+                break
+            was = word
+        if spoke is None:
+            raise RuntimeError("the robot never sighed")
+        while start + BEAT <= spoke:
+            start = self.lamp(start + BEAT * 0.7)
+        # the whole word takes it 0.6 s, and fades 2.4 s after it began
+        for at, path in self.mac:
+            if spoke + 0.75 < at < spoke + 2.2 and self.lit(path):
+                return start, at
+        raise RuntimeError("the robot's lamp never lit while it sighed")
 
     @property
     def starts(self):
@@ -551,15 +581,18 @@ def social(out, keep_old):
 
 # What the robot does (firmware/buddy/buddy.ino, WAIT_FROM), when, and for how long the film looks at it.
 STAGES = [(5, "just now", "Claude has a question.", 1.6), (125, "2 minutes", "Checks the time.", 1.9), (305, "5 minutes", "Drums its fingers.", 1.8),
-          (905, "15 minutes", "Sighs.", 2.4), (1810, "30 minutes", "Makes a friend.", 2.1), (7205, "2 hours", "Still here.", 2.2),
+          (905, "15 minutes", "Sighs.", 2.7), (1810, "30 minutes", "Makes a friend.", 2.1), (7205, "2 hours", "Still here.", 2.2),
           (None, "You answer", "Finally.", 2.9)]
-STILL = {3: 1.8}                    # seconds into a stage for its still, where that isn't the start
+SIGHS = 3                           # the stage whose moment has to be looked for
+SIGH = "130:36:345:312"             # where the word appears in the Mac's picture: w:h:x:y
+TABS = {"questions": [{"question": "Should I use tabs or spaces?", "header": "Indent", "multiSelect": False,
+                       "options": [{"label": "Tabs", "description": "One per level"}, {"label": "Spaces", "description": "Two per level"}]}]}
 PANEL = [0.165, 0.165, 0.17]        # the popover's own background
 HEAD = [80, 84, 680, 522]           # where the robot's head is in the Mac's picture
 
 
 def record_wait(work, timers=False):
-    """The same question on the Mac alone, left for two hours, then answered at the desk."""
+    """A question on the Mac alone, left for two hours, then answered at the desk."""
     marks = []
     with mw.World(START, phones=False, timers=timers) as w:
         docs, web, api = w.session("docs", "claude-desktop"), w.session("web", "claude-vscode"), w.session("api", "cli")
@@ -567,7 +600,7 @@ def record_wait(work, timers=False):
         mac = w.open_mac(MAC[0] // 2, MAC[1] // 2)
         time.sleep(1)
         asked = w.now()
-        api.ask("AskUserQuestion", QUESTION)
+        api.ask("AskUserQuestion", TABS)
         for secs, *_ in STAGES:
             if secs is None:
                 break
@@ -575,11 +608,11 @@ def record_wait(work, timers=False):
             time.sleep(1.2)
             mac.say("rec")
             marks.append(mw.uptime())
-            time.sleep(4.2)
+            time.sleep(9.5 if len(marks) - 1 == SIGHS else 4.2)
             if len(marks) < len(STAGES) - 1:
                 mac.say("pause")
         marks.append(mw.uptime())
-        api.hook("PostToolUse", tool_name="AskUserQuestion", tool_input=QUESTION)
+        api.hook("PostToolUse", tool_name="AskUserQuestion", tool_input=TABS)
         time.sleep(4.5)
         mac.say("quit")
         mac.p.wait(timeout=60)
@@ -594,8 +627,11 @@ def impatient(out, keep_old):
         return
     rec = Recording(recording("wait", record_wait, keep_old))
     print("==> impatient")
-    for m, (secs, _, _, look) in zip(rec.m, STAGES):
-        rec.pieces.append((rec.lamp(m) if secs else m, look))
+    stills = []                     # the lamp lit, and the moment its stage looks most like itself
+    for i, (m, (secs, _, _, look)) in enumerate(zip(rec.m, STAGES)):
+        start, still = rec.sigh(m) if i == SIGHS else (rec.lamp(m) if secs else m, None)
+        rec.pieces.append((start, look))
+        stills.append(still or start + 0.25)
     starts, n = rec.starts, len(STAGES)
     size = (840, 780)
 
@@ -623,8 +659,7 @@ def impatient(out, keep_old):
     words = {0: "Waits politely."}
     for i, (secs, when, what, look) in enumerate(STAGES[:-1]):
         x, y = 35 + 400 * (i % 2), 112 + 382 * (i // 2)
-        # the lamp lit, and the moment its stage looks most like itself
-        ops += [{"image": rec.at(rec.mac, rec.pieces[i][0] + STILL.get(i, 0.25)), "from": HEAD, "at": [x + 15, y + 4, 340, 261]},
+        ops += [{"image": rec.at(rec.mac, stills[i]), "from": HEAD, "at": [x + 15, y + 4, 340, 261]},
                 {"text": when, "at": [x + 185, y + 264], "font": 36, "weight": "bold", "design": "rounded", "align": "center", "color": ORANGE},
                 {"text": words.get(i, what), "at": [x + 185, y + 309], "font": 29, "weight": "medium", "align": "center", "color": PAPER + [0.8]}]
     path = os.path.join(out, "impatient.png")
